@@ -185,6 +185,9 @@ zxcvbn = { version = "3.1.2", optional = true }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(target_family = "wasm")'.dependencies]
+web-time = "1.1"
+
 [dev-dependencies]
 # Exercise rejection of classical recipients with Age's legacy test types.
 age = { version = "0.13.0", default-features = false, features = ["legacy"] }
@@ -256,6 +259,10 @@ inherits = "release"
 lto = "fat"
 codegen-units = 1
 strip = "debuginfo"
+
+[profile.web]
+inherits = "mobile"
+opt-level = "z"
 
 # Password stretching intentionally uses production-strength Argon2 settings
 # in the desktop app. Optimize only its implementation in development builds

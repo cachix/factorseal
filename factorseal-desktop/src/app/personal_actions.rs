@@ -1,10 +1,11 @@
 use std::{
     sync::atomic::{AtomicU64, Ordering},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui::{Animation, AnimationExt as _, relative};
 use gpui_component::Icon;
+use web_time::Instant;
 
 use super::*;
 
@@ -49,11 +50,15 @@ impl DesktopView {
     ) {
         static NEXT_COPY: AtomicU64 = AtomicU64::new(0);
         let copy = NEXT_COPY.fetch_add(1, Ordering::Relaxed);
+        #[cfg(not(target_family = "wasm"))]
         let marker = format!("factorseal:{}:{copy}", std::process::id());
+        #[cfg(not(target_family = "wasm"))]
         cx.write_to_clipboard(gpui::ClipboardItem::new_string_with_metadata(
             value,
             marker.clone(),
         ));
+        #[cfg(target_family = "wasm")]
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
         self.personal_copy = Some(PersonalCopy {
             field,
             generation: self.personal_detail.generation(),
@@ -62,9 +67,10 @@ impl DesktopView {
             cleared: false,
         });
         cx.notify();
+        #[cfg(not(target_family = "wasm"))]
         cx.spawn(async move |view, cx| {
             loop {
-                smol::Timer::after(Duration::from_secs(1)).await;
+                cx.background_executor().timer(Duration::from_secs(1)).await;
                 let counting = view.update(cx, |view, cx| {
                     let counting = view
                         .personal_copy
@@ -81,9 +87,16 @@ impl DesktopView {
             }
         })
         .detach();
+        #[cfg(target_family = "wasm")]
+        cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(COPY_STATUS_DURATION).await;
+            let _ = view.update(cx, |view, cx| view.finish_personal_copy(copy, false, cx));
+        })
+        .detach();
+        #[cfg(not(target_family = "wasm"))]
         // Only clear our own clipboard entry; preserve anything copied afterwards.
         cx.spawn(async move |view, cx| {
-            smol::Timer::after(CLIPBOARD_CLEAR_DELAY).await;
+            cx.background_executor().timer(CLIPBOARD_CLEAR_DELAY).await;
             let cleared = cx.update(|cx| {
                 let ours = cx
                     .read_from_clipboard()
@@ -115,7 +128,7 @@ impl DesktopView {
         }
         copied.cleared = true;
         cx.spawn(async move |view, cx| {
-            smol::Timer::after(COPY_STATUS_DURATION).await;
+            cx.background_executor().timer(COPY_STATUS_DURATION).await;
             let _ = view.update(cx, |view, cx| {
                 if view
                     .personal_copy
@@ -182,7 +195,7 @@ impl DesktopView {
 
     pub(super) fn render_copy_countdown(&self, field: CopiedField, cx: &App) -> Option<Div> {
         let (copied, status) = self.personal_copy_on(field)?;
-        if cx.reduce_motion() || status == CopyStatus::Cleared {
+        if cfg!(target_family = "wasm") || cx.reduce_motion() || status == CopyStatus::Cleared {
             return None;
         }
         let at = copied.at;
@@ -206,7 +219,9 @@ impl DesktopView {
         toast.leaving = true;
         cx.notify();
         cx.spawn(async move |view, cx| {
-            smol::Timer::after(crate::motion::LEAVE_DURATION).await;
+            cx.background_executor()
+                .timer(crate::motion::LEAVE_DURATION)
+                .await;
             let _ = view.update(cx, |view, cx| {
                 if view
                     .change_toast
@@ -309,7 +324,7 @@ impl DesktopView {
 fn copy_status(elapsed: Duration, cleared: bool) -> CopyStatus {
     if cleared {
         CopyStatus::Cleared
-    } else if elapsed < COPY_STATUS_DURATION {
+    } else if cfg!(target_family = "wasm") || elapsed < COPY_STATUS_DURATION {
         CopyStatus::Copied
     } else {
         CopyStatus::Clears(seconds_left(elapsed))

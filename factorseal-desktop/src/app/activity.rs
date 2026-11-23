@@ -310,7 +310,7 @@ impl DesktopView {
         };
         let runtime = Arc::clone(&self.runtime);
         cx.spawn(async move |this, cx| {
-            let result = smol::unblock(move || runtime.load_access_log(&metadata)).await;
+            let result = crate::platform::unblock(move || runtime.load_access_log(&metadata)).await;
             let _ = this.update(cx, |view, cx| {
                 if let Snapshot::Unsealed { contents, .. } = &mut view.snapshot {
                     contents.complete_access_log(result);
@@ -324,7 +324,7 @@ impl DesktopView {
     pub(super) fn watch_access_log(&mut self, cx: &mut Context<Self>) {
         self.access_log_watch = Some(cx.spawn(async move |this, cx| {
             loop {
-                smol::Timer::after(ACTIVITY_REFRESH).await;
+                cx.background_executor().timer(ACTIVITY_REFRESH).await;
                 let watching = this.update(cx, |view, cx| {
                     let watching = !view.settings_open
                         && matches!(
