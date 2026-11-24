@@ -9,6 +9,8 @@ mod controls;
 #[cfg_attr(target_family = "wasm", path = "web/crash_reporting.rs")]
 mod crash_reporting;
 mod file_dialog;
+#[cfg_attr(target_family = "wasm", path = "web/files.rs")]
+mod files;
 #[cfg(not(target_family = "wasm"))]
 mod instance;
 mod keymap;
