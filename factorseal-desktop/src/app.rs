@@ -913,7 +913,6 @@ fn highlighted_text(text: String, query: &str, color: Hsla) -> StyledText {
     StyledText::new(text).with_highlights(highlights)
 }
 
-#[cfg(target_os = "linux")]
 fn hex_digest(digest: &[u8; 32]) -> String {
     use std::fmt::Write as _;
     let mut output = String::with_capacity(64);
