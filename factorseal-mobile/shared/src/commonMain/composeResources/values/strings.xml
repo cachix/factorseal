@@ -51,6 +51,7 @@
     <string name="hide_details">Hide details</string>
     <string name="copy_details">Copy details</string>
     <string name="copied">Copied</string>
+    <string name="clipboard_cleared">Clipboard cleared</string>
 
     <string name="search_secrets">Search secrets</string>
     <string name="clear_search">Clear search</string>
@@ -110,7 +111,6 @@
     <string name="reveal">Reveal</string>
     <string name="undo">Undo</string>
     <string name="dismiss">Dismiss</string>
-    <string name="copied_to_clipboard">Copied to clipboard</string>
     <string name="transfer_credentials">Transfer credentials</string>
     <string name="back_up_vault">Back up vault</string>
     <string name="export_credentials">Export credentials</string>
@@ -176,10 +176,7 @@
     <string name="backup_failed">Backup failed: %1$s</string>
     <string name="import_failed">Import failed: %1$s</string>
     <string name="export_failed">Export failed: %1$s</string>
-    <plurals name="clears_in">
-        <item quantity="one">Clears in %1$d second</item>
-        <item quantity="other">Clears in %1$d seconds</item>
-    </plurals>
+    <string name="clears_in">Clears in %1$d s</string>
     <plurals name="item_count">
         <item quantity="one">%1$d item</item>
         <item quantity="other">%1$d items</item>
