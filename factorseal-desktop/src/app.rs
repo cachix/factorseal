@@ -536,13 +536,61 @@ fn setup_password_error(password: &str, confirmation: &str) -> Option<(SetupFiel
     })
 }
 
+const UNLOCK_STEPS: [UnlockStep; 3] = [
+    UnlockStep::Verifying,
+    UnlockStep::Starting,
+    UnlockStep::Loading,
+];
+
 const fn unlock_step_description(step: UnlockStep, biometric: bool) -> &'static str {
     match step {
-        UnlockStep::Verifying if biometric => "Confirm on this device if it asks.",
-        UnlockStep::Verifying => "Checking your password with this device’s hardware.",
-        UnlockStep::Starting => "Starting the vault service.",
-        UnlockStep::Loading => "Loading your secrets.",
+        UnlockStep::Verifying if biometric => "Confirm on this device if it asks",
+        UnlockStep::Verifying => "Checking your password with this device’s hardware",
+        UnlockStep::Starting => "Starting the vault service",
+        UnlockStep::Loading => "Loading your secrets",
     }
+}
+
+fn render_unlock_steps(current: UnlockStep, biometric: bool, cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .gap_1()
+        .text_body()
+        .line_height(rems(18. / 16.))
+        .children(
+            UNLOCK_STEPS
+                .into_iter()
+                .take_while(|step| *step <= current)
+                .map(|step| {
+                    let icon = if step < current {
+                        Some(
+                            gpui_component::Icon::new(IconName::Check)
+                                .small()
+                                .text_color(theme.success)
+                                .into_any_element(),
+                        )
+                    } else if !cx.reduce_motion() {
+                        Some(Spinner::new().small().into_any_element())
+                    } else {
+                        None
+                    };
+                    h_flex()
+                        .gap_2()
+                        .text_color(if step == current {
+                            theme.foreground
+                        } else {
+                            theme.muted_foreground
+                        })
+                        .child(
+                            h_flex()
+                                .size_4()
+                                .flex_none()
+                                .justify_center()
+                                .children(icon),
+                        )
+                        .child(unlock_step_description(step, biometric))
+                }),
+        )
 }
 
 fn hardware_backend_label(backend: &str) -> &str {
@@ -2053,26 +2101,35 @@ impl DesktopView {
         cx: &Context<Self>,
     ) -> Div {
         let revealed = self.password_revealed;
-        h_flex()
-            .w_full()
-            .gap_2()
-            .child(div().flex_1().child(input.clone()))
-            .child(
-                button(id)
-                    .ghost()
-                    .flex_none()
-                    .icon(if revealed {
-                        IconName::EyeOff
-                    } else {
-                        IconName::Eye
-                    })
-                    .tooltip(if revealed {
-                        "Hide password"
-                    } else {
-                        "Show password"
-                    })
-                    .on_click(cx.listener(|view, _, _, cx| view.toggle_password_reveal(cx))),
-            )
+        let unlocking = matches!(self.snapshot, Snapshot::Unlocking { .. });
+        let field = if unlocking {
+            div()
+                .h_8()
+                .rounded_md()
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().muted)
+                .opacity(0.5)
+        } else {
+            div().child(input.clone())
+        };
+        h_flex().w_full().gap_2().child(field.flex_1()).child(
+            button(id)
+                .ghost()
+                .disabled(unlocking)
+                .flex_none()
+                .icon(if revealed {
+                    IconName::EyeOff
+                } else {
+                    IconName::Eye
+                })
+                .tooltip(if revealed {
+                    "Hide password"
+                } else {
+                    "Show password"
+                })
+                .on_click(cx.listener(|view, _, _, cx| view.toggle_password_reveal(cx))),
+        )
     }
 
     fn on_vault_search_changed(&mut self, cx: &mut Context<Self>) {
@@ -2881,49 +2938,16 @@ impl DesktopView {
             .unwrap_or(metadata.preferred_unlock_group())
             .requires(factorseal::UnlockFactorKind::Password);
 
-        let title = if unlocking {
-            "Unsealing your vault…"
-        } else {
-            "Vault is sealed"
-        };
-        let description = match &self.snapshot {
-            Snapshot::Unlocking { group, step, .. } => Some(unlock_step_description(
+        let status = match &self.snapshot {
+            Snapshot::Unlocking { group, step, .. } => Some(render_unlock_steps(
                 *step,
                 group.requires(factorseal::UnlockFactorKind::Biometric),
+                cx,
             )),
-            _ => None,
+            _ => error.map(|error| self.render_error_notice(error, false, cx)),
         };
-        let password_field = if unlocking {
-            // Preserve the form's height without leaving an editable secret field.
-            div()
-                .w_full()
-                .h_8()
-                .rounded_md()
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.muted)
-                .opacity(0.5)
-        } else {
-            self.render_password_field("reveal-password", &self.password, cx)
-        };
-
-        vault_card(&theme)
-            .child(
-                v_flex()
-                    .items_center()
-                    .gap_3()
-                    .pb_2()
-                    .child(crate::unlock_animation::vault_mark(&theme, unlocking))
-                    .child(div().text_title().font_semibold().child(title))
-                    .child(
-                        div()
-                            .text_color(theme.muted_foreground)
-                            .text_center()
-                            .text_lead()
-                            .min_h(rems(40. / 16.))
-                            .children(description),
-                    ),
-            )
+        let form = v_flex()
+            .gap_5()
             .when(has_multiple_groups, |element| {
                 element
                     .child(
@@ -2933,26 +2957,46 @@ impl DesktopView {
                     )
                     .child(choices)
             })
-            .when(needs_password, |element| element.child(password_field))
-            .when_some(error, |element, error| {
-                element.child(self.render_error_notice(error, false, cx))
+            .when(needs_password, |element| {
+                element.child(self.render_password_field("reveal-password", &self.password, cx))
             })
             .child(
                 button("unlock-vault")
                     .primary()
                     .large()
                     .w_full()
-                    .loading(unlocking)
                     .disabled(unlocking)
                     .label(if unlocking {
-                        "Unsealing…"
+                        "Unsealing"
                     } else if needs_password {
                         "Unseal vault"
                     } else {
                         "Continue with biometrics"
                     })
                     .on_click(cx.listener(|view, _, window, cx| view.unlock(window, cx))),
+            );
+
+        vault_card(&theme)
+            .gap_0()
+            .child(
+                v_flex()
+                    .items_center()
+                    .gap_3()
+                    .child(crate::unlock_animation::vault_mark(
+                        &theme,
+                        unlocking && !cx.reduce_motion(),
+                    ))
+                    .child(div().text_title().font_semibold().child("Vault is sealed"))
+                    .child(
+                        div()
+                            .id("unseal-status")
+                            .w_full()
+                            .h(rems(68. / 16.))
+                            .overflow_y_scroll()
+                            .children(status),
+                    ),
             )
+            .child(form)
     }
 
     fn render_sidebar_section(
@@ -5097,13 +5141,9 @@ mod tests {
 
     #[test]
     fn unlock_progress_follows_each_step() {
-        use super::{UnlockStep, unlock_step_description};
-        let steps = [
-            UnlockStep::Verifying,
-            UnlockStep::Starting,
-            UnlockStep::Loading,
-        ]
-        .map(|step| unlock_step_description(step, false));
+        use super::{UNLOCK_STEPS, UnlockStep, unlock_step_description};
+        assert!(UNLOCK_STEPS.is_sorted());
+        let steps = UNLOCK_STEPS.map(|step| unlock_step_description(step, false));
         assert!(steps.iter().all(|line| !line.is_empty()));
         assert_eq!(
             steps

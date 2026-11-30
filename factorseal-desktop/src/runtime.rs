@@ -145,7 +145,7 @@ impl std::fmt::Display for PersonalWriteError {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum UnlockStep {
     #[default]
     Verifying,
