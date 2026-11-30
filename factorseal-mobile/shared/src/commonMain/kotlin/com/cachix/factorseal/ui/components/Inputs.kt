@@ -167,12 +167,14 @@ fun RevealButton(
     hide: String,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     IconButton(
         icon = if (revealed) Res.drawable.icon_eye_off else Res.drawable.icon_eye,
         description = if (revealed) hide else show,
         onClick = onToggle,
         modifier = modifier,
+        enabled = enabled,
     )
 }
 
@@ -186,6 +188,7 @@ fun PasswordField(
     onReveal: () -> Unit,
     modifier: Modifier = Modifier,
     error: Boolean = false,
+    enabled: Boolean = true,
     imeAction: ImeAction = ImeAction.Done,
     onSubmit: (() -> Unit)? = null,
 ) {
@@ -196,9 +199,10 @@ fun PasswordField(
             revealed = revealed,
             modifier = Modifier.weight(1f),
             error = error,
+            enabled = enabled,
             imeAction = imeAction,
             onSubmit = onSubmit,
         )
-        RevealButton(revealed, show, hide, onReveal)
+        RevealButton(revealed, show, hide, onReveal, enabled = enabled)
     }
 }
