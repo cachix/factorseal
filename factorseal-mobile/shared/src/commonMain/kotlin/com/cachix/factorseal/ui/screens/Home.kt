@@ -35,7 +35,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -80,6 +82,7 @@ import com.cachix.factorseal.resources.icon_plus
 import com.cachix.factorseal.resources.icon_settings
 import com.cachix.factorseal.resources.icon_star_fill
 import com.cachix.factorseal.resources.icon_user
+import com.cachix.factorseal.resources.import_from_another_app
 import com.cachix.factorseal.resources.item_count
 import com.cachix.factorseal.resources.new_item
 import com.cachix.factorseal.resources.no_matching_items
@@ -94,6 +97,7 @@ import com.cachix.factorseal.resources.settings
 import com.cachix.factorseal.resources.transfer_credentials
 import com.cachix.factorseal.resources.try_different_search
 import com.cachix.factorseal.resources.turn_on
+import com.cachix.factorseal.resources.type_to_filter
 import com.cachix.factorseal.resources.unsealed
 import com.cachix.factorseal.resources.wordmark
 import com.cachix.factorseal.ui.components.Back
@@ -110,11 +114,15 @@ import com.cachix.factorseal.ui.components.InfoBox
 import com.cachix.factorseal.ui.components.ListHeader
 import com.cachix.factorseal.ui.components.ListRow
 import com.cachix.factorseal.ui.components.Mark
+import com.cachix.factorseal.ui.components.MenuItem
+import com.cachix.factorseal.ui.components.MenuRow
 import com.cachix.factorseal.ui.components.Pill
+import com.cachix.factorseal.ui.components.Sheet
 import com.cachix.factorseal.ui.components.Text
 import com.cachix.factorseal.ui.components.TextInput
 import com.cachix.factorseal.ui.components.Variant
 import com.cachix.factorseal.ui.components.fieldFrame
+import com.cachix.factorseal.ui.components.outdent
 import com.cachix.factorseal.ui.theme.Medium
 import com.cachix.factorseal.ui.theme.Semibold
 import com.cachix.factorseal.ui.theme.Shapes
@@ -153,7 +161,7 @@ fun VaultScreen(app: FactorSeal) {
             Page.Personal -> PersonalList(app)
             Page.Search -> SearchPage(app)
             is Page.Entry -> ItemPage(app, page.id)
-            Page.New -> NewItemPage(app)
+            is Page.New -> NewItemPage(app, page)
             Page.Devices -> DevicesPage(app)
             is Page.Device -> DevicePage(app, page.name)
             Page.Activity -> ActivityPage(app)
@@ -213,11 +221,12 @@ fun SearchInput(
     state: TextFieldState,
     modifier: Modifier = Modifier,
     focus: FocusRequester? = null,
+    placeholder: String = stringResource(Res.string.search_secrets),
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     TextInput(
         state = state,
-        placeholder = stringResource(Res.string.search_secrets),
+        placeholder = placeholder,
         modifier = modifier.then(if (focus == null) Modifier else Modifier.focusRequester(focus)),
         keyboard = KeyboardOptions(imeAction = ImeAction.Search),
         onSubmit = { keyboard?.hide() },
@@ -416,6 +425,7 @@ private fun highlighted(
 
 @Composable
 private fun PersonalList(app: FactorSeal) {
+    var choosing by remember { mutableStateOf(false) }
     val items = app.items
     val kinds = kindLabels()
     MainPage {
@@ -425,7 +435,7 @@ private fun PersonalList(app: FactorSeal) {
                 IconButton(
                     Res.drawable.icon_plus,
                     stringResource(Res.string.new_item),
-                    onClick = { app.open(Page.New) },
+                    onClick = { choosing = true },
                     variant = Variant.Primary,
                 )
             }
@@ -440,7 +450,7 @@ private fun PersonalList(app: FactorSeal) {
             ) {
                 Button(
                     stringResource(Res.string.new_item),
-                    onClick = { app.open(Page.New) },
+                    onClick = { app.open(Page.New()) },
                     variant = Variant.Primary,
                     icon = Res.drawable.icon_plus,
                 )
@@ -449,6 +459,37 @@ private fun PersonalList(app: FactorSeal) {
             LazyColumn(Modifier.fillMaxSize()) {
                 items(items.orEmpty(), key = { it.id }) { summary ->
                     EntryRow(summary, summary.detail(kinds), onClick = { app.open(Page.Entry(summary.id)) })
+                }
+            }
+        }
+    }
+    if (choosing) {
+        fun open(page: Page) {
+            choosing = false
+            app.open(page)
+        }
+        Sheet(stringResource(Res.string.new_item), onDismiss = { choosing = false }) {
+            val filter = remember { TextFieldState() }
+            val query = filter.text.trim()
+            val matchingKinds = kinds.filterValues { it.contains(query, ignoreCase = true) }
+            val importLabel = stringResource(Res.string.import_from_another_app)
+            val showImport = importLabel.contains(query, ignoreCase = true)
+            SearchInput(filter, placeholder = stringResource(Res.string.type_to_filter))
+            Column(Modifier.outdent(12.dp)) {
+                matchingKinds.forEach { (kind, label) ->
+                    MenuRow(MenuItem(label, { open(Page.New(kind)) }, kind.icon()))
+                }
+                if (showImport) {
+                    if (matchingKinds.isNotEmpty()) Divider(Modifier.padding(vertical = 4.dp))
+                    MenuRow(
+                        MenuItem(
+                            importLabel,
+                            { open(Page.TransferForm(backup = false, import = true)) },
+                            Res.drawable.glyph_transfer,
+                        ),
+                    )
+                } else if (matchingKinds.isEmpty()) {
+                    Text(stringResource(Res.string.no_matching_items), Modifier.padding(start = 12.dp), color = Theme.colors.mutedForeground)
                 }
             }
         }

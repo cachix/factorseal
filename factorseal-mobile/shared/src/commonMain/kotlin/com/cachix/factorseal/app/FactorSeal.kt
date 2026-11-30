@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import com.cachix.factorseal.core.Access
 import com.cachix.factorseal.core.ErrorCode
 import com.cachix.factorseal.core.Factor
+import com.cachix.factorseal.core.Kind
 import com.cachix.factorseal.core.Request
 import com.cachix.factorseal.core.Response
 import com.cachix.factorseal.core.Summary
@@ -64,7 +65,9 @@ sealed interface Page {
         val id: String,
     ) : Page
 
-    data object New : Page
+    data class New(
+        val kind: Kind = Kind.Login,
+    ) : Page
 
     data object Devices : Page
 
@@ -429,6 +432,12 @@ class FactorSeal(
 
     fun open(page: Page) {
         pages.add(page)
+    }
+
+    suspend fun loadNewItem(page: Page.New) {
+        if (page in editors) return
+        val template = call<Response.Drafted>(Request.Template(page.kind)).item
+        if (page in pages) editors[page] = Editor.of(template, isNew = true).also { it.template = template }
     }
 
     fun back(): Boolean {

@@ -400,9 +400,9 @@ fun Menu(
 }
 
 @Composable
-private fun MenuRow(
+fun MenuRow(
     item: MenuItem,
-    onClick: () -> Unit,
+    onClick: () -> Unit = item.onClick,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
