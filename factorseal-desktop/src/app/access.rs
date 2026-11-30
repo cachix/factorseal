@@ -2,6 +2,7 @@
 use super::activity::{application_name, visible_text};
 use super::*;
 use factorseal::{SecretServiceAccessContext, SecretServiceAccessRequest};
+use gpui_component::{kbd::Kbd, radio::Radio};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -306,8 +307,7 @@ fn open(event: AccessEvent, cx: &mut App) {
             false
         });
         let view = cx.new(|cx| {
-            let password =
-                cx.new(|cx| SecretInputState::new(window, cx).placeholder("FactorSeal password"));
+            let password = cx.new(|cx| SecretInputState::new(window, cx).bare());
             password.update(cx, |input, cx| input.focus(window, cx));
             let submit = cx.subscribe_in(
                 &password,
@@ -324,7 +324,7 @@ fn open(event: AccessEvent, cx: &mut App) {
                     }
                 },
             );
-            let secret = cx.new(|cx| SecretInputState::new(window, cx).placeholder("Secret value"));
+            let secret = cx.new(|cx| SecretInputState::new(window, cx));
             let secret_submit = cx.subscribe_in(
                 &secret,
                 window,
@@ -724,25 +724,70 @@ const fn secretspec_scope(scope: Option<factorseal::DocumentKind>) -> bool {
     )
 }
 
-fn grant_secret_label(grant: &factorseal::Permission) -> Option<String> {
-    if let Some(
-        factorseal::PermissionTarget::Entry { address, .. }
-        | factorseal::PermissionTarget::ProjectEntry { address, .. },
-    ) = grant.target.as_deref()
-        && let factorseal::SecretAddress::SecretSpec {
-            address: factorseal::SecretSpecAddress::Convention { profile, key, .. },
-        } = address
-        && grant.application.profile.as_ref() == Some(profile)
-    {
-        return Some(visible_text(key));
+fn grant_secret_name(
+    grant: &factorseal::Permission,
+    entries: &[factorseal::VaultEntryMetadata],
+) -> Option<String> {
+    let (factorseal::PermissionTarget::Entry { address, .. }
+    | factorseal::PermissionTarget::ProjectEntry { address, .. }) = grant.target.as_deref()?
+    else {
+        return None;
+    };
+    if let factorseal::SecretAddress::SecretSpec { address } = address {
+        if let factorseal::SecretSpecAddress::Convention { profile, key, .. } = address
+            && grant.application.profile.as_ref() == Some(profile)
+        {
+            return Some(visible_text(key));
+        }
+        return entry_access::entry_label(grant).map(|label| visible_text(&label));
     }
-    entry_access::entry_label(grant).map(|label| visible_text(&label))
+    entries
+        .iter()
+        .find(|entry| grant.applies_to_entry(entry))
+        .and_then(|entry| entry.display_name.as_deref())
+        .map(visible_text)
+        .filter(|name| !name.is_empty())
+}
+
+fn grant_folder(grant: &factorseal::Permission) -> Option<&str> {
+    let target_folder = match grant.target.as_deref() {
+        Some(
+            factorseal::PermissionTarget::ProjectEntry { base_dir, .. }
+            | factorseal::PermissionTarget::Project { base_dir, .. },
+        ) => base_dir.as_deref(),
+        _ => None,
+    };
+    target_folder.or(grant.application.base_dir.as_deref())
+}
+
+fn secret_place(grant: &factorseal::Permission) -> Option<String> {
+    match (&grant.application.project, grant.scope) {
+        (Some(project), scope) if secretspec_scope(scope) => Some(display_reason(project)),
+        (_, Some(scope)) => Some(permission_access_type(Some(scope)).to_owned()),
+        (_, None) => None,
+    }
 }
 
 fn request_summary(operation: &str, project: Option<&str>) -> String {
     project.map_or_else(
-        || format!("wants to {operation} secrets"),
-        |project| format!("wants to {operation} secrets for {project}"),
+        || format!("{operation} secrets"),
+        |project| format!("{operation} secrets for {project}"),
+    )
+}
+
+fn request_question(
+    requester: &str,
+    operation: &str,
+    secret: Option<&str>,
+    project: Option<&str>,
+) -> String {
+    format!(
+        "Allow {} to {}?",
+        application_name(std::path::Path::new(requester)),
+        secret.map_or_else(
+            || request_summary(operation, project),
+            |secret| format!("{operation} {secret}")
+        )
     )
 }
 
@@ -804,6 +849,34 @@ impl GrantChoice {
             Self::UntilRevoked => (None, false),
         }
     }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::ThisWriteOnly => "This write only",
+            Self::Hour => "1 hour",
+            Self::UntilRevoked => "Until revoked",
+        }
+    }
+
+    const fn action(self) -> &'static str {
+        match self {
+            Self::ThisWriteOnly => "Allow this write",
+            Self::Hour => "Allow for 1 hour",
+            Self::UntilRevoked => "Allow until revoked",
+        }
+    }
+}
+
+fn hour_end(now: u64, zone: &jiff::tz::TimeZone) -> Option<String> {
+    let (Some(duration), _) = GrantChoice::Hour.lifetime() else {
+        return None;
+    };
+    let end = i64::try_from(now.checked_add(duration)?).ok()?;
+    let timestamp = jiff::Timestamp::from_second(end).ok()?;
+    Some(format!(
+        "Ends at {}",
+        timestamp.to_zoned(zone.clone()).strftime("%H:%M")
+    ))
 }
 
 // The vault takes a single-use approval only for a SecretSpec write.
@@ -827,16 +900,6 @@ fn grant_choice(grants: &[factorseal::Permission], choice: Option<GrantChoice>) 
             GrantChoice::ThisWriteOnly
         }
         None => GrantChoice::Hour,
-    }
-}
-
-// A SecretSpec grant binds the provider, not the program that ran
-// `secretspec`, so say who it covers in those terms.
-fn grant_scope_note(grants: &[factorseal::Permission]) -> &'static str {
-    if grants.iter().any(is_secretspec_request) {
-        "Applies only to the listed entries, folder, and operation, for any program that runs SecretSpec in that folder. Manage access on each secret."
-    } else {
-        "Applies only to the listed entries, app, folder, and operation. Manage access on each secret."
     }
 }
 
@@ -881,6 +944,94 @@ fn detail(
         )
 }
 
+fn fact(label: &'static str, value: impl IntoElement, cx: &App) -> Div {
+    h_flex()
+        .gap_3()
+        .text_body()
+        .child(
+            div()
+                .w(px(80.))
+                .flex_none()
+                .text_color(cx.theme().muted_foreground)
+                .child(label),
+        )
+        .child(h_flex().flex_1().min_w_0().gap_1p5().child(value))
+}
+
+fn fact_text(value: &str) -> Div {
+    div().min_w_0().truncate().child(visible_text(value))
+}
+
+fn fact_path(value: &str) -> Div {
+    fact_text(value)
+        .font_family(crate::theming::MONO_FONT_FAMILY)
+        .text_caption()
+}
+
+fn fact_secrets(names: &[String], place: Option<String>, cx: &App) -> Div {
+    let place = place.map(|place| {
+        div()
+            .min_w_0()
+            .truncate()
+            .text_caption()
+            .text_color(cx.theme().muted_foreground)
+            .child(format!("in {place}"))
+    });
+    match names {
+        [name] => h_flex()
+            .min_w_0()
+            .gap_1p5()
+            .child(fact_text(name))
+            .children(place),
+        names => v_flex()
+            .min_w_0()
+            .gap_1()
+            .children(names.iter().map(|name| fact_text(name)))
+            .children(place),
+    }
+}
+
+fn section(label: &'static str, field: impl IntoElement, cx: &App) -> Div {
+    v_flex()
+        .gap_2()
+        .child(
+            div()
+                .text_caption()
+                .text_color(cx.theme().muted_foreground)
+                .child(label),
+        )
+        .child(field)
+}
+
+fn password_field(
+    password: &gpui::Entity<SecretInputState>,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement {
+    let focused = gpui::Focusable::focus_handle(password.read(cx), cx).is_focused(window);
+    let target = password.clone();
+    crate::controls::text_field(
+        h_flex()
+            .h_9()
+            .pl_3()
+            .gap_1()
+            .rounded_md()
+            .bg(crate::theming::input_background(cx))
+            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                target.update(cx, |input, cx| input.focus(window, cx));
+            })
+            .child(
+                gpui_component::Icon::from(Glyph::Key)
+                    .size_4()
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(div().flex_1().min_w_0().child(password.clone())),
+        focused,
+        window,
+        cx,
+    )
+}
+
 impl Render for AccessView {
     #[allow(clippy::too_many_lines)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -922,6 +1073,10 @@ impl Render for AccessView {
             self.choice = Some(choice);
         }
         let unsealed = matches!(self.snapshot, Snapshot::Unsealed { .. });
+        let entries = match &self.snapshot {
+            Snapshot::Unsealed { contents, .. } => contents.entries.as_slice(),
+            _ => &[],
+        };
         let metadata = self.snapshot.metadata();
         let mut projects: Vec<_> = if self.inputs.is_empty() {
             self.requests
@@ -971,11 +1126,18 @@ impl Render for AccessView {
         let pending_grants = || self.grants.iter().filter(|_| self.inputs.is_empty());
         let shown_grants: Vec<_> = pending_grants().collect();
         let other_requests = !self.requests.is_empty() || !self.unlocks.is_empty();
+        let secret = single(pending_grants().map(|grant| (&grant.scope, &grant.target)))
+            .and_then(|_| grant_secret_name(shown_grants.first()?, entries));
         let requester = header_requester(&shown_grants, other_requests).map(|name| {
             let operation = single(pending_grants().map(|grant| grant.operation))
                 .map_or("use", |operation| permission_operation_label(operation))
                 .to_lowercase();
-            (name, request_summary(&operation, project_title.as_deref()))
+            request_question(
+                &name,
+                &operation,
+                secret.as_deref(),
+                project_title.as_deref(),
+            )
         });
         let mut reasons: Vec<_> = pending_grants()
             .filter(|grant| secretspec_scope(grant.scope))
@@ -988,7 +1150,7 @@ impl Render for AccessView {
                 .group
                 .as_ref()
                 .is_some_and(|group| group.requires(factorseal::UnlockFactorKind::Password));
-        let mut requests = v_flex().gap_4();
+        let mut requests = v_flex().gap_3();
         let mut technical = v_flex().gap_4();
         if self.inputs.is_empty() {
             let mut grouped: BTreeMap<(&str, &str), (Vec<&str>, &SecretServiceAccessContext)> =
@@ -1144,6 +1306,7 @@ impl Render for AccessView {
                 let first = group[0];
                 first.principal == grant.principal
                     && first.application == grant.application
+                    && grant_folder(first) == grant_folder(grant)
                     && first.scope == grant.scope
                     && first.operation == grant.operation
                     && entry_access::entry_label(first).is_some()
@@ -1159,26 +1322,22 @@ impl Render for AccessView {
             let grant = group[0];
             let mut labels: Vec<_> = group
                 .iter()
-                .filter_map(|grant| grant_secret_label(grant))
+                .filter_map(|grant| {
+                    entry_access::entry_label(grant)?;
+                    Some(
+                        grant_secret_name(grant, entries)
+                            .unwrap_or_else(|| "Name unavailable".to_owned()),
+                    )
+                })
                 .collect();
             labels.sort();
-            labels.dedup();
-            let mut card = v_flex().p_4().gap_3().rounded_lg().bg(theme.muted).child(
-                div()
-                    .text_body()
-                    .text_color(theme.muted_foreground)
-                    .child("Secrets"),
-            );
-            if labels.is_empty() {
-                card = card.child(div().text_heading().font_semibold().child("Secret access"));
-            }
-            for label in labels {
-                card = card.child(div().text_heading().font_semibold().child(label));
-            }
-            if let Some(project) = &grant.application.project
-                && project_title.is_none()
-            {
-                card = card.child(detail("Project", display_reason(project), cx));
+            let mut card = v_flex().gap_1();
+            if requester.is_some() && !is_secretspec_request(grant) {
+                card = card.child(fact(
+                    "Program",
+                    fact_path(&grant.principal.application_id),
+                    cx,
+                ));
             }
             technical = technical
                 .child(detail(
@@ -1193,7 +1352,7 @@ impl Render for AccessView {
                 ));
             if requester.is_none() {
                 card = card.child(div().text_body().child(format!(
-                    "{} {}.",
+                    "{} wants to {}.",
                     requester_label(&group).unwrap_or_default(),
                     request_summary(
                         &permission_operation_label(grant.operation).to_lowercase(),
@@ -1202,17 +1361,60 @@ impl Render for AccessView {
                 )));
             }
             if let Some(chain) = launch_chain_label(&grant.application.declared_launch_chain) {
-                card = card.child(detail("Launched from", chain, cx));
+                card = card.child(fact("Launched from", fact_text(&chain), cx));
+            }
+            if let Some(folder) = grant_folder(grant) {
+                card = card.child(fact("Folder", fact_path(folder), cx));
+            }
+            if is_secretspec_request(grant) {
+                let scope = if grant_folder(grant).is_some() {
+                    "Any program that runs SecretSpec in this folder"
+                } else {
+                    "Any program that runs SecretSpec"
+                };
+                card = card.child(fact("Applies to", div().child(scope), cx));
             }
             for (label, value) in [
+                (
+                    "Project",
+                    grant
+                        .application
+                        .project
+                        .as_deref()
+                        .filter(|_| project_title.is_none())
+                        .map(display_reason),
+                ),
                 (
                     "Profile",
                     grant.application.profile.as_deref().map(display_reason),
                 ),
-                ("Folder", grant.application.base_dir.clone()),
             ] {
                 if let Some(value) = value {
-                    card = card.child(detail(label, value, cx));
+                    card = card.child(fact(label, fact_text(&value), cx));
+                }
+            }
+            if !labels.is_empty() {
+                card = card.child(fact(
+                    if labels.len() == 1 {
+                        "Secret"
+                    } else {
+                        "Secrets"
+                    },
+                    fact_secrets(&labels, secret_place(grant), cx),
+                    cx,
+                ));
+            }
+            if requester.is_some()
+                && secret.is_some()
+                && let Some(project) = &project_title
+            {
+                technical = technical.child(detail("Project", project.clone(), cx));
+            }
+            for grant in &group {
+                if !secretspec_scope(grant.scope)
+                    && let Some(id) = entry_access::entry_label(grant)
+                {
+                    technical = technical.child(detail("Item ID", id, cx));
                 }
             }
             technical = technical.child(detail(
@@ -1231,44 +1433,30 @@ impl Render for AccessView {
                 technical = technical.child(detail("Request", display_reason(reason), cx));
             }
             requests = requests.child(card);
-            technical = technical.child(detail(
-                "Executable digest",
-                hex_digest(&grant.principal.executable_digest),
-                cx,
-            ));
+            let digest = hex_digest(&grant.principal.executable_digest);
+            let (first, last) = digest.split_at(32);
+            technical = technical.child(detail("Executable digest", format!("{first} {last}"), cx));
         }
-        requests = requests
-            .child(
-                button("access-technical-details")
-                    .ghost()
-                    .small()
-                    .label(if self.details.expanded {
-                        "Hide technical details −"
-                    } else {
-                        "Technical details +"
-                    })
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.details.expanded = !view.details.expanded;
-                        if view.details.expanded {
-                            view.details.scroll.scroll_to_bottom();
-                        }
-                        cx.notify();
-                    })),
-            )
-            .when(self.details.expanded, |element| {
-                element.child(
-                    technical
-                        .p_4()
-                        .rounded_lg()
-                        .border_1()
-                        .border_color(theme.border)
-                        .child(div().text_caption().text_color(theme.muted_foreground).child(
-                            "The project name comes from the app that asks. Access is given to the program itself, which the system checks.",
-                        )),
-                )
-            });
+        let technical_toggle = button("access-technical-details")
+            .ghost()
+            .small()
+            .ml(rems(-0.5))
+            .text_color(theme.muted_foreground)
+            .icon(if self.details.expanded {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            })
+            .label("Technical details")
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.details.expanded = !view.details.expanded;
+                if view.details.expanded {
+                    view.details.scroll.scroll_to_bottom();
+                }
+                cx.notify();
+            }));
         let header = match &requester {
-            Some((name, summary)) => v_flex()
+            Some(question) => v_flex()
                 .gap_3()
                 .child(
                     h_flex()
@@ -1290,15 +1478,13 @@ impl Render for AccessView {
                                 ),
                         )
                         .child(
-                            v_flex()
+                            div()
                                 .min_w_0()
-                                .child(div().text_heading().font_semibold().child(name.clone()))
-                                .child(
-                                    div()
-                                        .text_body()
-                                        .text_color(theme.muted_foreground)
-                                        .child(summary.clone()),
-                                ),
+                                .text_size(rems(17. / 16.))
+                                .line_clamp(2)
+                                .text_ellipsis()
+                                .font_semibold()
+                                .child(question.clone()),
                         ),
                 )
                 .when_some(quoted_reasons(&reasons), |element, reasons| {
@@ -1368,41 +1554,208 @@ impl Render for AccessView {
                 );
             }
         }
-        crate::motion::enter("access-request", v_flex().size_full().border_1().border_color(theme.border)
-            .capture_key_down(cx.listener(|_, event: &gpui::KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    cx.defer(deny);
-                }
-            }))
-            .bg(theme.background).text_color(theme.foreground).font_family(theme.font_family.clone()).text_body()
-            .child(v_flex().p_6().gap_2().child(h_flex().gap_2().items_center().child(brand_mark(22., theme.foreground)).child(div().text_body().text_color(theme.muted_foreground).child("FactorSeal")))
-                .child(header))
-            .child(div().flex_1().min_h_0().relative()
-                .when(!expired, |details| details.child(div().id("access-request-details").size_full().px_6().pb_4().overflow_y_scroll().track_scroll(&self.details.scroll).child(requests))
-                .vertical_scrollbar(&self.details.scroll)))
-            .when(!expired, |window| window.child(v_flex().p_6().gap_3().border_t_1().border_color(theme.border)
-                .child(div().text_caption().text_color(theme.muted_foreground).child(if !self.inputs.is_empty() { "Saves this value once. No access grant is created." } else if self.grants.is_empty() { "Unseal your vault to continue here." } else { grant_scope_note(&self.grants) }))
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let mut durations = v_flex()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.group_box)
+            .overflow_hidden();
+        for (index, option) in [
+            GrantChoice::ThisWriteOnly,
+            GrantChoice::Hour,
+            GrantChoice::UntilRevoked,
+        ]
+        .into_iter()
+        .filter(|option| {
+            *option != GrantChoice::ThisWriteOnly || single_write_allowed(&self.grants)
+        })
+        .enumerate()
+        {
+            let selected = option == choice;
+            let ends = (selected && option == GrantChoice::Hour)
+                .then(|| hour_end(now, &jiff::tz::TimeZone::system()))
+                .flatten();
+            durations = durations.child(
+                Radio::new(("grant-duration", index))
+                    .accessibility_label(option.label())
+                    .w_full()
+                    .gap_x_3()
+                    .px_3p5()
+                    .py_2p5()
+                    .when(index > 0, |row| row.border_t_1().border_color(theme.border))
+                    .checked(selected)
+                    .disabled(busy)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.choice = Some(option);
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .when(selected, gpui_component::StyledExt::font_semibold)
+                            .child(option.label()),
+                    )
+                    .when_some(ends, |row, ends| {
+                        row.child(
+                            div()
+                                .text_caption()
+                                .text_color(theme.muted_foreground)
+                                .child(ends),
+                        )
+                    }),
+            );
+        }
+        let content = v_flex()
+            .px_6()
+            .py_5()
+            .gap_4()
+            .when(shown_grants.len() > 1, |body| body.py_4().gap_3())
+            .child(header)
+            .when(!expired, |body| body
+                .child(requests)
+                .when_some(if !self.inputs.is_empty() { Some("Saves this value once. No access grant is created.") } else if self.grants.is_empty() { Some("Unseal your vault to continue here.") } else { None }, |element, note| element.child(div().text_caption().text_color(theme.muted_foreground).child(note)))
                 .when(metadata.is_some_and(|metadata| metadata.unlock_policy().groups().len() > 1), |element| element.child(groups))
-                .when((!self.grants.is_empty() || !self.requests.is_empty()) && self.inputs.is_empty(), |element| element.child(field_label("Allow access for", h_flex().gap_2()
-                    .when(single_write_allowed(&self.grants), |row| row.child(button("grant-once").label("This write only").selected(choice == GrantChoice::ThisWriteOnly).disabled(busy).on_click(cx.listener(|view, _, _, cx| { view.choice = Some(GrantChoice::ThisWriteOnly); cx.notify(); }))))
-                    .child(button("grant-hour").label("1 hour").selected(choice == GrantChoice::Hour).disabled(busy).on_click(cx.listener(|view, _, _, cx| { view.choice = Some(GrantChoice::Hour); cx.notify(); })))
-                    .child(button("grant-persistent").label("Until revoked").selected(choice == GrantChoice::UntilRevoked).disabled(busy).on_click(cx.listener(|view, _, _, cx| { view.choice = Some(GrantChoice::UntilRevoked); cx.notify(); }))))))
-                .when(!self.inputs.is_empty() && !busy, |element| element.child(field_label("Secret value", self.editor.value.clone())))
-                .when(needs_password && !busy, |element| element.child(field_label("Vault password", self.password.clone())))
+                .when((!self.grants.is_empty() || !self.requests.is_empty()) && self.inputs.is_empty(), |element| element.child(section("Allow for", durations, cx)))
+                .when(!self.inputs.is_empty() && !busy, |element| element.child(section("Secret value", self.editor.value.clone(), cx)))
+                .when(needs_password && !busy, |element| element.child(section("Vault password", password_field(&self.password, window, cx), cx)))
                 .when_some(self.error.clone(), |element, error| element.child(error_banner(error, theme.danger)))
                 .when(matches!(self.snapshot, Snapshot::Uninitialized { .. }), |element| element.child(div().text_body().child("Set up your vault in FactorSeal Desktop before allowing access.")))
-                .child(h_flex().items_center().justify_end().gap_2()
-                    .child(button("deny-access").ghost().label(if self.inputs.is_empty() { "Deny" } else { "Cancel" }).disabled(self.approving).on_click(cx.listener(|_, _, _, cx| {
-                        cx.defer(|cx| {
-                            deny(cx);
-                        });
-                    })))
-                    .child(button("allow-access").primary().disabled((self.reviewing && self.grants.is_empty() && self.inputs.is_empty() && unsealed) || busy || !matches!(self.snapshot, Snapshot::Sealed { .. } | Snapshot::Unsealed { .. }))
-                        .label(if self.approving { "Authorizing…" } else if busy { "Unsealing…" } else if !self.inputs.is_empty() && unsealed { "Save secret" } else if !self.grants.is_empty() { "Grant access" } else if unsealed && self.reviewing { "Checking access…" } else if unsealed { "Continue" } else { "Unseal to continue" })
-                        .on_click(cx.listener(|view, _, window, cx| view.allow(window, cx)))))))
-            .when(expired, |window| window.child(h_flex().p_6().justify_end().border_t_1().border_color(theme.border)
-                .child(button("close-expired-access").primary().label("Close").on_click(|_, _, cx| cx.defer(close))))))
+                .when(self.details.expanded, |body| {
+                    body.child(technical.p_4().rounded_lg().border_1().border_color(theme.border)
+                        .child(div().text_caption().text_color(theme.muted_foreground).child(
+                            "The project name comes from the app that asks. Access is given to the program itself, which the system checks.",
+                        )))
+                }));
+        crate::motion::enter(
+            "access-request",
+            v_flex()
+                .size_full()
+                .border_1()
+                .border_color(theme.border)
+                .capture_key_down(cx.listener(|_, event: &gpui::KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        cx.defer(deny);
+                    }
+                }))
+                .bg(theme.background)
+                .text_color(theme.foreground)
+                .font_family(theme.font_family.clone())
+                .text_body()
+                .child(
+                    h_flex()
+                        .h_9()
+                        .flex_none()
+                        .px_3p5()
+                        .gap_2()
+                        .border_b_1()
+                        .border_color(theme.border)
+                        .bg(theme.sidebar)
+                        .child(brand_mark(16., theme.foreground))
+                        .child(div().text_caption().font_semibold().child("FactorSeal")),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .relative()
+                        .child(
+                            div()
+                                .id("access-request-details")
+                                .size_full()
+                                .overflow_y_scroll()
+                                .track_scroll(&self.details.scroll)
+                                .child(content),
+                        )
+                        .vertical_scrollbar(&self.details.scroll),
+                )
+                .when(!expired, |window| {
+                    window.child(
+                        h_flex()
+                            .flex_none()
+                            .px_6()
+                            .py_4()
+                            .items_center()
+                            .gap_2()
+                            .border_t_1()
+                            .border_color(theme.border)
+                            .child(technical_toggle)
+                            .child(div().flex_1())
+                            .child(
+                                button("deny-access")
+                                    .ghost()
+                                    .label(if self.inputs.is_empty() {
+                                        "Deny"
+                                    } else {
+                                        "Cancel"
+                                    })
+                                    .children(
+                                        gpui::Keystroke::parse("escape")
+                                            .ok()
+                                            .map(|escape| Kbd::new(escape).outline()),
+                                    )
+                                    .disabled(self.approving)
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.defer(|cx| {
+                                            deny(cx);
+                                        });
+                                    })),
+                            )
+                            .child(
+                                button("allow-access")
+                                    .primary()
+                                    .disabled(
+                                        (self.reviewing
+                                            && self.grants.is_empty()
+                                            && self.inputs.is_empty()
+                                            && unsealed)
+                                            || busy
+                                            || !matches!(
+                                                self.snapshot,
+                                                Snapshot::Sealed { .. } | Snapshot::Unsealed { .. }
+                                            ),
+                                    )
+                                    .label(if self.approving {
+                                        "Authorizing…"
+                                    } else if busy {
+                                        "Unsealing…"
+                                    } else if !self.inputs.is_empty() && unsealed {
+                                        "Save secret"
+                                    } else if !self.grants.is_empty() {
+                                        choice.action()
+                                    } else if unsealed && self.reviewing {
+                                        "Checking access…"
+                                    } else if unsealed {
+                                        "Continue"
+                                    } else {
+                                        "Unseal to continue"
+                                    })
+                                    .on_click(
+                                        cx.listener(|view, _, window, cx| view.allow(window, cx)),
+                                    ),
+                            ),
+                    )
+                })
+                .when(expired, |window| {
+                    window.child(
+                        h_flex()
+                            .mt_auto()
+                            .p_6()
+                            .justify_end()
+                            .border_t_1()
+                            .border_color(theme.border)
+                            .child(
+                                button("close-expired-access")
+                                    .primary()
+                                    .label("Close")
+                                    .on_click(|_, _, cx| cx.defer(close)),
+                            ),
+                    )
+                }),
+        )
     }
 }
 
@@ -1463,16 +1816,11 @@ mod tests {
             },
         };
         assert_eq!(requester_label(&[&grant]).as_deref(), Some("SecretSpec"));
-        assert!(
-            grant_scope_note(std::slice::from_ref(&grant))
-                .contains("any program that runs SecretSpec")
-        );
         grant.scope = Some(factorseal::DocumentKind::LinuxSecretService);
         assert_eq!(
             requester_label(&[&grant]).as_deref(),
             Some(path("factorseal.exe").as_str())
         );
-        assert!(grant_scope_note(std::slice::from_ref(&grant)).contains("entries, app, folder"));
 
         // A SecretSpec write defaults to this write only. An incompatible
         // request must not silently broaden that choice to an hour.
@@ -1735,25 +2083,99 @@ mod tests {
     #[test]
     fn approval_shows_the_profile_once() {
         assert_eq!(
-            grant_secret_label(&secretspec_grant("factorseal", Some("default"))).as_deref(),
+            grant_secret_name(&secretspec_grant("factorseal", Some("default")), &[]).as_deref(),
             Some("DATABASE_URL")
         );
         assert_eq!(
-            grant_secret_label(&secretspec_grant("factorseal", Some("production"))).as_deref(),
+            grant_secret_name(&secretspec_grant("factorseal", Some("production")), &[]).as_deref(),
             Some("DATABASE_URL · Profile: default")
         );
+        assert_eq!(
+            secret_place(&secretspec_grant("factorseal", Some("default"))).as_deref(),
+            Some("demo-app")
+        );
+    }
+
+    #[test]
+    fn a_keyring_request_names_the_item_it_reads() {
+        let item = factorseal::SecretAddress::new("item/06f719e968dea3b3", None).unwrap();
+        let mut grant = secretspec_grant("/usr/bin/secret-tool", None);
+        grant.scope = Some(factorseal::DocumentKind::LinuxSecretService);
+        grant.target = Some(Box::new(factorseal::PermissionTarget::ProjectEntry {
+            namespace: b"service/gh:github.com".to_vec(),
+            address: item.clone(),
+            project: "service/gh:github.com".to_owned(),
+            base_dir: None,
+        }));
+        grant.application.project = Some("service/gh:github.com".to_owned());
+        let entry = |project: &str| factorseal::VaultEntryMetadata {
+            access_project: Some(project.to_owned()),
+            display_name: Some("gh:github.com\u{202E}".to_owned()),
+            display_type: None,
+            display_username: None,
+            display_website: None,
+            updated_at: None,
+            favorite: false,
+            document_kind: factorseal::DocumentKind::LinuxSecretService,
+            partition: factorseal::SECRET_SERVICE_NAMESPACE.to_vec(),
+            address: item.clone(),
+        };
+        let entries = [entry("service/other")];
+        assert_eq!(grant_secret_name(&grant, &entries), None);
+        assert_eq!(grant_folder(&grant), grant.application.base_dir.as_deref());
+        if let Some(factorseal::PermissionTarget::ProjectEntry { base_dir, .. }) =
+            grant.target.as_deref_mut()
+        {
+            *base_dir = Some("/home/john/dev/site".to_owned());
+        }
+        assert_eq!(grant_folder(&grant), Some("/home/john/dev/site"));
+        let entries = [entry("service/gh:github.com")];
+        assert_eq!(
+            grant_secret_name(&grant, &entries).as_deref(),
+            Some("gh:github.com")
+        );
+        assert_eq!(secret_place(&grant).as_deref(), Some("System keyring"));
     }
 
     #[test]
     fn approval_summary_names_the_project_when_there_is_one() {
         assert_eq!(
             request_summary("read", Some("demo-app")),
-            "wants to read secrets for demo-app"
+            "read secrets for demo-app"
         );
-        assert_eq!(request_summary("write", None), "wants to write secrets");
+        assert_eq!(request_summary("write", None), "write secrets");
+        assert_eq!(
+            request_question("/usr/bin/secret-tool", "read", None, Some("demo-app")),
+            "Allow secret-tool to read secrets for demo-app?"
+        );
+        assert_eq!(
+            request_question(
+                "/usr/bin/secret-tool",
+                "read",
+                Some("gh:github.com"),
+                Some("service/gh:github.com")
+            ),
+            "Allow secret-tool to read gh:github.com?"
+        );
+        assert_eq!(
+            request_question("SecretSpec", "write", None, None),
+            "Allow SecretSpec to write secrets?"
+        );
         assert_eq!(single(["a", "a"]), Some("a"));
         assert_eq!(single(["a", "b"]), None);
         assert_eq!(single(Vec::<&str>::new()), None);
+    }
+
+    #[test]
+    fn an_hour_long_grant_says_when_it_ends() {
+        let utc = jiff::tz::TimeZone::UTC;
+        assert_eq!(
+            hour_end(1_791_590_400, &utc).as_deref(),
+            Some("Ends at 01:00")
+        );
+        assert_eq!(hour_end(u64::MAX, &utc), None);
+        assert_eq!(GrantChoice::Hour.action(), "Allow for 1 hour");
+        assert_eq!(GrantChoice::UntilRevoked.label(), "Until revoked");
     }
 
     #[test]
