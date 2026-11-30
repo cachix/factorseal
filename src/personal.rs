@@ -104,6 +104,19 @@ impl PersonalField {
     pub fn is_concealed(&self) -> bool {
         self.concealed || self.field_type.concealed()
     }
+
+    #[must_use]
+    pub fn card_ending(&self) -> Option<String> {
+        let number = self
+            .text()
+            .filter(|_| self.field_type == PersonalFieldType::CardNumber)?;
+        let digits = || number.chars().filter(char::is_ascii_digit);
+        let count = digits().count();
+        let valid = number
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, ' ' | '-'));
+        (valid && count > 4).then(|| digits().skip(count - 4).collect())
+    }
 }
 
 impl Drop for PersonalField {
@@ -804,6 +817,31 @@ mod tests {
         assert_eq!(login.username(), Some("alice"));
         let card = PersonalSecret::template(PersonalSecretKind::Card, "Card".into());
         assert_eq!(card.username(), None);
+    }
+
+    #[test]
+    fn card_endings_are_the_last_four_digits_of_a_card_number() {
+        let number = |value: &str| {
+            PersonalField::new(
+                "number",
+                "Card number",
+                PersonalFieldType::CardNumber,
+                value,
+            )
+        };
+        assert_eq!(
+            number("4111111111114242").card_ending().as_deref(),
+            Some("4242")
+        );
+        assert_eq!(
+            number("4111 1111-1111 4242").card_ending().as_deref(),
+            Some("4242")
+        );
+        assert_eq!(number("4242").card_ending(), None);
+        assert_eq!(number("4111 1111 1111 424x").card_ending(), None);
+        assert_eq!(number("").card_ending(), None);
+        let code = PersonalField::new("code", "Code", PersonalFieldType::Concealed, "41114242");
+        assert_eq!(code.card_ending(), None);
     }
 
     #[test]

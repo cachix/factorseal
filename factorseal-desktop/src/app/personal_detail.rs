@@ -103,6 +103,91 @@ pub(super) fn field_is_empty(field: &PersonalField) -> bool {
     field.value.is_null() || field.text().is_some_and(str::is_empty)
 }
 
+fn item_fields(item: &PersonalSecret) -> impl Iterator<Item = &PersonalField> {
+    item.sections.iter().flat_map(|section| &section.fields)
+}
+
+fn grouped_card_number(number: &str) -> Zeroizing<String> {
+    let mut grouped = Zeroizing::new(String::with_capacity(number.len() * 2));
+    for (index, digit) in number.chars().filter(char::is_ascii_digit).enumerate() {
+        if index > 0 && index % 4 == 0 {
+            grouped.push(' ');
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
+fn masked_card_number(ending: &str) -> String {
+    format!("•••• •••• •••• {ending}")
+}
+
+fn card_number_text(field: &PersonalField, revealed: bool) -> Option<Zeroizing<String>> {
+    let ending = field.card_ending()?;
+    Some(if revealed {
+        grouped_card_number(field.text()?)
+    } else {
+        Zeroizing::new(masked_card_number(&ending))
+    })
+}
+
+fn item_subtitle(item: &PersonalSecret) -> Option<String> {
+    (item.kind == PersonalSecretKind::Card)
+        .then(|| item_fields(item).find_map(PersonalField::card_ending))
+        .flatten()
+        .map(|ending| format!("Card ending {ending}"))
+}
+
+struct JoinedExpiry {
+    month: usize,
+    year: usize,
+    text: String,
+}
+
+fn expiry_text(month: &str, year: &str) -> String {
+    let (month, year) = (month.trim(), year.trim());
+    let year = if year.len() == 4 && year.bytes().all(|byte| byte.is_ascii_digit()) {
+        &year[2..]
+    } else {
+        year
+    };
+    format!("{month:0>2}/{year}")
+}
+
+fn joined_expiry(item: &PersonalSecret) -> Option<JoinedExpiry> {
+    if item.kind != PersonalSecretKind::Card {
+        return None;
+    }
+    let find = |id: &str| {
+        item_fields(item)
+            .enumerate()
+            .find(|(_, field)| field.id == id && !field_is_empty(field))
+            .and_then(|(index, field)| Some((index, field.text()?)))
+    };
+    let ((month, month_text), (year, year_text)) = (find("expMonth")?, find("expYear")?);
+    Some(JoinedExpiry {
+        month,
+        year,
+        text: expiry_text(month_text, year_text),
+    })
+}
+
+fn is_public_key(item: &PersonalSecret, field: &PersonalField) -> bool {
+    item.kind == PersonalSecretKind::SshKey
+        && (matches!(field.id.as_str(), "public-key" | "publicKey")
+            || field.label.eq_ignore_ascii_case("public key"))
+}
+
+fn saved_text(item: &PersonalSecret, index: usize) -> Zeroizing<String> {
+    if let Some(expiry) = joined_expiry(item).filter(|expiry| expiry.month == index) {
+        return Zeroizing::new(expiry.text);
+    }
+    Zeroizing::new(match item_fields(item).nth(index) {
+        Some(field) => field_text(field, true),
+        None => item.notes.clone().unwrap_or_default(),
+    })
+}
+
 fn has_section_groups(item: &PersonalSecret) -> bool {
     item.sections
         .iter()
@@ -371,6 +456,12 @@ impl DesktopView {
     ) -> Div {
         let theme = cx.theme().clone();
         let (title, kind) = vault_entry_label(entry);
+        let kind = self
+            .personal_detail
+            .item
+            .as_ref()
+            .and_then(item_subtitle)
+            .unwrap_or(kind);
         let editing = self.editing_item();
         let actions = if editing {
             Some(Self::render_editor_buttons(cx))
@@ -492,13 +583,19 @@ impl DesktopView {
             return panel.child(self.render_item_editor(cx));
         }
         let grouped = has_section_groups(item);
+        let expiry = joined_expiry(item);
         let mut fields = v_flex().w_full().gap_4();
         let mut index = 0;
         for section in &item.sections {
             let mut rows = Vec::new();
             for field in &section.fields {
-                if !field_is_empty(field) {
-                    rows.push(self.render_personal_value(index, &field.label, Some(field), cx));
+                let label = match &expiry {
+                    Some(expiry) if expiry.month == index => Some("Expiry date"),
+                    Some(expiry) if expiry.year == index => None,
+                    _ => Some(field.label.as_str()),
+                };
+                if let Some(label) = label.filter(|_| !field_is_empty(field)) {
+                    rows.push(self.render_personal_value(index, label, Some(field), cx));
                 }
                 index += 1;
             }
@@ -559,9 +656,12 @@ impl DesktopView {
 
     fn initialize_personal_inputs(&mut self, item: &PersonalSecret, cx: &mut Context<Self>) {
         let mut index = 0;
-        for field in item.sections.iter().flat_map(|section| &section.fields) {
-            let value = Zeroizing::new(field_text(field, true));
-            let masked = field.is_concealed() && !self.personal_detail.revealed.contains(&index);
+        for field in item_fields(item) {
+            let revealed = self.personal_detail.revealed.contains(&index);
+            let (value, masked) = match card_number_text(field, revealed) {
+                Some(text) => (text, false),
+                None => (saved_text(item, index), field.is_concealed() && !revealed),
+            };
             self.add_personal_input(index, &value, masked, cx);
             index += 1;
         }
@@ -585,16 +685,10 @@ impl DesktopView {
     }
 
     fn saved_personal_value(&self, index: usize) -> Option<Zeroizing<String>> {
-        let item = self.personal_detail.item.as_ref()?;
-        let fields: Vec<_> = item
-            .sections
-            .iter()
-            .flat_map(|section| &section.fields)
-            .collect();
-        Some(Zeroizing::new(match fields.get(index) {
-            Some(field) => field_text(field, true),
-            None => item.notes.clone().unwrap_or_default(),
-        }))
+        self.personal_detail
+            .item
+            .as_ref()
+            .map(|item| saved_text(item, index))
     }
 
     pub(super) fn apply_personal_contents(
@@ -938,8 +1032,17 @@ impl DesktopView {
             self.personal_detail.revealed.insert(index);
         }
         let masked = !self.personal_detail.revealed.contains(&index);
+        let card_number = self
+            .personal_detail
+            .item
+            .as_ref()
+            .and_then(|item| item_fields(item).nth(index))
+            .and_then(|field| card_number_text(field, !masked));
         if let Some(input) = self.personal_detail.inputs.get(&index) {
-            input.update(cx, |input, cx| input.set_masked(masked, cx));
+            input.update(cx, |input, cx| match &card_number {
+                Some(text) => input.replace(text, cx),
+                None => input.set_masked(masked, cx),
+            });
         }
         cx.notify();
     }
@@ -1012,10 +1115,16 @@ impl DesktopView {
             .as_ref()
             .map(|totp| Self::render_personal_code(index, totp, cx));
         let show_input = code.is_none();
+        let public_key = field
+            .zip(self.personal_detail.item.as_ref())
+            .is_some_and(|(field, item)| is_public_key(item, field));
+        let copy_public_key =
+            (public_key && !value.is_empty()).then(|| self.render_copy_public_key(index, cx));
         let actions = PersonalActions {
             secret: field.is_none_or(PersonalField::is_concealed),
             empty: value.is_empty(),
             has_code: totp.is_some(),
+            public_key,
             website,
         };
         let muted = cx.theme().muted_foreground;
@@ -1045,11 +1154,30 @@ impl DesktopView {
                     .child(
                         item_editor::field_value()
                             .children(code)
-                            .when(show_input, |value| value.child(input.clone())),
+                            .when(show_input, |value| value.child(input.clone()))
+                            .when_some(copy_public_key, |value, copy| {
+                                value.child(h_flex().px_3().pb_1().child(copy))
+                            }),
                     )
                     .child(self.render_personal_actions(index, actions, &group, cx)),
             )
             .into_any_element()
+    }
+
+    fn render_copy_public_key(&self, index: usize, cx: &mut Context<Self>) -> Button {
+        let copied =
+            self.copied_personal_field == Some(personal_actions::CopiedField::Saved(index));
+        button(("copy-public-key", index))
+            .small()
+            .icon(if copied {
+                IconName::Check
+            } else {
+                IconName::Copy
+            })
+            .label("Copy public key")
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.copy_saved_personal_field(index, cx);
+            }))
     }
 
     fn render_personal_more(cx: &mut Context<Self>) -> impl IntoElement {
@@ -1097,11 +1225,12 @@ impl DesktopView {
             secret,
             empty,
             has_code,
+            public_key,
             website,
         } = actions;
         let labeled = |button: Button, label: &'static str| button.tooltip(label);
         item_editor::field_actions()
-            .when(!empty, |row| {
+            .when(!empty && !public_key, |row| {
                 row.child(on_hover(
                     labeled(
                         button(("copy-personal-field", index))
@@ -1153,10 +1282,12 @@ impl DesktopView {
     }
 }
 
+#[allow(clippy::struct_excessive_bools)]
 struct PersonalActions {
     secret: bool,
     empty: bool,
     has_code: bool,
+    public_key: bool,
     website: Option<String>,
 }
 
@@ -1192,6 +1323,76 @@ mod tests {
         assert_eq!(field_text(&field, false), "alice");
         field.concealed = true;
         assert_eq!(field_text(&field, false), "••••••••");
+    }
+
+    #[test]
+    fn card_numbers_are_grouped_in_fours_and_hidden_to_the_last_four() {
+        assert_eq!(
+            *grouped_card_number("4111111111114242"),
+            "4111 1111 1111 4242"
+        );
+        assert_eq!(
+            *grouped_card_number("3782-822463-10005"),
+            "3782 8224 6310 005"
+        );
+        assert_eq!(masked_card_number("4242"), "•••• •••• •••• 4242");
+        let mut number = PersonalField::new(
+            "number",
+            "Card number",
+            PersonalFieldType::CardNumber,
+            "4111 1111 1111 4242",
+        );
+        assert_eq!(
+            card_number_text(&number, false)
+                .as_deref()
+                .map(String::as_str),
+            Some("•••• •••• •••• 4242")
+        );
+        assert_eq!(
+            card_number_text(&number, true)
+                .as_deref()
+                .map(String::as_str),
+            Some("4111 1111 1111 4242")
+        );
+        number.value = "not a number".into();
+        assert!(card_number_text(&number, false).is_none());
+    }
+
+    #[test]
+    fn cards_show_their_ending_and_one_expiry_row() {
+        let mut card = PersonalSecret::template(PersonalSecretKind::Card, "Visa".into());
+        assert_eq!(item_subtitle(&card), None);
+        assert!(joined_expiry(&card).is_none());
+        for (field, value) in card.sections[0].fields.iter_mut().zip([
+            "John Doe",
+            "4111111111114242",
+            "8",
+            "2029",
+            "123",
+        ]) {
+            field.value = value.into();
+        }
+        assert_eq!(item_subtitle(&card).as_deref(), Some("Card ending 4242"));
+        let expiry = joined_expiry(&card).unwrap();
+        assert_eq!((expiry.month, expiry.year), (2, 3));
+        assert_eq!(*saved_text(&card, 2), "08/29");
+        assert_eq!(*saved_text(&card, 3), "2029");
+        assert_eq!(expiry_text("12", "31"), "12/31");
+        card.kind = PersonalSecretKind::Generic;
+        assert_eq!(item_subtitle(&card), None);
+        assert!(joined_expiry(&card).is_none());
+    }
+
+    #[test]
+    fn only_ssh_keys_have_a_public_key_row() {
+        let key = PersonalSecret::template(PersonalSecretKind::SshKey, "Deploy".into());
+        let fields: Vec<_> = item_fields(&key).collect();
+        assert!(!is_public_key(&key, fields[0]));
+        assert!(is_public_key(&key, fields[1]));
+        let custom = PersonalField::new("custom-0", "Public key", PersonalFieldType::Text, "");
+        assert!(is_public_key(&key, &custom));
+        let note = PersonalSecret::template(PersonalSecretKind::SecureNote, "Note".into());
+        assert!(!is_public_key(&note, &custom));
     }
 
     #[test]
