@@ -1,7 +1,6 @@
 use super::*;
 
-pub(super) const MISSING_UNLOCK_PASSWORD: &str =
-    "Enter the password required by this unlock method.";
+pub(super) const MISSING_UNLOCK_PASSWORD: &str = "Enter your password to unseal the vault.";
 
 const UNKNOWN_CAUSE: &str = "Something went wrong. Try again, or copy the details to report it.";
 
