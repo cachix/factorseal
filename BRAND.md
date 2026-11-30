@@ -122,7 +122,7 @@ addresses, and identifiers.
 ## Interface language
 
 - Prefer direct state: “Vault is sealed”, “Vault is unsealed”, “Sealing vault…”
-- Prefer concrete actions: “Unlock vault”, “Seal now”, “Create vault”
+- Prefer concrete actions: “Unseal vault”, “Seal now”, “Create vault”
 - Explain security in plain language and link to the deeper threat model.
 - Never imply fingerprint unlock is secure where the platform cannot release a
   hardware-bound secret from biometric authorization.

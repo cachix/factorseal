@@ -29,7 +29,7 @@ const keyring = [
 ];
 const dots = (value: string) => '•'.repeat(value.length);
 const unlockSteps = [
-  'Unlock to make your secrets available to authorized applications.',
+  'Unseal to make your secrets available to authorized applications.',
   'Checking your password with this device’s hardware.',
   'Starting the vault service.',
   'Loading your secrets.',
@@ -209,14 +209,14 @@ const unlockSteps = [
             <Mark class="fs-locked__mark" />
             <canvas class="fs-unlock-art" width="260" height="104" data-unlock-art aria-hidden="true"></canvas>
           </span>
-          <h4><span data-sealed-title>Vault is sealed</span><span data-unlocking-title>Unlocking your vault…</span></h4>
+          <h4><span data-sealed-title>Vault is sealed</span><span data-unlocking-title>Unsealing your vault…</span></h4>
           <p data-unlock-step>{unlockSteps[0]}</p>
         </div>
         <span class="fs-locked__password">
           <span class="fs-input fs-input--focus" data-password><span>FactorSeal password</span></span>
           <span class="fs-button fs-button--ghost fs-button--icon"><Icon name="eye" /></span>
         </span>
-        <button type="button" class="fs-button fs-button--primary fs-button--block" data-unlock><Icon name="loader-circle" class="fs-spinner" /><span data-sealed-title>Unlock vault</span><span data-unlocking-title>Unlocking…</span></button>
+        <button type="button" class="fs-button fs-button--primary fs-button--block" data-unlock><Icon name="loader-circle" class="fs-spinner" /><span data-sealed-title>Unseal vault</span><span data-unlocking-title>Unsealing…</span></button>
       </div>
       <footer class="fs-locked__footer">
         <span><span class="fs-button fs-button--ghost fs-button--icon fs-button--small"><Icon name="fs:bug" /></span>Your secrets stay here.</span>

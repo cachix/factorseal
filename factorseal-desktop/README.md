@@ -23,7 +23,7 @@ starts Desktop in the background and opens a separate access dialog. The dialog
 shows the caller's executable, working directory, process ID, and lookup
 attributes; conventional SecretSpec addresses also show project, profile, and
 secret name. Explicit D-Bus unlock prompts show the original requesting application
-and requested collection or item paths under “Unlock system keyring”. Collection
+and requested collection or item paths under “Unseal system keyring”. Collection
 requests explicitly say when no individual secret was specified; item names remain
 encrypted until unlock. Generic keyring lookups show their supplied attributes in
 the main review card. The user can deny the request or allow it and authenticate using
