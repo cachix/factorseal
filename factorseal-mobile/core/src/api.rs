@@ -426,12 +426,15 @@ pub struct Field {
     pub value: Option<serde_json::Value>,
     #[serde(default)]
     pub link: Option<String>,
+    #[serde(default)]
+    pub ending: Option<String>,
 }
 
 impl Drop for Field {
     fn drop(&mut self) {
         self.label.zeroize();
         self.link.zeroize();
+        self.ending.zeroize();
         if let Some(value) = &mut self.value {
             factorseal::personal::zeroize_json_strings(value);
         }

@@ -27,17 +27,17 @@
             "id": "account",
             "label": "Account",
             "fields": [
-              {"id": "username", "label": "Username", "type": "text", "concealed": false, "filled": true, "value": "octocat", "link": null},
-              {"id": "password", "label": "Password", "type": "concealed", "concealed": true, "filled": true, "value": "correct horse battery staple", "link": null},
-              {"id": "url-0", "label": "Website", "type": "url", "concealed": false, "filled": true, "value": "https://github.com/login", "link": null},
-              {"id": "totp", "label": "One-time password", "type": "totp", "concealed": true, "filled": false, "value": "", "link": null}
+              {"id": "username", "label": "Username", "type": "text", "concealed": false, "filled": true, "value": "octocat", "link": null, "ending": null},
+              {"id": "password", "label": "Password", "type": "concealed", "concealed": true, "filled": true, "value": "correct horse battery staple", "link": null, "ending": null},
+              {"id": "url-0", "label": "Website", "type": "url", "concealed": false, "filled": true, "value": "https://github.com/login", "link": null, "ending": null},
+              {"id": "totp", "label": "One-time password", "type": "totp", "concealed": true, "filled": false, "value": "", "link": null, "ending": null}
             ]
           },
           {
             "id": "custom",
             "label": "Custom fields",
             "fields": [
-              {"id": "custom-0", "label": "Recovery", "type": "address", "concealed": false, "filled": true, "value": {"city": "Kyiv"}, "link": null}
+              {"id": "custom-0", "label": "Recovery", "type": "address", "concealed": false, "filled": true, "value": {"city": "Kyiv"}, "link": null, "ending": null}
             ]
           }
         ]
@@ -95,9 +95,9 @@
             "id": "account",
             "label": "Account",
             "fields": [
-              {"id": "username", "label": "Username", "type": "text", "concealed": false, "filled": true, "value": "octocat", "link": null},
-              {"id": "password", "label": "Password", "type": "concealed", "concealed": true, "filled": true, "value": null, "link": null},
-              {"id": "url-0", "label": "Website", "type": "url", "concealed": false, "filled": true, "value": "github.com/login", "link": "https://github.com/login"}
+              {"id": "username", "label": "Username", "type": "text", "concealed": false, "filled": true, "value": "octocat", "link": null, "ending": null},
+              {"id": "password", "label": "Password", "type": "concealed", "concealed": true, "filled": true, "value": null, "link": null, "ending": null},
+              {"id": "url-0", "label": "Website", "type": "url", "concealed": false, "filled": true, "value": "github.com/login", "link": "https://github.com/login", "ending": null}
             ]
           }
         ],
@@ -121,7 +121,7 @@
             "id": "account",
             "label": "Account",
             "fields": [
-              {"id": "username", "label": "Username", "type": "text", "concealed": false, "filled": false, "value": "", "link": null}
+              {"id": "username", "label": "Username", "type": "text", "concealed": false, "filled": false, "value": "", "link": null, "ending": null}
             ]
           }
         ],

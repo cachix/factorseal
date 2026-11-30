@@ -2,7 +2,9 @@ package com.cachix.factorseal.app
 
 import androidx.compose.runtime.Composable
 import com.cachix.factorseal.core.Factor
+import com.cachix.factorseal.core.Field
 import com.cachix.factorseal.core.FieldType
+import com.cachix.factorseal.core.Item
 import com.cachix.factorseal.core.Kind
 import com.cachix.factorseal.core.Strength
 import com.cachix.factorseal.resources.Res
@@ -280,3 +282,26 @@ fun grouped(code: String): String {
     val half = (code.length + 1) / 2
     return "${code.take(half)} ${code.drop(half)}"
 }
+
+fun groupedCardNumber(number: String): String = number.filter { it in '0'..'9' }.chunked(4).joinToString(" ")
+
+fun maskedCardNumber(ending: String): String = "•••• •••• •••• $ending"
+
+fun expiry(
+    month: String,
+    year: String,
+): String {
+    val short = year.trim().takeIf { it.length == 4 && it.all { digit -> digit in '0'..'9' } }?.drop(2) ?: year.trim()
+    return "${month.trim().padStart(2, '0')}/$short"
+}
+
+fun Item.cardEnding(): String? = if (kind == Kind.Card) sections.firstNotNullOfOrNull { section -> section.fields.firstNotNullOfOrNull { it.ending } } else null
+
+fun Item.joinedExpiry(): String? {
+    if (kind != Kind.Card) return null
+    val fields = sections.flatMap { it.fields }
+    fun text(id: String) = fields.firstOrNull { it.id == id && !it.concealed }?.value.text().takeIf { it.isNotEmpty() }
+    return expiry(text("expMonth") ?: return null, text("expYear") ?: return null)
+}
+
+fun Item.isPublicKey(field: Field): Boolean = kind == Kind.SshKey && (field.id == "public-key" || field.id == "publicKey" || field.label.equals("public key", ignoreCase = true))

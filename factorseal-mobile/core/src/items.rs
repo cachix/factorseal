@@ -153,6 +153,7 @@ pub(crate) fn view(item: &PersonalSecret, version: Option<&[u8; 32]>, values: bo
                             link: (shown && field.field_type == PersonalFieldType::Url)
                                 .then(|| field.text().and_then(website::url))
                                 .flatten(),
+                            ending: field.card_ending(),
                         }
                     })
                     .collect(),
@@ -177,6 +178,7 @@ pub(crate) fn draft(item: &PersonalSecret, version: Option<&[u8; 32]>) -> Item {
                 filled: !notes.is_empty(),
                 value: Some(serde_json::Value::String(notes)),
                 link: None,
+                ending: None,
             }],
         });
     }
