@@ -1406,7 +1406,7 @@ struct DesktopView {
     personal_history: personal_history::History<personal_history::Change>,
     personal_toast: u64,
     change_toast: Option<personal_detail::ChangeToast>,
-    copied_personal_field: Option<personal_actions::CopiedField>,
+    personal_copy: Option<personal_actions::PersonalCopy>,
     generator: gpui::Entity<generator::PasswordGenerator>,
     generator_target: Option<generator::GeneratorTarget>,
     generator_anchor: generator::GeneratorAnchor,
@@ -1414,8 +1414,6 @@ struct DesktopView {
     password_strength: Option<factorseal::personal::generator::Strength>,
     password_rating: Option<Task<()>>,
     access_log_watch: Option<Task<()>>,
-    clipboard_notice: Option<u64>,
-    clipboard_notice_leaving: bool,
     error_details_open: bool,
     error_details_copied: bool,
     devices: factorseal::desktop_worker::sync::network::View,
@@ -1803,7 +1801,7 @@ impl DesktopView {
             personal_history: personal_history::History::default(),
             personal_toast: 0,
             change_toast: None,
-            copied_personal_field: None,
+            personal_copy: None,
             generator,
             generator_target: None,
             generator_anchor: generator::GeneratorAnchor::default(),
@@ -1811,8 +1809,6 @@ impl DesktopView {
             password_strength: None,
             password_rating: None,
             access_log_watch: None,
-            clipboard_notice: None,
-            clipboard_notice_leaving: false,
             error_details_open: false,
             error_details_copied: false,
             devices: factorseal::desktop_worker::sync::network::View::default(),
@@ -2148,7 +2144,7 @@ impl DesktopView {
     fn clear_secret_inputs(&mut self, cx: &mut Context<Self>) {
         self.opening = self.opening.wrapping_add(1);
         self.clear_personal_detail();
-        self.copied_personal_field = None;
+        self.personal_copy = None;
         self.close_generator(cx);
         self.password_strength = None;
         self.password_rating = None;
