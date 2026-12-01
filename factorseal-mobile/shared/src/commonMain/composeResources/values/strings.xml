@@ -12,8 +12,8 @@
     <string name="backend_windows_tpm">Windows TPM</string>
 
     <string name="create_your_vault">Create your vault</string>
-    <string name="setup_protection_password">Your password and this device's hardware protect your vault. Both are required to unlock it.</string>
-    <string name="setup_protection_choose">Choose how to unlock this vault.</string>
+    <string name="setup_protection_password">Your password and this device's hardware protect your vault. Both are required to unseal it.</string>
+    <string name="setup_protection_choose">Choose how to unseal this vault.</string>
     <string name="how_protection_works">How device protection works</string>
     <string name="method_password">Password</string>
     <string name="method_biometric">Biometric approval</string>
@@ -32,15 +32,15 @@
     <string name="creating_description">Protecting your vault with this device's hardware.</string>
 
     <string name="vault_is_sealed">Vault is sealed</string>
-    <string name="unlocking_title">Unlocking your vault…</string>
-    <string name="choose_unlock">Choose how to unlock this vault.</string>
-    <string name="unlocking">Unlocking…</string>
-    <string name="unlock_vault">Unlock vault</string>
+    <string name="unlocking_title">Unsealing your vault…</string>
+    <string name="choose_unlock">Choose how to unseal this vault.</string>
+    <string name="unlocking">Unsealing…</string>
+    <string name="unlock_vault">Unseal vault</string>
     <string name="continue_with_biometrics">Continue with biometrics</string>
     <string name="step_biometric">Confirm on this device if it asks.</string>
     <string name="step_verifying">Checking your password with this device’s hardware.</string>
     <string name="step_loading">Loading your secrets.</string>
-    <string name="missing_unlock_password">Enter the password required by this unlock method.</string>
+    <string name="missing_unlock_password">Enter your password to unseal the vault.</string>
     <string name="sealing_vault">Sealing vault…</string>
     <string name="vault_unavailable">Vault unavailable</string>
     <string name="could_not_seal">Could not seal the vault: %1$s</string>
@@ -51,6 +51,7 @@
     <string name="hide_details">Hide details</string>
     <string name="copy_details">Copy details</string>
     <string name="copied">Copied</string>
+    <string name="clipboard_cleared">Clipboard cleared</string>
 
     <string name="search_secrets">Search secrets</string>
     <string name="clear_search">Clear search</string>
@@ -59,6 +60,8 @@
     <string name="unsealed">Unsealed</string>
     <string name="seal">Seal</string>
     <string name="new_item">New item</string>
+    <string name="type_to_filter">Type to filter</string>
+    <string name="import_from_another_app">Import from another app</string>
     <string name="no_personal_secrets">No personal secrets yet</string>
     <string name="no_personal_secrets_line">Add a login or a note, or connect another device to sync your secrets.</string>
     <string name="search_results">Search results</string>
@@ -110,7 +113,6 @@
     <string name="reveal">Reveal</string>
     <string name="undo">Undo</string>
     <string name="dismiss">Dismiss</string>
-    <string name="copied_to_clipboard">Copied to clipboard</string>
     <string name="transfer_credentials">Transfer credentials</string>
     <string name="back_up_vault">Back up vault</string>
     <string name="export_credentials">Export credentials</string>
@@ -176,10 +178,7 @@
     <string name="backup_failed">Backup failed: %1$s</string>
     <string name="import_failed">Import failed: %1$s</string>
     <string name="export_failed">Export failed: %1$s</string>
-    <plurals name="clears_in">
-        <item quantity="one">Clears in %1$d second</item>
-        <item quantity="other">Clears in %1$d seconds</item>
-    </plurals>
+    <string name="clears_in">Clears in %1$d s</string>
     <plurals name="item_count">
         <item quantity="one">%1$d item</item>
         <item quantity="other">%1$d items</item>
@@ -337,7 +336,7 @@
     <string name="reset_to_defaults">Reset to defaults</string>
     <string name="idle_lock_timeout">Seal after inactivity</string>
     <string name="maximum_unlock_duration">Maximum time unsealed</string>
-    <string name="applies_next_unlock">Applies the next time you unlock the vault.</string>
+    <string name="applies_next_unlock">Applies the next time you unseal the vault.</string>
     <string name="idle_exceeds_maximum">The inactivity time cannot be longer than the maximum time unsealed.</string>
     <string name="fill_a_login">Fill a login</string>
     <string name="other_logins">Other logins</string>

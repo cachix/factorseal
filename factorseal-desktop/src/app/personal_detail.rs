@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::{Pixels, ScrollHandle, point};
-use gpui_component::progress::ProgressCircle;
+use gpui_component::{Icon, progress::ProgressCircle};
 
 use super::item_editor::{Draft, EditStart};
 use super::personal_history::{Change, Direction, Step};
@@ -37,6 +37,10 @@ impl PersonalDetail {
 
     pub(super) fn revealed(&self) -> &HashSet<usize> {
         &self.revealed
+    }
+
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub(super) fn scroll_handle(&self) -> ScrollHandle {
@@ -1053,6 +1057,7 @@ impl DesktopView {
                     )
                     .child(self.render_personal_actions(index, actions, &group, cx)),
             )
+            .children(self.render_copy_countdown(personal_actions::CopiedField::Saved(index), cx))
             .into_any_element()
     }
 
@@ -1080,8 +1085,7 @@ impl DesktopView {
         group: &gpui::SharedString,
         cx: &mut Context<Self>,
     ) -> Div {
-        let copied =
-            self.copied_personal_field == Some(personal_actions::CopiedField::Saved(index));
+        let copied = self.personal_copy_confirmed(personal_actions::CopiedField::Saved(index));
         let revealed = self.personal_detail.revealed.contains(&index);
         let shown = copied || revealed;
         let on_hover = |button: Button| {
@@ -1105,15 +1109,16 @@ impl DesktopView {
         } = actions;
         let labeled = |button: Button, label: &'static str| button.tooltip(label);
         item_editor::field_actions()
+            .children(self.render_copy_status(personal_actions::CopiedField::Saved(index), cx))
             .when(!empty, |row| {
                 row.child(on_hover(
                     labeled(
                         button(("copy-personal-field", index))
                             .ghost()
                             .icon(if copied {
-                                IconName::Check
+                                Icon::new(IconName::Check).text_color(cx.theme().success)
                             } else {
-                                IconName::Copy
+                                Icon::new(IconName::Copy)
                             }),
                         if copied { "Copied" } else { "Copy" },
                     )

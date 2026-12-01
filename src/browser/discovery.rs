@@ -26,9 +26,7 @@ impl Browser {
     #[must_use]
     pub fn install_url(self) -> &'static str {
         match self {
-            Self::Firefox => {
-                "https://github.com/cachix/factorseal/tree/main/extensions/browser#firefox"
-            }
+            Self::Firefox => "https://addons.mozilla.org/en-US/firefox/addon/factorseal/",
             _ => {
                 "https://github.com/cachix/factorseal/tree/main/extensions/browser#chromium-chrome-and-edge"
             }

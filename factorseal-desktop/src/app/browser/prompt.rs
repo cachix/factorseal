@@ -335,9 +335,9 @@ impl Render for BrowserView {
             _ => None,
         });
         let status = if unlocking {
-            "Unlocking your vault…"
+            "Unsealing your vault…"
         } else if !unsealed {
-            "Unlock your vault to continue here."
+            "Unseal your vault to continue here."
         } else {
             match self.request.state.as_str() {
                 "awaiting_approval" if pairing => {
@@ -454,12 +454,12 @@ impl Render for BrowserView {
                                                 ),
                                         )
                                         .label(if unlocking {
-                                            "Unlocking…"
+                                            "Unsealing…"
                                         } else if !unsealed {
                                             if pairing {
-                                                "Unlock & Pair"
+                                                "Unseal & Pair"
                                             } else {
-                                                "Unlock to continue"
+                                                "Unseal to continue"
                                             }
                                         } else if !reviewing {
                                             "Saving…"

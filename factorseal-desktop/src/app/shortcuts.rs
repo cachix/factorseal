@@ -518,7 +518,7 @@ fn track_height(height: Rc<Cell<Option<Pixels>>>) -> impl IntoElement {
     .inset_0()
 }
 
-fn palette_row(
+pub(super) fn palette_row(
     icon: gpui_component::Icon,
     label: &'static str,
     detail: Option<&'static str>,

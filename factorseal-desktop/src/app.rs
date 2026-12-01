@@ -59,6 +59,7 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     clipboard::Clipboard,
+    command::CommandState,
     dialog::{Cancel as CancelDialog, Confirm as ConfirmDialog, DialogFooter},
     h_flex,
     input::{self, Input, InputEvent, InputState, Textarea, TextareaState},
@@ -546,9 +547,9 @@ fn setup_protection_description(cx: &App) -> Div {
                 "https://trustedcomputinggroup.org/about/what-is-a-trusted-platform-module-tpm/",
                 cx,
             ))
-            .child("protect your vault. Both are required to unlock it.")
+            .child("protect your vault. Both are required to unseal it.")
     } else {
-        h_flex().child("Choose how to unlock this vault.")
+        h_flex().child("Choose how to unseal this vault.")
     }
 }
 
@@ -1073,7 +1074,7 @@ fn category_guidance(kind: factorseal::DocumentKind) -> CategoryGuidance {
             instructions: const {
                 &[
                     step(
-                        "Keep FactorSeal running while connecting to Wi-Fi. Unlock the vault when asked to make saved passwords available.",
+                        "Keep FactorSeal running while connecting to Wi-Fi. Unseal the vault when asked to make saved passwords available.",
                     ),
                     step(
                         "In your network connection editor, choose to store the password for this user. Enter the password in FactorSeal when connecting.",
@@ -1386,6 +1387,8 @@ struct DesktopView {
     password_confirmation: gpui::Entity<SecretInputState>,
     vault_search: gpui::Entity<InputState>,
     item_name: gpui::Entity<InputState>,
+    new_item_menu: gpui::Entity<CommandState>,
+    new_item_kind: Option<PersonalSecretKind>,
     item_editor: Option<item_editor::Editor>,
     item_leave: item_editor::Leave,
     navigation: vault_layout::Navigation,
@@ -1407,7 +1410,7 @@ struct DesktopView {
     personal_history: personal_history::History<personal_history::Change>,
     personal_toast: u64,
     change_toast: Option<personal_detail::ChangeToast>,
-    copied_personal_field: Option<personal_actions::CopiedField>,
+    personal_copy: Option<personal_actions::PersonalCopy>,
     generator: gpui::Entity<generator::PasswordGenerator>,
     generator_target: Option<generator::GeneratorTarget>,
     generator_anchor: generator::GeneratorAnchor,
@@ -1415,8 +1418,6 @@ struct DesktopView {
     password_strength: Option<factorseal::personal::generator::Strength>,
     password_rating: Option<Task<()>>,
     access_log_watch: Option<Task<()>>,
-    clipboard_notice: Option<u64>,
-    clipboard_notice_leaving: bool,
     error_details_open: bool,
     error_details_copied: bool,
     devices: factorseal::desktop_worker::sync::network::View,
@@ -1700,6 +1701,7 @@ impl DesktopView {
                 }
             });
         let item_name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
+        let new_item_menu = cx.new(|cx| CommandState::new(window, cx));
         let archive_passphrase =
             cx.new(|cx| SecretInputState::new(window, cx).placeholder("Archive passphrase"));
         let archive_passphrase_confirmation = cx
@@ -1796,6 +1798,8 @@ impl DesktopView {
             password_confirmation,
             vault_search,
             item_name,
+            new_item_menu,
+            new_item_kind: None,
             item_editor: None,
             item_leave: item_editor::Leave::default(),
             navigation: vault_layout::Navigation::default(),
@@ -1817,7 +1821,7 @@ impl DesktopView {
             personal_history: personal_history::History::default(),
             personal_toast: 0,
             change_toast: None,
-            copied_personal_field: None,
+            personal_copy: None,
             generator,
             generator_target: None,
             generator_anchor: generator::GeneratorAnchor::default(),
@@ -1825,8 +1829,6 @@ impl DesktopView {
             password_strength: None,
             password_rating: None,
             access_log_watch: None,
-            clipboard_notice: None,
-            clipboard_notice_leaving: false,
             error_details_open: false,
             error_details_copied: false,
             devices: factorseal::desktop_worker::sync::network::View::default(),
@@ -2170,7 +2172,7 @@ impl DesktopView {
         self.transfer_generation = self.transfer_generation.wrapping_add(1);
         self.opening = self.opening.wrapping_add(1);
         self.clear_personal_detail();
-        self.copied_personal_field = None;
+        self.personal_copy = None;
         self.close_generator(cx);
         self.password_strength = None;
         self.password_rating = None;
@@ -2701,10 +2703,11 @@ impl DesktopView {
     }
 
     fn show_import(&mut self, cx: &mut Context<Self>) {
-        self.select_vault_item(VaultSelection::TransferCredentials, cx);
-        if self.selected_vault_item == Some(VaultSelection::TransferCredentials) {
-            self.select_transfer_direction(true, cx);
+        if self.transfer_busy || !self.leave_item_editor(Self::show_import, cx) {
+            return;
         }
+        self.show_vault_item(VaultSelection::TransferCredentials, cx);
+        self.select_transfer_direction(true, cx);
     }
 
     fn toggle_system_integrations(&mut self, cx: &mut Context<Self>) {
@@ -2855,7 +2858,7 @@ impl DesktopView {
             .requires(factorseal::UnlockFactorKind::Password);
 
         let title = if unlocking {
-            "Unlocking your vault…"
+            "Unsealing your vault…"
         } else {
             "Vault is sealed"
         };
@@ -2902,7 +2905,7 @@ impl DesktopView {
                     .child(
                         div()
                             .text_color(theme.muted_foreground)
-                            .child("Choose how to unlock this vault."),
+                            .child("Choose how to unseal this vault."),
                     )
                     .child(choices)
             })
@@ -2918,9 +2921,9 @@ impl DesktopView {
                     .loading(unlocking)
                     .disabled(unlocking)
                     .label(if unlocking {
-                        "Unlocking…"
+                        "Unsealing…"
                     } else if needs_password {
-                        "Unlock vault"
+                        "Unseal vault"
                     } else {
                         "Continue with biometrics"
                     })
@@ -3973,7 +3976,7 @@ impl DesktopView {
                             .text_body()
                             .text_color(theme.muted_foreground)
                             .child(
-                                "Unlock with a password on Linux. Biometric unlock is not available on this platform.",
+                                "Unseal with a password on Linux. Biometrics are not available on this platform.",
                             ),
                     )
                     .child(h_flex().child(link(

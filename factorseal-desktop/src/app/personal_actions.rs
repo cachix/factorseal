@@ -1,6 +1,6 @@
 use std::{
     sync::atomic::{AtomicU64, Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gpui::{Animation, AnimationExt as _, relative};
@@ -9,10 +9,26 @@ use gpui_component::Icon;
 use super::*;
 
 const CLIPBOARD_CLEAR_DELAY: Duration = Duration::from_secs(30);
+const COPY_STATUS_DURATION: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum CopiedField {
     Saved(usize),
+}
+
+pub(super) struct PersonalCopy {
+    field: CopiedField,
+    generation: u64,
+    copy: u64,
+    at: Instant,
+    cleared: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CopyStatus {
+    Copied,
+    Clears(u64),
+    Cleared,
 }
 
 pub(super) fn can_generate_value(
@@ -38,55 +54,145 @@ impl DesktopView {
             value,
             marker.clone(),
         ));
-        self.copied_personal_field = Some(field);
-        self.clipboard_notice = Some(copy);
-        self.clipboard_notice_leaving = false;
+        self.personal_copy = Some(PersonalCopy {
+            field,
+            generation: self.personal_detail.generation(),
+            copy,
+            at: Instant::now(),
+            cleared: false,
+        });
         cx.notify();
         cx.spawn(async move |view, cx| {
-            smol::Timer::after(std::time::Duration::from_secs(2)).await;
-            let _ = view.update(cx, |view, cx| {
-                if view.copied_personal_field == Some(field) {
-                    view.copied_personal_field = None;
-                    cx.notify();
+            loop {
+                smol::Timer::after(Duration::from_secs(1)).await;
+                let counting = view.update(cx, |view, cx| {
+                    let counting = view
+                        .personal_copy
+                        .as_ref()
+                        .is_some_and(|copied| copied.copy == copy && !copied.cleared);
+                    if counting {
+                        cx.notify();
+                    }
+                    counting
+                });
+                if !matches!(counting, Ok(true)) {
+                    break;
                 }
-            });
+            }
         })
         .detach();
         // Only clear our own clipboard entry; preserve anything copied afterwards.
         cx.spawn(async move |view, cx| {
             smol::Timer::after(CLIPBOARD_CLEAR_DELAY).await;
-            cx.update(|cx| {
-                if cx
+            let cleared = cx.update(|cx| {
+                let ours = cx
                     .read_from_clipboard()
                     .as_ref()
                     .and_then(gpui::ClipboardItem::metadata)
-                    == Some(&marker)
-                {
+                    == Some(&marker);
+                if ours {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
                 }
+                ours
             });
-            let _ = view.update(cx, |view, cx| view.dismiss_clipboard_notice(copy, cx));
+            let _ = view.update(cx, |view, cx| view.finish_personal_copy(copy, cleared, cx));
         })
         .detach();
     }
 
-    fn dismiss_clipboard_notice(&mut self, copy: u64, cx: &mut Context<Self>) {
-        if self.clipboard_notice != Some(copy) || self.clipboard_notice_leaving {
+    fn finish_personal_copy(&mut self, copy: u64, cleared: bool, cx: &mut Context<Self>) {
+        let Some(copied) = self
+            .personal_copy
+            .as_mut()
+            .filter(|copied| copied.copy == copy)
+        else {
+            return;
+        };
+        cx.notify();
+        if !cleared {
+            self.personal_copy = None;
             return;
         }
-        self.clipboard_notice_leaving = true;
-        cx.notify();
+        copied.cleared = true;
         cx.spawn(async move |view, cx| {
-            smol::Timer::after(crate::motion::LEAVE_DURATION).await;
+            smol::Timer::after(COPY_STATUS_DURATION).await;
             let _ = view.update(cx, |view, cx| {
-                if view.clipboard_notice == Some(copy) {
-                    view.clipboard_notice = None;
-                    view.clipboard_notice_leaving = false;
+                if view
+                    .personal_copy
+                    .as_ref()
+                    .is_some_and(|copied| copied.copy == copy)
+                {
+                    view.personal_copy = None;
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    fn personal_copy_on(&self, field: CopiedField) -> Option<(&PersonalCopy, CopyStatus)> {
+        self.personal_copy
+            .as_ref()
+            .filter(|copied| {
+                copied.field == field && copied.generation == self.personal_detail.generation()
+            })
+            .map(|copied| (copied, copy_status(copied.at.elapsed(), copied.cleared)))
+    }
+
+    pub(super) fn personal_copy_confirmed(&self, field: CopiedField) -> bool {
+        matches!(self.personal_copy_on(field), Some((_, CopyStatus::Copied)))
+    }
+
+    pub(super) fn render_copy_status(
+        &self,
+        field: CopiedField,
+        cx: &App,
+    ) -> Option<gpui::AnyElement> {
+        let (copied, status) = self.personal_copy_on(field)?;
+        let theme = cx.theme();
+        let copy = copied.copy;
+        let text = h_flex()
+            .relative()
+            .items_center()
+            .gap_1()
+            .mr_1p5()
+            .text_caption()
+            .whitespace_nowrap()
+            .text_color(theme.muted_foreground);
+        Some(match status {
+            CopyStatus::Copied => crate::motion::enter(
+                ("copy-status-copied", copy),
+                text.text_color(theme.success)
+                    .child(Icon::new(IconName::Check).small())
+                    .child("Copied"),
+            )
+            .into_any_element(),
+            CopyStatus::Clears(seconds) => crate::motion::enter(
+                ("copy-status-clears", copy),
+                text.child(clipboard_clear_text(seconds)),
+            )
+            .into_any_element(),
+            CopyStatus::Cleared => crate::motion::enter(
+                ("copy-status-cleared", copy),
+                text.child("Clipboard cleared"),
+            )
+            .into_any_element(),
+        })
+    }
+
+    pub(super) fn render_copy_countdown(&self, field: CopiedField, cx: &App) -> Option<Div> {
+        let (copied, status) = self.personal_copy_on(field)?;
+        if cx.reduce_motion() || status == CopyStatus::Cleared {
+            return None;
+        }
+        let at = copied.at;
+        Some(div().absolute().left_0().right_0().bottom(px(-1.)).child(
+            div().h(px(2.)).bg(cx.theme().primary).with_animation(
+                ("clipboard-clear", copied.copy),
+                Animation::new(CLIPBOARD_CLEAR_DELAY).with_max_fps(30.),
+                move |fill, _| fill.w(relative(time_left(at.elapsed()))),
+            ),
+        ))
     }
 
     pub(super) fn dismiss_change_toast(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -124,9 +230,7 @@ impl DesktopView {
     }
 
     pub(super) fn render_notices(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if self.clipboard_notice.is_none() && self.change_toast.is_none() {
-            return None;
-        }
+        let toast = self.render_change_toast(cx)?;
         Some(
             v_flex()
                 .absolute()
@@ -134,9 +238,7 @@ impl DesktopView {
                 .right_0()
                 .bottom(rems(8. / 16.))
                 .items_center()
-                .gap_2()
-                .children(self.render_change_toast(cx))
-                .children(self.render_clipboard_notice(cx)),
+                .child(toast),
         )
     }
 
@@ -202,59 +304,29 @@ impl DesktopView {
                 ),
         ))
     }
+}
 
-    fn render_clipboard_notice(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let copy = self.clipboard_notice?;
-        let theme = cx.theme();
-        Some(Self::animate_notice(
-            ("clipboard-notice", copy),
-            self.clipboard_notice_leaving,
-            Self::notice(cx)
-                .child(Icon::new(IconName::Check).small().text_color(theme.success))
-                .child("Copied to clipboard")
-                .child(div().text_color(theme.muted_foreground).with_animation(
-                    ("clipboard-clear-text", copy),
-                    Animation::new(CLIPBOARD_CLEAR_DELAY).with_max_fps(30.),
-                    |text, elapsed| text.child(clipboard_clear_text(seconds_left(elapsed))),
-                ))
-                .child(
-                    button("dismiss-clipboard-notice")
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::Close)
-                        .tooltip("Dismiss")
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.dismiss_clipboard_notice(copy, cx);
-                        })),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .bottom_0()
-                        .h(px(2.))
-                        .bg(theme.primary)
-                        .with_animation(
-                            ("clipboard-clear", copy),
-                            Animation::new(CLIPBOARD_CLEAR_DELAY).with_max_fps(30.),
-                            |fill, elapsed| fill.w(relative(1. - elapsed)),
-                        ),
-                ),
-        ))
+fn copy_status(elapsed: Duration, cleared: bool) -> CopyStatus {
+    if cleared {
+        CopyStatus::Cleared
+    } else if elapsed < COPY_STATUS_DURATION {
+        CopyStatus::Copied
+    } else {
+        CopyStatus::Clears(seconds_left(elapsed))
     }
 }
 
-fn seconds_left(elapsed: f32) -> u64 {
-    let left = CLIPBOARD_CLEAR_DELAY.mul_f32(1. - elapsed);
-    left.as_secs() + u64::from(left.subsec_nanos() > 0)
+fn seconds_left(elapsed: Duration) -> u64 {
+    let left = CLIPBOARD_CLEAR_DELAY.saturating_sub(elapsed);
+    (left.as_secs() + u64::from(left.subsec_nanos() > 0)).max(1)
+}
+
+fn time_left(elapsed: Duration) -> f32 {
+    1. - (elapsed.as_secs_f32() / CLIPBOARD_CLEAR_DELAY.as_secs_f32()).min(1.)
 }
 
 fn clipboard_clear_text(seconds: u64) -> String {
-    if seconds == 1 {
-        "Clears in 1 second".into()
-    } else {
-        format!("Clears in {seconds} seconds")
-    }
+    format!("Clears in {seconds} s")
 }
 
 #[cfg(test)]
@@ -262,19 +334,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn clipboard_notice_counts_down_to_the_clear() {
+    fn copied_rows_confirm_then_count_down_to_the_clear() {
+        let status = |millis| copy_status(Duration::from_millis(millis), false);
+        assert_eq!(status(0), CopyStatus::Copied);
+        assert_eq!(status(1_999), CopyStatus::Copied);
+        assert_eq!(status(2_000), CopyStatus::Clears(28));
+        assert_eq!(status(15_000), CopyStatus::Clears(15));
+        assert_eq!(status(29_700), CopyStatus::Clears(1));
+        assert_eq!(status(31_000), CopyStatus::Clears(1));
         assert_eq!(
-            clipboard_clear_text(seconds_left(0.)),
-            "Clears in 30 seconds"
+            copy_status(Duration::from_millis(500), true),
+            CopyStatus::Cleared
         );
-        assert_eq!(
-            clipboard_clear_text(seconds_left(0.5)),
-            "Clears in 15 seconds"
-        );
-        assert_eq!(
-            clipboard_clear_text(seconds_left(0.99)),
-            "Clears in 1 second"
-        );
+        assert_eq!(clipboard_clear_text(28), "Clears in 28 s");
+        assert_eq!(clipboard_clear_text(1), "Clears in 1 s");
+    }
+
+    #[test]
+    fn countdown_bar_runs_down_with_the_clear() {
+        assert_eq!(time_left(Duration::ZERO), 1.);
+        assert_eq!(time_left(Duration::from_secs(15)), 0.5);
+        assert_eq!(time_left(Duration::from_secs(40)), 0.);
     }
 
     #[test]

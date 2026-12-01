@@ -426,9 +426,9 @@ impl Shared {
             match receiver.await {
                 Ok(false) => self.agent().map(|_| ()),
                 Ok(true) => Err(SecretServiceError::Cancelled(
-                    "FactorSeal unlock was cancelled".to_owned(),
+                    "FactorSeal unsealing was cancelled".to_owned(),
                 )),
-                Err(_) => Err(failed("FactorSeal stopped while waiting for unlock").into()),
+                Err(_) => Err(failed("FactorSeal stopped while waiting to unseal").into()),
             }
         };
         match tokio::time::timeout(timeout, wait).await {

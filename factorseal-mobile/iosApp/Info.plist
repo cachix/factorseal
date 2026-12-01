@@ -25,7 +25,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSFaceIDUsageDescription</key>
-	<string>FactorSeal uses Face ID to unlock your vault.</string>
+	<string>FactorSeal uses Face ID to unseal your vault.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>FactorSeal uses the camera to scan QR codes for one-time passwords and device pairing.</string>
 	<key>NSLocalNetworkUsageDescription</key>

@@ -9,7 +9,7 @@ use crate::vault::{
 };
 
 #[cfg(target_os = "linux")]
-const LINUX_BIOMETRIC_UNAVAILABLE: &str = "biometric unlock is not supported on Linux: Linux does not provide a hardware-bound biometric secret, and fprintd match results are not accepted as a cryptographic factor";
+const LINUX_BIOMETRIC_UNAVAILABLE: &str = "biometric unsealing is not supported on Linux: Linux does not provide a hardware-bound biometric secret, and fprintd match results are not accepted as a cryptographic factor";
 
 // The shared fallible signature keeps callers platform-independent; only the
 // Linux implementation currently rejects a native biometric policy here.
