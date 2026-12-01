@@ -18,7 +18,7 @@ import { inlineSvg } from '../lib/svg';
 import '../styles/app.css';
 import '../styles/landing.css';
 
-const lead = 'A local vault for passwords and application secrets, protected by your device’s hardware. Experimental sync keeps personal items up to date across devices without cloud storage.';
+const lead = 'A local vault for passwords and application secrets, protected by your device’s hardware. Sync personal items across your devices without cloud storage.';
 const releases = `${repository}/releases`;
 const platforms = [
   { name: 'Linux', icon: linux },
@@ -102,7 +102,7 @@ const everyday = [
       <div class="landing-container">
         <div class="section-heading centered">
           <h2 id="sync-title">Sync without cloud storage</h2>
-          <p>Pair your phone and computer by scanning a QR code to sync your personal items. Encrypted changes travel directly between devices or through a relay that cannot read them. Sync is experimental.</p>
+          <p>Pair your phone and computer by scanning a QR code to sync your personal items. Encrypted changes travel directly between devices or through a relay that cannot read them.</p>
           <a class="arrow-link csk-text-link" href="/mobile/">About the mobile app <span aria-hidden="true">→</span></a>
         </div>
         <SyncDemo />
