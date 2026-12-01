@@ -189,7 +189,7 @@ pub fn receive<T: serde::de::DeserializeOwned>(reader: &mut impl Read) -> std::i
 }
 #[must_use]
 pub fn unavailable() -> VaultError {
-    VaultError::Protocol("unlock the vault in this Desktop to manage devices".into())
+    VaultError::Protocol("unseal the vault in this Desktop to manage devices".into())
 }
 
 #[cfg(feature = "personal-sync-iroh")]

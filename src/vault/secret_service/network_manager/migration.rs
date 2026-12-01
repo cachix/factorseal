@@ -81,7 +81,7 @@ pub(in crate::vault::secret_service) async fn run(
     let _batch = Guard::acquire(&shared, "migration-batch")
         .map_err(|message| VaultError::Protocol(message.into()))?;
     shared.agent().map_err(|_| {
-        VaultError::Protocol("Unlock FactorSeal before moving Wi-Fi passwords".into())
+        VaultError::Protocol("Unseal FactorSeal before moving Wi-Fi passwords".into())
     })?;
     let connection = Connection::system()
         .await
@@ -137,7 +137,7 @@ pub(in crate::vault::secret_service) async fn run(
         report.entries.push(WifiMigrationEntry {
             connection: "Remaining connections".into(),
             migrated: false,
-            message: "Vault sealed; unlock and retry. Verified copies have been retained".into(),
+            message: "Vault sealed. Unseal it and retry. Verified copies have been retained".into(),
         });
     }
     if let Some(legacy) = legacy {
@@ -367,7 +367,7 @@ async fn migrate_profile(
     version: u64,
     settings: Settings,
 ) -> Result<String, &'static str> {
-    let agent = shared.agent().map_err(|_| "Unlock the vault first")?;
+    let agent = shared.agent().map_err(|_| "Unseal the vault first")?;
     trace_migration!("write lock");
     let _write = shared.wifi_writes.lock().await;
     let uuid = Profile::uuid(&settings).map_err(|_| "Unsupported Wi-Fi profile")?;
