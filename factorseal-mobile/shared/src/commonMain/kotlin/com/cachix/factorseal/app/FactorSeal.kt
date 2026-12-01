@@ -26,6 +26,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -109,9 +110,30 @@ class Toast(
 class Clip(
     val text: String,
     val copied: TimeMark,
-)
+    val source: Any?,
+) {
+    var cleared by mutableStateOf(false)
+        internal set
+
+    fun status(elapsed: Duration = copied.elapsedNow()): ClipStatus = when {
+        cleared -> ClipStatus.Cleared
+        elapsed < CLIP_STATUS_SECONDS.seconds -> ClipStatus.Copied
+        else -> ClipStatus.Clears((CLIPBOARD_SECONDS - elapsed.inWholeSeconds.toInt()).coerceAtLeast(1))
+    }
+}
+
+sealed interface ClipStatus {
+    data object Copied : ClipStatus
+
+    data class Clears(
+        val seconds: Int,
+    ) : ClipStatus
+
+    data object Cleared : ClipStatus
+}
 
 const val CLIPBOARD_SECONDS = 30
+const val CLIP_STATUS_SECONDS = 2
 const val SECURITY_URL = "https://factorseal.dev/security"
 
 enum class SetupMethod(
@@ -468,23 +490,25 @@ class FactorSeal(
         scope.launch { action() }
     }
 
-    fun copy(text: String) {
+    fun copy(
+        text: String,
+        source: Any? = null,
+    ) {
         clip?.let { previous -> if (previous.text != text) host.clearClipboard(previous.text) }
         host.copy(text)
         stale = null
-        val copied = Clip(text, time.markNow())
+        val copied = Clip(text, time.markNow(), source)
         clip = copied
         clipJob?.cancel()
         clipJob =
             scope.launch {
                 delay(CLIPBOARD_SECONDS.seconds)
-                clearClipboard(copied.text)
+                if (clearClipboard(copied.text) == ClipboardClear.Removed) {
+                    copied.cleared = true
+                    delay(CLIP_STATUS_SECONDS.seconds)
+                }
                 if (clip === copied) clip = null
             }
-    }
-
-    fun dismissClip() {
-        clip = null
     }
 
     fun focused() {
@@ -492,8 +516,10 @@ class FactorSeal(
         stale = null
     }
 
-    private fun clearClipboard(text: String) {
-        stale = text.takeUnless(host::clearClipboard)
+    private fun clearClipboard(text: String): ClipboardClear {
+        val result = host.clearClipboard(text)
+        stale = text.takeIf { result == ClipboardClear.Unreadable }
+        return result
     }
 
     fun update(change: Preferences) {

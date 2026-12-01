@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.core.net.toUri
 import com.cachix.factorseal.app.Autofill
+import com.cachix.factorseal.app.ClipboardClear
 import com.cachix.factorseal.app.Files
 import com.cachix.factorseal.app.Host
 import com.cachix.factorseal.core.Platform
@@ -50,10 +51,11 @@ class AndroidHost(
         clipboard.setPrimaryClip(clip)
     }
 
-    override fun clearClipboard(text: String): Boolean {
-        val current = runCatching { clipboard.primaryClip }.getOrNull() ?: return false
-        if (current.getItemAt(0)?.text?.toString() == text) clipboard.clearPrimaryClip()
-        return true
+    override fun clearClipboard(text: String): ClipboardClear {
+        val current = runCatching { clipboard.primaryClip }.getOrNull() ?: return ClipboardClear.Unreadable
+        if (current.getItemAt(0)?.text?.toString() != text) return ClipboardClear.Left
+        clipboard.clearPrimaryClip()
+        return ClipboardClear.Removed
     }
 
     override fun paste(): String? = runCatching {
