@@ -60,6 +60,8 @@
     <string name="unsealed">Unsealed</string>
     <string name="seal">Seal</string>
     <string name="new_item">New item</string>
+    <string name="type_to_filter">Type to filter</string>
+    <string name="import_from_another_app">Import from another app</string>
     <string name="no_personal_secrets">No personal secrets yet</string>
     <string name="no_personal_secrets_line">Add a login or a note, or connect another device to sync your secrets.</string>
     <string name="search_results">Search results</string>

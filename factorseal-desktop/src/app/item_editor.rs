@@ -1486,6 +1486,14 @@ impl DesktopView {
         self.focus_editor_row(key, window, cx);
     }
 
+    pub(super) fn new_personal_item(&mut self, kind: PersonalSecretKind, cx: &mut Context<Self>) {
+        if !self.leave_item_editor(move |view, cx| view.new_personal_item(kind, cx), cx) {
+            return;
+        }
+        self.new_item_kind = Some(kind);
+        self.show_personal_panel(PersonalPanel::NewItem, cx);
+    }
+
     pub(super) fn ensure_new_item_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let drafting = self.is_unsealed()
             && self.selected_vault_item == Some(VaultSelection::PersonalSecrets)
@@ -1494,9 +1502,11 @@ impl DesktopView {
             return;
         }
         let revealed = HashSet::new();
-        let draft = Draft::new_item(PersonalSecretKind::Login, |seed| {
-            make_inputs(seed, &revealed, window, cx)
-        });
+        let kind = self
+            .new_item_kind
+            .take()
+            .unwrap_or(PersonalSecretKind::Login);
+        let draft = Draft::new_item(kind, |seed| make_inputs(seed, &revealed, window, cx));
         self.item_name.update(cx, |name, cx| {
             name.set_value("", window, cx);
             name.focus(window, cx);

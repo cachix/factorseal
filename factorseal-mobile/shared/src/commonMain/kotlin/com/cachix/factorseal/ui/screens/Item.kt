@@ -1141,21 +1141,19 @@ private fun ValueInput(row: EditorRow) {
 }
 
 @Composable
-fun NewItemPage(app: FactorSeal) {
-    val editor = app.editors[Page.New]
+fun NewItemPage(
+    app: FactorSeal,
+    page: Page.New,
+) {
+    val editor = app.editors[page]
     var leaving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val labels = labels()
     val saving = Saving(app, labels, message(Res.string.invalid_setup_key))
-    LaunchedEffect(Unit) {
-        if (Page.New in app.editors) return@LaunchedEffect
-        runCatching { app.call<Response.Drafted>(Request.Template(Kind.Login)).item }.onSuccess { template ->
-            app.editors[Page.New] = Editor.of(template, isNew = true).also { it.template = template }
-        }
-    }
+    LaunchedEffect(page) { runCatching { app.loadNewItem(page) } }
     Salvage(app, editor, saving) { saved -> app.replace(Page.Entry(saved.id)) }
     fun leave() {
-        if (app.editors[Page.New]?.dirty == true) leaving = true else app.back()
+        if (app.editors[page]?.dirty == true) leaving = true else app.back()
     }
     suspend fun create(current: Editor): Boolean {
         val saved = saving.save(current) ?: return false

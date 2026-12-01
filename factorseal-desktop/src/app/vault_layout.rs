@@ -1,3 +1,6 @@
+use gpui::Focusable as _;
+use gpui_component::{IndexPath, command::Command, popover::Popover};
+
 use super::*;
 
 #[derive(Default)]
@@ -252,6 +255,7 @@ impl DesktopView {
     }
 
     fn render_list_header(
+        &self,
         list: &VaultSelection,
         contents: &VaultContents,
         cx: &mut Context<Self>,
@@ -261,18 +265,79 @@ impl DesktopView {
         } else {
             let has_items = contents.entries.iter().any(is_personal_secret);
             Self::list_header("Personal secrets", cx).when(has_items, |header| {
-                header.child(
-                    button("new-personal-secret")
-                        .flex_none()
-                        .primary()
-                        .icon(IconName::Plus)
-                        .tooltip("New item")
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.show_personal_panel(PersonalPanel::NewItem, cx);
-                        })),
-                )
+                header.child(self.render_new_item_menu(cx))
             })
         }
+    }
+
+    fn render_new_item_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let menu = self.new_item_menu.clone();
+        let opened = menu.clone();
+        let view = cx.entity().downgrade();
+        Popover::new("new-item-menu")
+            .anchor(gpui::Anchor::TopRight)
+            .offset(px(6.))
+            .w(rems(248. / 16.))
+            .p_0()
+            .track_focus(&menu.focus_handle(cx))
+            .on_open_change(move |open, window, cx| {
+                if *open {
+                    opened.update(cx, |menu, cx| {
+                        menu.set_query("", window, cx);
+                        if menu.matched_count() > 0 {
+                            menu.set_selected_index(Some(IndexPath::default()), window, cx);
+                        }
+                    });
+                }
+            })
+            .trigger(
+                button("new-personal-secret")
+                    .flex_none()
+                    .primary()
+                    .icon(IconName::Plus)
+                    .tooltip("New item"),
+            )
+            .content(move |_, _, cx| {
+                let popover = cx.entity().downgrade();
+                let view = view.clone();
+                let choices = Command::new(&menu)
+                    .bordered(false)
+                    .rounded(cx.theme().radius_lg)
+                    .max_h(rems(26.))
+                    .placeholder("Type to filter")
+                    .items(PersonalSecretKind::ALL.into_iter().map(|kind| {
+                        let shortcut = (kind == PersonalSecretKind::Login)
+                            .then(|| Box::new(shortcuts::NewLogin) as Box<dyn gpui::Action>);
+                        shortcuts::palette_row(
+                            personal_kind_icon(kind),
+                            kind.label(),
+                            None,
+                            shortcut,
+                        )
+                    }))
+                    .separator()
+                    .item(shortcuts::palette_row(
+                        Glyph::Transfer.into(),
+                        "Import from another app",
+                        None,
+                        None,
+                    ))
+                    .on_confirm(move |index, window, cx| {
+                        let _ = popover.update(cx, |popover, cx| popover.dismiss(window, cx));
+                        let _ = view.update(cx, |view, cx| {
+                            match PersonalSecretKind::ALL.get(index.row) {
+                                Some(kind) => view.new_personal_item(*kind, cx),
+                                None => view.show_import(cx),
+                            }
+                        });
+                    });
+                div()
+                    .on_action(cx.listener(|popover, _: &shortcuts::NewLogin, window, cx| {
+                        popover.dismiss(window, cx);
+                        cx.propagate();
+                    }))
+                    .child(choices)
+            })
     }
 
     fn render_list_rows(
@@ -487,7 +552,7 @@ impl DesktopView {
                 self.scroll_list(
                     v_flex()
                         .w_full()
-                        .child(Self::render_list_header(&list, contents, cx))
+                        .child(self.render_list_header(&list, contents, cx))
                         .child(self.render_list_rows(&list, contents, cx))
                         .child(self.render_vault_page_content(contents, cx)),
                 ),
@@ -507,7 +572,7 @@ impl DesktopView {
                             format!("vault-list-{list:?}"),
                             v_flex()
                                 .size_full()
-                                .child(Self::render_list_header(&list, contents, cx))
+                                .child(self.render_list_header(&list, contents, cx))
                                 .child(div().flex_1().min_h_0().child(
                                     self.scroll_list(self.render_list_rows(&list, contents, cx)),
                                 )),

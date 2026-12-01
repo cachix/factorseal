@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import com.cachix.factorseal.core.CoreBridge
 import com.cachix.factorseal.core.ErrorCode
 import com.cachix.factorseal.core.Factor
+import com.cachix.factorseal.core.Item
 import com.cachix.factorseal.core.Kind
 import com.cachix.factorseal.core.Platform
 import com.cachix.factorseal.core.Request
@@ -72,6 +73,10 @@ private class FakeCore(
 
         Request.Items -> {
             if (state == VaultState.Unsealed) Response.Items(items) else Response.Error(ErrorCode.Sealed, "The vault is sealed.")
+        }
+
+        is Request.Template -> {
+            Response.Drafted(Item("", request.kind, "", favorite = false, sections = emptyList()))
         }
 
         is Request.SyncStart, Request.SyncView, Request.SyncStop -> {
@@ -176,6 +181,20 @@ private fun TestScope.wait(duration: Duration) {
 }
 
 class FactorSealTest {
+    @Test
+    fun picking_a_type_loads_its_template_once_and_leaving_closes_the_draft() = runTest {
+        val (app, core, _) = unlocked()
+        for (page in listOf(Page.New(Kind.Card), Page.New())) {
+            app.open(page)
+            app.loadNewItem(page)
+            app.loadNewItem(page)
+            assertEquals(page.kind, app.editors[page]?.kind)
+            app.back()
+            assertNull(app.editors[page])
+        }
+        assertEquals(listOf(Request.Template(Kind.Card), Request.Template(Kind.Login)), core.requests.filterIsInstance<Request.Template>())
+    }
+
     @Test
     fun without_a_vault_the_app_offers_setup_and_creating_opens_it() = runTest {
         val (app, core, _) = fixture()

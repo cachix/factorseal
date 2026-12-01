@@ -58,6 +58,7 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     clipboard::Clipboard,
+    command::CommandState,
     dialog::{Cancel as CancelDialog, Confirm as ConfirmDialog, DialogFooter},
     h_flex,
     input::{self, Input, InputEvent, InputState, Textarea, TextareaState},
@@ -1385,6 +1386,8 @@ struct DesktopView {
     password_confirmation: gpui::Entity<SecretInputState>,
     vault_search: gpui::Entity<InputState>,
     item_name: gpui::Entity<InputState>,
+    new_item_menu: gpui::Entity<CommandState>,
+    new_item_kind: Option<PersonalSecretKind>,
     item_editor: Option<item_editor::Editor>,
     item_leave: item_editor::Leave,
     navigation: vault_layout::Navigation,
@@ -1684,6 +1687,7 @@ impl DesktopView {
             cx.new(|cx| SecretInputState::new(window, cx).placeholder("Confirm password"));
         let vault_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search secrets"));
         let item_name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
+        let new_item_menu = cx.new(|cx| CommandState::new(window, cx));
         let archive_passphrase =
             cx.new(|cx| SecretInputState::new(window, cx).placeholder("Archive passphrase"));
         let archive_passphrase_confirmation = cx
@@ -1780,6 +1784,8 @@ impl DesktopView {
             password_confirmation,
             vault_search,
             item_name,
+            new_item_menu,
+            new_item_kind: None,
             item_editor: None,
             item_leave: item_editor::Leave::default(),
             navigation: vault_layout::Navigation::default(),
@@ -2697,10 +2703,11 @@ impl DesktopView {
     }
 
     fn show_import(&mut self, cx: &mut Context<Self>) {
-        self.select_vault_item(VaultSelection::TransferCredentials, cx);
-        if self.selected_vault_item == Some(VaultSelection::TransferCredentials) {
-            self.select_transfer_direction(true, cx);
+        if self.transfer_busy || !self.leave_item_editor(Self::show_import, cx) {
+            return;
         }
+        self.show_vault_item(VaultSelection::TransferCredentials, cx);
+        self.select_transfer_direction(true, cx);
     }
 
     fn toggle_system_integrations(&mut self, cx: &mut Context<Self>) {
