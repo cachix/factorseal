@@ -76,8 +76,8 @@ only **Pair with Desktop**. While a request is pending, it shows Desktop guidanc
 and Cancel; login and profile controls appear only after pairing approval.
 
 Open the extension popup and choose **Pair with Desktop**. In Desktop, choose
-**Unlock & Pair** when sealed, or **Pair browser** when already unsealed.
-A successful unlock completes that pairing without another confirmation.
+**Unseal & Pair** when sealed, or **Pair browser** when already unsealed.
+Unsealing completes that pairing without another confirmation.
 Pairing works without granting standing access to any website. The toolbar
 popup offers **Fill this page** and **Save login from this page** on HTTPS
 pages using temporary access from opening the popup. Choose **Enable detection

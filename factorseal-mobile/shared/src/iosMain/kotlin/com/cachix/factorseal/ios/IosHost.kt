@@ -3,6 +3,7 @@ package com.cachix.factorseal.ios
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.cachix.factorseal.app.CLIPBOARD_SECONDS
+import com.cachix.factorseal.app.ClipboardClear
 import com.cachix.factorseal.app.Files
 import com.cachix.factorseal.app.Host
 import com.cachix.factorseal.core.Platform
@@ -66,10 +67,11 @@ class IosHost : Host {
         copied = pasteboard.changeCount
     }
 
-    override fun clearClipboard(text: String): Boolean {
-        if (pasteboard.changeCount == copied) pasteboard.items = emptyList<Map<Any?, *>>()
+    override fun clearClipboard(text: String): ClipboardClear {
+        val ours = pasteboard.changeCount == copied
+        if (ours) pasteboard.items = emptyList<Map<Any?, *>>()
         copied = null
-        return true
+        return if (ours) ClipboardClear.Removed else ClipboardClear.Left
     }
 
     override fun paste(): String? = pasteboard.string

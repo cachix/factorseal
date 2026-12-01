@@ -110,10 +110,11 @@ private class FakeHost(
         clipboard = text
     }
 
-    override fun clearClipboard(text: String): Boolean {
-        if (!readable) return false
-        if (clipboard == text) clipboard = null
-        return true
+    override fun clearClipboard(text: String): ClipboardClear {
+        if (!readable) return ClipboardClear.Unreadable
+        if (clipboard != text) return ClipboardClear.Left
+        clipboard = null
+        return ClipboardClear.Removed
     }
 
     override fun paste(): String? = clipboard
@@ -255,6 +256,34 @@ class FactorSealTest {
         assertEquals("hunter2", host.clipboard)
         wait(2.seconds)
         assertNull(host.clipboard)
+        wait(2.seconds)
+        assertNull(app.clip)
+    }
+
+    @Test
+    fun the_copied_row_confirms_then_counts_down_to_the_clear() = runTest {
+        val (app, _, _) = unlocked()
+        app.copy("hunter2", "password")
+        val clip = assertNotNull(app.clip)
+        assertEquals("password", clip.source)
+        assertEquals(ClipStatus.Copied, clip.status())
+        wait(2.seconds)
+        assertEquals(ClipStatus.Clears(28), clip.status())
+        wait(27.5.seconds)
+        assertEquals(ClipStatus.Clears(1), clip.status())
+        wait(1.seconds)
+        assertEquals(ClipStatus.Cleared, clip.status())
+        assertEquals(clip, app.clip)
+        wait(2.seconds)
+        assertNull(app.clip)
+    }
+
+    @Test
+    fun the_row_skips_cleared_when_something_else_was_copied() = runTest {
+        val (app, _, host) = unlocked()
+        app.copy("hunter2", "password")
+        host.clipboard = "a shopping list"
+        wait(31.seconds)
         assertNull(app.clip)
     }
 

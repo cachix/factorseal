@@ -1,9 +1,6 @@
 package com.cachix.factorseal.ui.screens
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -24,17 +21,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -44,14 +37,11 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.cachix.factorseal.app.CLIPBOARD_SECONDS
 import com.cachix.factorseal.app.FactorSeal
 import com.cachix.factorseal.app.Phase
 import com.cachix.factorseal.app.Toast
 import com.cachix.factorseal.app.text
 import com.cachix.factorseal.resources.Res
-import com.cachix.factorseal.resources.clears_in
-import com.cachix.factorseal.resources.copied_to_clipboard
 import com.cachix.factorseal.resources.dismiss
 import com.cachix.factorseal.resources.glyph_close
 import com.cachix.factorseal.resources.icon_check
@@ -71,9 +61,7 @@ import com.cachix.factorseal.ui.theme.FactorSealTheme
 import com.cachix.factorseal.ui.theme.Shapes
 import com.cachix.factorseal.ui.theme.Theme
 import com.cachix.factorseal.ui.theme.Type
-import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
-import kotlin.math.ceil
 
 private fun Phase.key(settings: Boolean): String = when {
     settings && this !is Phase.Unsealed -> "settings"
@@ -168,7 +156,6 @@ private fun BoxScope.Notices(app: FactorSeal) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         app.toasts.forEach { toast -> key(toast.id) { ToastPill(app, toast) } }
-        app.clip?.let { clip -> key(clip) { ClipNotice(app) } }
     }
 }
 
@@ -218,26 +205,5 @@ private fun ToastPill(
             )
         }
         IconButton(Res.drawable.glyph_close, stringResource(Res.string.dismiss), onClick = { app.dismiss(toast) }, size = ButtonSize.XSmall)
-    }
-}
-
-@Composable
-private fun ClipNotice(app: FactorSeal) {
-    val clip = app.clip ?: return
-    val total = CLIPBOARD_SECONDS * 1000
-    val remaining = remember(clip) { Animatable((1f - clip.copied.elapsedNow().inWholeMilliseconds.toFloat() / total).coerceIn(0f, 1f)) }
-    LaunchedEffect(clip) { remaining.animateTo(0f, tween((remaining.value * total).toInt(), easing = LinearEasing)) }
-    val left by remember(clip) { derivedStateOf { ceil(remaining.value * CLIPBOARD_SECONDS).toInt() } }
-    val bar = Theme.colors.primary
-    Notice(
-        Modifier.drawBehind {
-            val height = 2.dp.toPx()
-            drawRect(bar, Offset(0f, size.height - height), Size(size.width * remaining.value, height))
-        },
-    ) {
-        Icon(Res.drawable.icon_check, size = 16.dp, tint = Theme.colors.success)
-        Text(stringResource(Res.string.copied_to_clipboard), style = Type.caption)
-        Text(pluralStringResource(Res.plurals.clears_in, left, left), style = Type.caption, color = Theme.colors.mutedForeground)
-        IconButton(Res.drawable.glyph_close, stringResource(Res.string.dismiss), onClick = app::dismissClip, size = ButtonSize.XSmall)
     }
 }

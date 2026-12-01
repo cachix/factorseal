@@ -1,5 +1,8 @@
 package com.cachix.factorseal.ui.screens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -33,8 +36,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -44,6 +50,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.cachix.factorseal.app.Addable
+import com.cachix.factorseal.app.CLIPBOARD_SECONDS
+import com.cachix.factorseal.app.Clip
+import com.cachix.factorseal.app.ClipStatus
 import com.cachix.factorseal.app.CustomFieldTypes
 import com.cachix.factorseal.app.Editor
 import com.cachix.factorseal.app.EditorRow
@@ -89,6 +98,8 @@ import com.cachix.factorseal.resources.cancel
 import com.cachix.factorseal.resources.card_ending
 import com.cachix.factorseal.resources.change_undone
 import com.cachix.factorseal.resources.changes_not_saved
+import com.cachix.factorseal.resources.clears_in
+import com.cachix.factorseal.resources.clipboard_cleared
 import com.cachix.factorseal.resources.copied
 import com.cachix.factorseal.resources.copy
 import com.cachix.factorseal.resources.copy_public_key
@@ -620,7 +631,6 @@ private fun Fields(
     val hasTotp = item.sections.any { section -> section.fields.any { it.type == FieldType.Totp && it.filled } }
     var codes by remember(item) { mutableStateOf<List<Code>>(emptyList()) }
     var elapsed by remember(item) { mutableIntStateOf(0) }
-    var copied by remember { mutableStateOf<Pair<String, String>?>(null) }
     LaunchedEffect(item, hasTotp) {
         if (!hasTotp) return@LaunchedEffect
         while (true) {
@@ -634,18 +644,13 @@ private fun Fields(
             }
         }
     }
-    LaunchedEffect(copied) {
-        if (copied != null) {
-            delay(2000)
-            copied = null
-        }
-    }
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         groups.forEach { section ->
             val heading = section.label.takeIf { groups.size > 1 && !it.equals(kindLabel, ignoreCase = true) }
             Group(heading) {
                 section.fields.filter { !it.empty() && !(expiry != null && it.id == "expYear") }.forEach { field ->
                     val key = section.id to field.id
+                    val source = Triple(item.id, section.id, field.id)
                     val code = codes.firstOrNull { it.section == section.id && it.field == field.id }
                     val shown = revealed[key]
                     val ending = field.ending
@@ -653,7 +658,7 @@ private fun Fields(
                     ViewRow(
                         icon = fieldIcon(field.id, field.type),
                         label = if (joined != null) stringResource(Res.string.expiry_date) else field.label,
-                        copied = copied == key,
+                        clip = app.clip?.takeIf { it.source == source },
                         copyLabel = if (item.isPublicKey(field)) stringResource(Res.string.copy_public_key) else null,
                         onCopy = {
                             scope.launch {
@@ -664,10 +669,7 @@ private fun Fields(
                                         !field.concealed -> field.value.text()
                                         else -> shown ?: runCatching { app.call<Response.Value>(Request.Reveal(item.id, section.id, field.id)).value }.getOrNull()
                                     }
-                                if (text != null) {
-                                    app.copy(text)
-                                    copied = key
-                                }
+                                if (text != null) app.copy(text, source)
                             }
                         },
                         onOpen = field.link?.let { url -> { app.host.open(url) } },
@@ -708,19 +710,17 @@ private fun Fields(
         }
         if (item.notesFilled) {
             val key = "" to NOTES_ID
+            val source = Triple(item.id, "", NOTES_ID)
             val shown = revealed[key]
             suspend fun notes() = shown ?: runCatching { app.call<Response.Value>(Request.Reveal(item.id, NOTES_ID, NOTES_ID)).value }.getOrNull()
             Group(null) {
                 ViewRow(
                     icon = Res.drawable.icon_file,
                     label = stringResource(Res.string.notes),
-                    copied = copied == key,
+                    clip = app.clip?.takeIf { it.source == source },
                     onCopy = {
                         scope.launch {
-                            notes()?.let { text ->
-                                app.copy(text)
-                                copied = key
-                            }
+                            notes()?.let { text -> app.copy(text, source) }
                         }
                     },
                     onOpen = null,
@@ -756,7 +756,7 @@ private fun LiveCode(
 private fun ViewRow(
     icon: DrawableResource,
     label: String,
-    copied: Boolean,
+    clip: Clip?,
     onCopy: () -> Unit,
     onOpen: (() -> Unit)?,
     revealed: Boolean,
@@ -764,9 +764,14 @@ private fun ViewRow(
     copyLabel: String? = null,
     value: @Composable () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth()) {
+    val status = clip?.let { clipStatus(it) }
+    val copied = status == ClipStatus.Copied
+    Column(Modifier.fillMaxWidth().clearing(clip.takeIf { status != ClipStatus.Cleared })) {
         Column(Modifier.padding(vertical = 6.dp)) {
-            FieldLabel(icon, label)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FieldLabel(icon, label, Modifier.weight(1f))
+                status?.let { ClipStatusText(it) }
+            }
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -799,10 +804,57 @@ private fun ViewRow(
                     modifier = Modifier.padding(start = 24.dp, top = 6.dp),
                     size = ButtonSize.Small,
                     icon = if (copied) Res.drawable.icon_check else Res.drawable.icon_copy,
+                    tint = if (copied) Theme.colors.success else null,
                 )
             }
         }
         Divider()
+    }
+}
+
+@Composable
+private fun clipStatus(clip: Clip): ClipStatus {
+    var elapsed by remember(clip) { mutableStateOf(clip.copied.elapsedNow()) }
+    LaunchedEffect(clip) {
+        while (true) {
+            delay(1000 - elapsed.inWholeMilliseconds % 1000)
+            elapsed = clip.copied.elapsedNow()
+        }
+    }
+    return clip.status(elapsed)
+}
+
+@Composable
+private fun ClipStatusText(status: ClipStatus) {
+    Row(
+        Modifier.entering(status::class),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        when (status) {
+            ClipStatus.Copied -> {
+                Icon(Res.drawable.icon_check, size = 14.dp, tint = Theme.colors.success)
+                Text(stringResource(Res.string.copied), style = Type.caption, color = Theme.colors.success)
+            }
+
+            is ClipStatus.Clears -> Text(stringResource(Res.string.clears_in, status.seconds), style = Type.caption, color = Theme.colors.mutedForeground)
+
+            ClipStatus.Cleared -> Text(stringResource(Res.string.clipboard_cleared), style = Type.caption, color = Theme.colors.mutedForeground)
+        }
+    }
+}
+
+@Composable
+private fun Modifier.clearing(clip: Clip?): Modifier {
+    if (clip == null || Theme.motion.reduced) return this
+    val total = CLIPBOARD_SECONDS * 1000
+    val remaining = remember(clip) { Animatable((1f - clip.copied.elapsedNow().inWholeMilliseconds.toFloat() / total).coerceIn(0f, 1f)) }
+    LaunchedEffect(clip) { remaining.animateTo(0f, tween((remaining.value * total).toInt(), easing = LinearEasing)) }
+    val bar = Theme.colors.primary
+    return drawWithContent {
+        drawContent()
+        val height = 2.dp.toPx()
+        drawRect(bar, Offset(0f, size.height - height), Size(size.width * remaining.value, height))
     }
 }
 

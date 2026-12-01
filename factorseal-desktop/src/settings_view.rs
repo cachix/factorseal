@@ -629,7 +629,7 @@ impl SettingsView {
                 .gap_3()
                 .child(Self::list(self.security_rows(cx), cx))
                 .child(Self::note(
-                    "Applies the next time you unlock the vault.",
+                    "Applies the next time you unseal the vault.",
                     cx,
                 ))
                 .child(h_flex().text_body().child(protection)),

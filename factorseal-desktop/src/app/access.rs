@@ -668,7 +668,7 @@ fn access_title(has_input: bool, has_grants: bool, explicit_unlock: bool) -> &'s
     } else if has_grants {
         "Allow secret access"
     } else if explicit_unlock {
-        "Unlock system keyring"
+        "Unseal system keyring"
     } else {
         "Review secret access"
     }
@@ -1072,7 +1072,7 @@ impl Render for AccessView {
                 card = card.child(div().font_semibold().child("System keyring"));
             }
             if let Some(objects) = objects {
-                card = card.child(detail("Requested action", "Unlock system keyring", cx));
+                card = card.child(detail("Requested action", "Unseal system keyring", cx));
                 if objects.is_empty() {
                     card = card.child(detail(
                         "Requested items",
@@ -1084,7 +1084,7 @@ impl Render for AccessView {
                     card = card.child(detail("Requested item", unlock_target_label(object), cx));
                 }
                 card = card.child(div().text_body().child(
-                    "Item names and contents stay encrypted while sealed. Unlocking does not give apps access to them.",
+                    "Item names and contents stay encrypted while sealed. Unsealing does not give apps access to them.",
                 ));
             } else if project_coordinates(context).is_none()
                 && !context.attributes.contains_key("project")
@@ -1382,7 +1382,7 @@ impl Render for AccessView {
                 .when(!expired, |details| details.child(div().id("access-request-details").size_full().px_6().pb_4().overflow_y_scroll().track_scroll(&self.details.scroll).child(requests))
                 .vertical_scrollbar(&self.details.scroll)))
             .when(!expired, |window| window.child(v_flex().p_6().gap_3().border_t_1().border_color(theme.border)
-                .child(div().text_caption().text_color(theme.muted_foreground).child(if !self.inputs.is_empty() { "Saves this value once. No access grant is created." } else if self.grants.is_empty() { "Unlock your vault to continue here." } else { grant_scope_note(&self.grants) }))
+                .child(div().text_caption().text_color(theme.muted_foreground).child(if !self.inputs.is_empty() { "Saves this value once. No access grant is created." } else if self.grants.is_empty() { "Unseal your vault to continue here." } else { grant_scope_note(&self.grants) }))
                 .when(metadata.is_some_and(|metadata| metadata.unlock_policy().groups().len() > 1), |element| element.child(groups))
                 .when((!self.grants.is_empty() || !self.requests.is_empty()) && self.inputs.is_empty(), |element| element.child(field_label("Allow access for", h_flex().gap_2()
                     .when(single_write_allowed(&self.grants), |row| row.child(button("grant-once").label("This write only").selected(choice == GrantChoice::ThisWriteOnly).disabled(busy).on_click(cx.listener(|view, _, _, cx| { view.choice = Some(GrantChoice::ThisWriteOnly); cx.notify(); }))))
@@ -1399,7 +1399,7 @@ impl Render for AccessView {
                         });
                     })))
                     .child(button("allow-access").primary().disabled((self.reviewing && self.grants.is_empty() && self.inputs.is_empty() && unsealed) || busy || !matches!(self.snapshot, Snapshot::Sealed { .. } | Snapshot::Unsealed { .. }))
-                        .label(if self.approving { "Authorizing…" } else if busy { "Unlocking…" } else if !self.inputs.is_empty() && unsealed { "Save secret" } else if !self.grants.is_empty() { "Grant access" } else if unsealed && self.reviewing { "Checking access…" } else if unsealed { "Continue" } else { "Unlock to continue" })
+                        .label(if self.approving { "Authorizing…" } else if busy { "Unsealing…" } else if !self.inputs.is_empty() && unsealed { "Save secret" } else if !self.grants.is_empty() { "Grant access" } else if unsealed && self.reviewing { "Checking access…" } else if unsealed { "Continue" } else { "Unseal to continue" })
                         .on_click(cx.listener(|view, _, window, cx| view.allow(window, cx)))))))
             .when(expired, |window| window.child(h_flex().p_6().justify_end().border_t_1().border_color(theme.border)
                 .child(button("close-expired-access").primary().label("Close").on_click(|_, _, cx| cx.defer(close))))))
@@ -1411,7 +1411,7 @@ mod tests {
     use super::*;
     #[test]
     fn unlock_dialog_describes_collection_and_item_requests() {
-        assert_eq!(access_title(false, false, true), "Unlock system keyring");
+        assert_eq!(access_title(false, false, true), "Unseal system keyring");
         assert_eq!(access_title(false, true, true), "Allow secret access");
         assert_eq!(access_title(true, true, true), "Save a secret");
         for path in [

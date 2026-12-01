@@ -28,6 +28,12 @@ interface Autofill {
     fun enable()
 }
 
+enum class ClipboardClear {
+    Removed,
+    Left,
+    Unreadable,
+}
+
 interface Host {
     val platform: Platform
     val directory: String
@@ -37,7 +43,7 @@ interface Host {
 
     fun copy(text: String)
 
-    fun clearClipboard(text: String): Boolean
+    fun clearClipboard(text: String): ClipboardClear
 
     fun paste(): String?
 

@@ -295,7 +295,7 @@ impl DesktopRuntime {
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
         {
-            return Err("an unlock attempt is already running");
+            return Err("the vault is already unsealing");
         }
         crate::timing::begin_unlock();
         let runtime = Arc::clone(self);
@@ -310,7 +310,7 @@ impl DesktopRuntime {
         {
             self.unlock_in_progress.store(false, Ordering::Release);
             crate::timing::finish_unlock("worker_started", "error");
-            return Err("could not start the unlock worker");
+            return Err("could not start unsealing the vault");
         }
         Ok(())
     }
@@ -327,7 +327,7 @@ impl DesktopRuntime {
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
         {
-            return Err("an initialization or unlock attempt is already running");
+            return Err("the vault is already being created or unsealed");
         }
         let runtime = Arc::clone(self);
         let _ = self.events.try_send(Snapshot::Initializing);
@@ -1346,7 +1346,7 @@ impl DesktopRuntime {
                 .map_err(|_| "worker lock unavailable")?;
             let input = pipe
                 .as_mut()
-                .ok_or("Unlock the vault in this Desktop to manage devices")?;
+                .ok_or("Unseal the vault in this Desktop to manage devices")?;
             factorseal::desktop_worker::sync::send(input, command)
                 .map_err(|error| error.to_string())?;
         }
