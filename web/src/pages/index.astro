@@ -18,7 +18,7 @@ import { inlineSvg } from '../lib/svg';
 import '../styles/app.css';
 import '../styles/landing.css';
 
-const lead = 'A password manager that keeps your vault on your own devices, locked by their security chip. No account, no cloud vault, no subscription.';
+const lead = 'A local vault for passwords and application secrets, protected by your device’s hardware. Experimental sync keeps personal items up to date across devices without cloud storage.';
 const releases = `${repository}/releases`;
 const platforms = [
   { name: 'Linux', icon: linux },
@@ -34,8 +34,8 @@ const quickstart = [
   { title: 'Pair your phone', body: 'Open Devices, show a pairing code, and scan it with the mobile app.' },
 ];
 const reasons = [
-  { icon: 'cloud-off', title: 'No account, no cloud', body: 'There is no FactorSeal account and no server that stores your vault. Your computer and phone sync with each other, encrypted end to end.' },
-  { icon: 'fs:lock', title: 'A stolen copy is useless', body: 'Your vault opens only with your password and the security chip inside your device. A copy taken from your computer cannot be opened anywhere else.' },
+  { icon: 'cloud-off', title: 'No account or cloud storage', body: 'Pair your devices to sync personal items with end-to-end encryption.' },
+  { icon: 'fs:lock', title: 'Your hardware protects your vault', body: 'Each paired device protects its own vault with its security chip. A copied vault file still needs the original device’s hardware to unseal.' },
   { icon: 'fs:key', title: 'Apps get one login, not your vault', body: 'The browser extension and other apps never hold your vault. They ask FactorSeal for one login, and you choose what they get.' },
 ];
 const everyday = [
@@ -50,7 +50,7 @@ const everyday = [
 
 <StarlightPage
   frontmatter={{
-    title: 'Your secrets stay here.',
+    title: 'Your devices. Your vault.',
     description: lead,
     template: 'splash',
     hero: { tagline: '' },
@@ -63,7 +63,7 @@ const everyday = [
     <LandingHero class="hero-section" glow={false}>
       <div class="landing-container hero-inner">
         <div class="hero-copy">
-          <h1>Your secrets<br /><span>stay here.</span></h1>
+          <h1>Your devices.<br /> <span>Your vault.</span></h1>
           <p class="hero-lead">{lead}</p>
           <ButtonGroup class="hero-actions">
             <Button href="#download" arrow>Get FactorSeal</Button>
@@ -84,7 +84,7 @@ const everyday = [
       <div class="landing-container">
         <div class="section-heading centered">
           <h2 id="reasons-title">Why FactorSeal</h2>
-          <p>Most password managers keep your vault on their servers and open all of it at once. FactorSeal works differently.</p>
+          <p>FactorSeal is <a class="csk-text-link" href={repository}>open source</a>, with a vault core written in Rust.</p>
         </div>
         <div class="reasons">
           {reasons.map(({ icon, title, body }) => (
@@ -101,8 +101,8 @@ const everyday = [
     <section class="showcase" aria-labelledby="sync-title">
       <div class="landing-container">
         <div class="section-heading centered">
-          <h2 id="sync-title">Sync without a cloud</h2>
-          <p>Pair your phone and computer by scanning a QR code, and they keep each other up to date. Changes travel encrypted, straight between your devices or through a relay that cannot read them. No FactorSeal server ever holds your vault. Sync is experimental.</p>
+          <h2 id="sync-title">Sync without cloud storage</h2>
+          <p>Pair your phone and computer by scanning a QR code to sync your personal items. Encrypted changes travel directly between devices or through a relay that cannot read them. Sync is experimental.</p>
           <a class="arrow-link csk-text-link" href="/mobile/">About the mobile app <span aria-hidden="true">→</span></a>
         </div>
         <SyncDemo />
