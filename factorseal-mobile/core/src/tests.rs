@@ -379,6 +379,25 @@ fn every_template_saves_and_reads_back() {
 }
 
 #[test]
+fn hidden_card_numbers_still_show_their_ending() {
+    let directory = tempfile::tempdir().unwrap();
+    let core = core(directory.path());
+    create(&core);
+    let mut item = send(&core, &json!({"type": "template", "kind": "card"}))["item"].clone();
+    item["title"] = json!("Visa");
+    set(&mut item, "card", "number", "4111 1111 1111 4242");
+    let saved = send(
+        &core,
+        &json!({"type": "save", "item": draft(&item), "version": null}),
+    );
+    let shown = send(&core, &json!({"type": "item", "id": saved["id"]}))["item"].clone();
+    let number = field(&shown, "card", "number");
+    assert_eq!(number["value"], Value::Null);
+    assert_eq!(number["ending"], "4242");
+    assert_eq!(field(&shown, "card", "code")["ending"], Value::Null);
+}
+
+#[test]
 fn tools_generate_rate_and_normalize_without_a_vault() {
     let directory = tempfile::tempdir().unwrap();
     let core = core(directory.path());

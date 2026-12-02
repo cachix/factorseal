@@ -150,6 +150,7 @@ data class Field(
     val filled: Boolean = false,
     val value: JsonElement? = null,
     val link: String? = null,
+    val ending: String? = null,
 )
 
 @Serializable

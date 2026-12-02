@@ -63,12 +63,17 @@ import com.cachix.factorseal.app.NOTES_ID
 import com.cachix.factorseal.app.Page
 import com.cachix.factorseal.app.ToastAction
 import com.cachix.factorseal.app.USERNAME_ID
+import com.cachix.factorseal.app.cardEnding
 import com.cachix.factorseal.app.dateLabel
 import com.cachix.factorseal.app.dayLabel
 import com.cachix.factorseal.app.fieldIcon
 import com.cachix.factorseal.app.grouped
+import com.cachix.factorseal.app.groupedCardNumber
 import com.cachix.factorseal.app.icon
+import com.cachix.factorseal.app.isPublicKey
+import com.cachix.factorseal.app.joinedExpiry
 import com.cachix.factorseal.app.label
+import com.cachix.factorseal.app.maskedCardNumber
 import com.cachix.factorseal.app.message
 import com.cachix.factorseal.app.text
 import com.cachix.factorseal.app.timeLabel
@@ -90,12 +95,14 @@ import com.cachix.factorseal.resources.add_field
 import com.cachix.factorseal.resources.add_to_favorites
 import com.cachix.factorseal.resources.already_has_otp
 import com.cachix.factorseal.resources.cancel
+import com.cachix.factorseal.resources.card_ending
 import com.cachix.factorseal.resources.change_undone
 import com.cachix.factorseal.resources.changes_not_saved
 import com.cachix.factorseal.resources.clears_in
 import com.cachix.factorseal.resources.clipboard_cleared
 import com.cachix.factorseal.resources.copied
 import com.cachix.factorseal.resources.copy
+import com.cachix.factorseal.resources.copy_public_key
 import com.cachix.factorseal.resources.could_not_delete
 import com.cachix.factorseal.resources.could_not_undo
 import com.cachix.factorseal.resources.custom_field
@@ -106,6 +113,7 @@ import com.cachix.factorseal.resources.delete_body
 import com.cachix.factorseal.resources.delete_title
 import com.cachix.factorseal.resources.discard
 import com.cachix.factorseal.resources.edit
+import com.cachix.factorseal.resources.expiry_date
 import com.cachix.factorseal.resources.field_name
 import com.cachix.factorseal.resources.field_type
 import com.cachix.factorseal.resources.generate_password
@@ -424,7 +432,7 @@ fun ItemPage(
                         TitleInput(editing, modifier)
                     }
                 },
-                subtitle = { Text(stringResource(current.kind.label()), color = Theme.colors.mutedForeground, maxLines = 1) },
+                subtitle = { Text(current.cardEnding()?.let { stringResource(Res.string.card_ending, it) } ?: stringResource(current.kind.label()), color = Theme.colors.mutedForeground, maxLines = 1) },
                 actions =
                 if (editing == null) {
                     {
@@ -618,6 +626,7 @@ private fun Fields(
     val scope = rememberCoroutineScope()
     val kindLabel = stringResource(item.kind.label())
     val hidden = stringResource(Res.string.hidden)
+    val expiry = item.joinedExpiry()
     val groups = item.sections.filter { section -> section.fields.any { !it.empty() } }
     val hasTotp = item.sections.any { section -> section.fields.any { it.type == FieldType.Totp && it.filled } }
     var codes by remember(item) { mutableStateOf<List<Code>>(emptyList()) }
@@ -639,20 +648,24 @@ private fun Fields(
         groups.forEach { section ->
             val heading = section.label.takeIf { groups.size > 1 && !it.equals(kindLabel, ignoreCase = true) }
             Group(heading) {
-                section.fields.filter { !it.empty() }.forEach { field ->
+                section.fields.filter { !it.empty() && !(expiry != null && it.id == "expYear") }.forEach { field ->
                     val key = section.id to field.id
                     val source = Triple(item.id, section.id, field.id)
                     val code = codes.firstOrNull { it.section == section.id && it.field == field.id }
                     val shown = revealed[key]
+                    val ending = field.ending
+                    val joined = expiry.takeIf { field.id == "expMonth" }
                     ViewRow(
                         icon = fieldIcon(field.id, field.type),
-                        label = field.label,
+                        label = if (joined != null) stringResource(Res.string.expiry_date) else field.label,
                         clip = app.clip?.takeIf { it.source == source },
+                        copyLabel = if (item.isPublicKey(field)) stringResource(Res.string.copy_public_key) else null,
                         onCopy = {
                             scope.launch {
                                 val text =
                                     when {
                                         code != null -> code.value
+                                        joined != null -> joined
                                         !field.concealed -> field.value.text()
                                         else -> shown ?: runCatching { app.call<Response.Value>(Request.Reveal(item.id, section.id, field.id)).value }.getOrNull()
                                     }
@@ -679,7 +692,16 @@ private fun Fields(
                     ) {
                         when {
                             code != null -> LiveCode(code, elapsed)
+
+                            joined != null -> Text(joined)
+
+                            ending != null -> {
+                                val description = stringResource(Res.string.card_ending, ending)
+                                Text(shown?.let(::groupedCardNumber) ?: maskedCardNumber(ending), Modifier.semantics { if (shown == null) contentDescription = description }, style = Type.mono, maxLines = 1)
+                            }
+
                             field.concealed -> Text(shown ?: MASK, Modifier.semantics { if (shown == null) contentDescription = hidden }, style = if (shown == null) Type.body else Type.mono, maxLines = if (shown == null) 1 else Int.MAX_VALUE)
+
                             else -> Text(field.value.text())
                         }
                     }
@@ -739,6 +761,7 @@ private fun ViewRow(
     onOpen: (() -> Unit)?,
     revealed: Boolean,
     onReveal: (() -> Unit)?,
+    copyLabel: String? = null,
     value: @Composable () -> Unit,
 ) {
     val status = clip?.let { clipStatus(it) }
@@ -766,10 +789,21 @@ private fun ViewRow(
                         onClick = onReveal,
                     )
                 }
-                IconButton(
-                    if (copied) Res.drawable.icon_check else Res.drawable.icon_copy,
-                    stringResource(if (copied) Res.string.copied else Res.string.copy),
+                if (copyLabel == null) {
+                    IconButton(
+                        if (copied) Res.drawable.icon_check else Res.drawable.icon_copy,
+                        stringResource(if (copied) Res.string.copied else Res.string.copy),
+                        onClick = onCopy,
+                    )
+                }
+            }
+            if (copyLabel != null) {
+                Button(
+                    copyLabel,
                     onClick = onCopy,
+                    modifier = Modifier.padding(start = 24.dp, top = 6.dp),
+                    size = ButtonSize.Small,
+                    icon = if (copied) Res.drawable.icon_check else Res.drawable.icon_copy,
                     tint = if (copied) Theme.colors.success else null,
                 )
             }

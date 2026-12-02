@@ -107,6 +107,7 @@
     <string name="saved">Saved</string>
     <string name="not_saved">Not saved: %1$s</string>
     <string name="copy">Copy</string>
+    <string name="copy_public_key">Copy public key</string>
     <string name="open">Open</string>
     <string name="hide">Hide</string>
     <string name="hidden">Hidden</string>
@@ -245,6 +246,8 @@
     <string name="kind_bank_account">Bank account</string>
     <string name="kind_document">Document</string>
     <string name="kind_other">Other</string>
+    <string name="card_ending">Card ending %1$s</string>
+    <string name="expiry_date">Expiry date</string>
 
     <string name="scan_qr_code">Scan QR code</string>
     <string name="no_qr_code">No QR code found in this image.</string>
