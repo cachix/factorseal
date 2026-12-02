@@ -35,9 +35,9 @@ expires = 2026-11-12
 reason = "fontdb 0.23, used by the component SVG renderer, still uses this parser. A direct Cargo version override cannot replace its APIs."
 migration = "DEP-6: migrate fontdb and the component SVG renderer together to maintained font parsing and validate font fallback, accessibility, and every enabled renderer."
 
-# Factorseal, Desktop, ashpd 0.13/0.14, and gpui-tray use zbus 6.
-# GPUI CE's oo7 0.6, accessibility, ashpd 0.11 via rfd, and notification parents still use zbus 5
-# and its standalone helpers. See docs/development.md for the remaining DEP-7 migration paths.
+# Factorseal, Desktop, ashpd 0.13/0.14, gpui-tray, and notify-rust use zbus 6.
+# GPUI CE's oo7 0.6 and accessibility dependencies still use zbus 5 and its
+# standalone helpers. See docs/development.md for the remaining DEP-7 paths.
 [[exception]]
 id = "RUSTSEC-2026-0370"
 package = "zvariant"
@@ -46,7 +46,7 @@ owner = "Factorseal maintainers"
 reviewed = 2026-11-05
 expires = 2026-11-12
 reason = "Standalone zvariant moved into zbus 6's wire module. The pinned zbus 5, AT-SPI, and zbus-lockstep parents still require its existing API."
-migration = "DEP-7: direct callers, ashpd 0.13/0.14, and gpui-tray use zbus 6; migrate oo7, AT-SPI/accesskit, ashpd 0.11 through rfd, notify-rust, and zbus-lockstep next; validate portals, tray, keyring, and accessibility on native targets."
+migration = "DEP-7: migrate oo7, AT-SPI/accesskit, and zbus-lockstep to zbus 6. Validate portals, tray, keyring, and accessibility on native targets."
 
 [[exception]]
 id = "RUSTSEC-2026-0371"

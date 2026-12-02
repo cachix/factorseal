@@ -814,13 +814,12 @@ impl SettingsView {
         self.error = None;
         cx.notify();
         cx.spawn(async move |view, cx| {
-            let chosen = rfd::AsyncFileDialog::new()
-                .add_filter("Diagnostic report", &["json"])
-                .set_file_name("factorseal-diagnostics.json")
-                .save_file()
-                .await;
-            let result = if let Some(chosen) = chosen {
-                let path = chosen.path().to_owned();
+            let chosen = crate::file_dialog::save_file(
+                None,
+                "factorseal-diagnostics.json",
+                ("Diagnostic report", "json"),
+            ).await;
+            let result = if let Some(path) = chosen {
                 Some(smol::unblock(move || factorseal::diagnostics::export(&path)).await)
             } else {
                 None

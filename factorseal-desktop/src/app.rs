@@ -2412,18 +2412,16 @@ impl DesktopView {
         }
         self.transfer_busy = true;
         cx.spawn(async move |view, cx| {
-            let chosen = rfd::AsyncFileDialog::new()
-                .set_title(if is_import {
-                    "Choose private age identity"
-                } else {
-                    "Choose public age recipient"
-                })
-                .pick_file()
-                .await;
+            let title = if is_import {
+                "Choose private age identity"
+            } else {
+                "Choose public age recipient"
+            };
+            let chosen = crate::file_dialog::pick_file(title, None).await;
             let _ = view.update(cx, |view, cx| {
                 view.transfer_busy = false;
                 if let Some(chosen) = chosen {
-                    view.transfer_key_file = Some(chosen.path().to_owned());
+                    view.transfer_key_file = Some(chosen);
                     view.transfer_notice = None;
                 }
                 cx.notify();
@@ -2515,30 +2513,27 @@ impl DesktopView {
         let replace_existing = self.transfer_replace_existing;
         let runtime = Arc::clone(&self.runtime);
         cx.spawn(async move |view, cx| {
-            let dialog = rfd::AsyncFileDialog::new()
-                .set_title(match (format.is_native(), is_import) {
-                    (true, true) => "Choose backup to restore",
-                    (true, false) => "Save vault backup",
-                    (false, true) => "Choose credentials to import",
-                    (false, false) => "Save credential transfer",
-                })
-                .add_filter(format.label(), &[format.extension()]);
-            let chosen = if is_import {
-                dialog.pick_file().await
-            } else {
-                dialog
-                    .set_file_name(format!("factorseal-{}.{}", if format.is_native() { "backup" } else { "credentials" }, format.extension()))
-                    .save_file()
-                    .await
+            let title = match (format.is_native(), is_import) {
+                (true, true) => "Choose backup to restore",
+                (true, false) => "Save vault backup",
+                (false, true) => "Choose credentials to import",
+                (false, false) => "Save credential transfer",
             };
-            let Some(chosen) = chosen else {
+            let filter = (format.label(), format.extension());
+            let chosen = if is_import {
+                crate::file_dialog::pick_file(title, Some(filter)).await
+            } else {
+                let export_kind = if format.is_native() { "backup" } else { "credentials" };
+                let file_name = format!("factorseal-{export_kind}.{}", format.extension());
+                crate::file_dialog::save_file(Some(title), &file_name, filter).await
+            };
+            let Some(path) = chosen else {
                 let _ = view.update(cx, |view, cx| {
                     view.transfer_busy = false;
                     cx.notify();
                 });
                 return;
             };
-            let path = chosen.path().to_owned();
             let operation_path = path.clone();
             let commit_runtime = Arc::clone(&runtime);
             let commit_metadata = metadata.clone();
@@ -2586,12 +2581,8 @@ impl DesktopView {
                         prepared.len(), if format.is_native() { "restore" } else { "import" }, prepared.preserved_only(),
                         if replace_existing { "replaced" } else { "kept" },
                     );
-                    let decision = rfd::AsyncMessageDialog::new()
-                        .set_title(if format.is_native() { "Review restore" } else { "Review import" })
-                        .set_description(preview)
-                        .set_buttons(rfd::MessageButtons::OkCancel)
-                        .show().await;
-                    if decision != rfd::MessageDialogResult::Ok {
+                    let title = if format.is_native() { "Review restore" } else { "Review import" };
+                    if !crate::file_dialog::confirm(title, &preview).await {
                         let _ = view.update(cx, |view, cx| {
                             view.transfer_busy = false;
                             view.transfer_notice = None;
