@@ -352,9 +352,9 @@ mod tests {
 
     #[test]
     fn countdown_bar_runs_down_with_the_clear() {
-        assert_eq!(time_left(Duration::ZERO), 1.);
-        assert_eq!(time_left(Duration::from_secs(15)), 0.5);
-        assert_eq!(time_left(Duration::from_secs(40)), 0.);
+        assert!((time_left(Duration::ZERO) - 1.).abs() <= f32::EPSILON);
+        assert!((time_left(Duration::from_secs(15)) - 0.5).abs() <= f32::EPSILON);
+        assert!(time_left(Duration::from_secs(40)).abs() <= f32::EPSILON);
     }
 
     #[test]

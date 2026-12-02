@@ -1170,8 +1170,7 @@ impl DesktopView {
     }
 
     fn render_copy_public_key(&self, index: usize, cx: &mut Context<Self>) -> Button {
-        let copied =
-            self.copied_personal_field == Some(personal_actions::CopiedField::Saved(index));
+        let copied = self.personal_copy_confirmed(personal_actions::CopiedField::Saved(index));
         button(("copy-public-key", index))
             .small()
             .icon(if copied {
