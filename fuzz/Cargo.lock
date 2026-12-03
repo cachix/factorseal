@@ -1027,6 +1027,7 @@ dependencies = [
  "hmac 0.12.1",
  "hpke",
  "interprocess",
+ "leb128",
  "libc",
  "ml-dsa",
  "nix",

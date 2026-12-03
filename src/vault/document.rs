@@ -152,7 +152,7 @@ impl SecretDocument {
         kind: DocumentKind,
         expected_partition: Option<&[u8]>,
     ) -> VaultResult<Self> {
-        let mut document = AutoCommit::load(snapshot).map_err(automerge_error)?;
+        let mut document = load_snapshot(snapshot)?;
         document.set_actor(ActorId::from(actor_id));
         let format = document
             .get(ROOT, FORMAT_KEY)
@@ -196,7 +196,7 @@ impl SecretDocument {
         actor_id: &[u8],
         kind: DocumentKind,
     ) -> VaultResult<MigratedDocument> {
-        let document = AutoCommit::load(snapshot).map_err(automerge_error)?;
+        let document = load_snapshot(snapshot)?;
         let format = document
             .get(ROOT, FORMAT_KEY)
             .map_err(automerge_error)?
@@ -789,6 +789,34 @@ fn automerge_error(error: impl std::fmt::Display) -> VaultError {
     VaultError::Automerge(error.to_string())
 }
 
+fn load_snapshot(snapshot: &[u8]) -> VaultResult<AutoCommit> {
+    // AutoCommit::save writes a document, optionally followed by orphaned
+    // changes. Validate the framing of those supported chunks before passing
+    // the snapshot to Automerge's general-purpose loader.
+    // https://automerge.org/automerge-binary-format-spec/#chunks
+    let incorrect_framing = || VaultError::InvalidData("invalid vault snapshot framing".into());
+    let mut remaining = snapshot;
+    let mut accepted_types: &[u8] = &[0];
+    loop {
+        let Some(([0x85, 0x6f, 0x4a, 0x83, _, _, _, _, chunk_type], mut body)) =
+            remaining.split_first_chunk()
+        else {
+            return Err(incorrect_framing());
+        };
+        if !accepted_types.contains(chunk_type) {
+            return Err(incorrect_framing());
+        }
+        let length = leb128::read::unsigned(&mut body).map_err(|_| incorrect_framing())?;
+        let length = usize::try_from(length).map_err(|_| incorrect_framing())?;
+        remaining = body.get(length..).ok_or_else(incorrect_framing)?;
+        if remaining.is_empty() {
+            break;
+        }
+        accepted_types = &[1, 2];
+    }
+    AutoCommit::load(snapshot).map_err(automerge_error)
+}
+
 #[cfg(test)]
 mod tests {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -801,6 +829,44 @@ mod tests {
     };
 
     const DEVICE: DeviceKeyId = DeviceKeyId::from_bytes([9; 32]);
+
+    #[test]
+    fn snapshot_loader_accepts_documents_with_changes() {
+        let mut document = AutoCommit::new();
+        document.put(ROOT, "value", "before").unwrap();
+        let mut snapshot = document.save();
+        document.put(ROOT, "value", "after").unwrap();
+        snapshot.extend(document.save_incremental());
+
+        let loaded = load_snapshot(&snapshot).unwrap();
+        let (value, _) = loaded.get(ROOT, "value").unwrap().unwrap();
+        assert_eq!(value.as_str(), Some("after"));
+
+        snapshot.pop();
+        assert!(matches!(
+            load_snapshot(&snapshot),
+            Err(VaultError::InvalidData(_))
+        ));
+    }
+
+    #[test]
+    fn snapshot_loader_rejects_experimental_bundles() {
+        let mut document = AutoCommit::new();
+        document.put(ROOT, "value", "test").unwrap();
+        let mut snapshot = document.save();
+        let heads = document.get_heads();
+        let bundle = document.bundle(heads).unwrap();
+
+        assert!(matches!(
+            load_snapshot(bundle.bytes()),
+            Err(VaultError::InvalidData(_))
+        ));
+        snapshot.extend_from_slice(bundle.bytes());
+        assert!(matches!(
+            load_snapshot(&snapshot),
+            Err(VaultError::InvalidData(_))
+        ));
+    }
 
     fn caller() -> CallerIdentity {
         CallerIdentity::new(

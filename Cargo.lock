@@ -2901,6 +2901,7 @@ dependencies = [
  "interprocess",
  "iroh",
  "landlock",
+ "leb128",
  "libc",
  "ml-dsa",
  "network-manager-protocol",

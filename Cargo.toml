@@ -33,6 +33,7 @@ vault-store = [
     "dep:getrandom_04",
     "dep:ghash",
     "dep:hmac",
+    "dep:leb128",
     "dep:ml-dsa",
     "dep:polyval",
     "dep:tokio",
@@ -155,6 +156,7 @@ qrcode = { version = "0.14.1", default-features = false, features = ["svg"], opt
 hpke = { version = "=0.14.1", default-features = false, features = ["alloc", "mlkem", "aes", "hkdfsha2", "getrandom"], optional = true }
 # Feature-unify HPKE's newer AES implementation with key-schedule wiping.
 aes-gcm-hpke = { package = "aes-gcm", version = "0.11.1", features = ["zeroize"], optional = true }
+leb128 = { version = "0.2.7", optional = true }
 ml-dsa = { version = "0.1.1", features = ["zeroize"], optional = true }
 percent-encoding = { version = "2.3.2", optional = true }
 polyval = { version = "0.6.2", features = ["zeroize"], optional = true }
