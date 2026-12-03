@@ -1,29 +1,8 @@
 # Temporary compatibility exceptions, NOT ignored vulnerabilities. The checker
 # permits only this exact package/version and informational advisory, until expiry.
 # Baseline reviewed 2026-10-13; zbus helper advisories reviewed 2026-11-05,
-# both with cargo-audit 0.22.2. No vulnerabilities were reported; the six
-# findings are maintenance warnings. Keep the existing 2026-11-12 expiry
-# while migrating their parents. Desktop, native sync, and D-Bus use these crates.
-
-[[exception]]
-id = "RUSTSEC-2025-0141"
-package = "bincode"
-version = "1.3.3"
-owner = "Factorseal maintainers"
-reviewed = 2026-10-13
-expires = 2026-11-12
-reason = "GPUI CE component base enables syntect's embedded syntax assets, serialized with bincode; changing formats requires rebuilding the parent assets."
-migration = "DEP-1: feature-gate unused highlighting in gpui-base, or migrate syntect and its assets together."
-
-[[exception]]
-id = "RUSTSEC-2024-0436"
-package = "paste"
-version = "1.0.15"
-owner = "Factorseal maintainers"
-reviewed = 2026-10-13
-expires = 2026-11-12
-reason = "Compile-time macro dependency of Metal, netlink-packet-core, pulp, and rav1e; all parents must migrate to remove it across platforms."
-migration = "DEP-3: migrate Metal, netlink-packet-core, pulp, and rav1e to maintained macro support such as pastey; check Linux, Windows, and macOS builds."
+# both with cargo-audit 0.22.2. Keep the existing 2026-11-12 expiry while
+# migrating the remaining unmaintained dependencies.
 
 [[exception]]
 id = "RUSTSEC-2026-0192"
@@ -32,8 +11,8 @@ version = "0.25.1"
 owner = "Factorseal maintainers"
 reviewed = 2026-10-13
 expires = 2026-11-12
-reason = "fontdb 0.23, used by the component SVG renderer, still uses this parser. A direct Cargo version override cannot replace its APIs."
-migration = "DEP-6: migrate fontdb and the component SVG renderer together to maintained font parsing and validate font fallback, accessibility, and every enabled renderer."
+reason = "GPUI CE 0.3.0 declares this parser as a direct dependency."
+migration = "DEP-6: remove the unused dependency upstream in GPUI CE, then update the desktop dependency and validate font rendering and fallback."
 
 # Factorseal, Desktop, ashpd 0.13/0.14, gpui-tray, and notify-rust use zbus 6.
 # GPUI CE's oo7 0.6 and accessibility dependencies still use zbus 5 and its

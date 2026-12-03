@@ -180,13 +180,12 @@ adapter where that session-wide trust is appropriate.
 
 Pull requests and a daily scheduled workflow run the RustSec checker. Reported
 vulnerabilities, yanked crates, new warnings, expired exceptions and obsolete
-exceptions fail CI. Six transitive unmaintained-crate advisories currently have
-exact package/version exceptions, with an owner, expiry and migration task in
-[the dependency policy](security/dependency-exceptions.toml). These are accepted
-maintenance risks, not resolved advisories; no vulnerability can use that
-exception path. Desktop's direct notify dependency was upgraded, but compatible
-GUI dependency parents still retain the six flagged crates. GUI libraries are
-outside the separately built CLI key owner's dependency graph.
+exceptions fail CI. The policy allows temporary exceptions for exact versions
+of unmaintained crates. The four remaining entries cover `ttf-parser` and the
+standalone zbus helpers. Their owners, expiry dates and migration tasks are in
+[the dependency policy](security/dependency-exceptions.toml). `chrono` also
+has an unmaintained-crate advisory and fails the check. The separately built
+CLI key owner excludes Desktop's GUI libraries.
 
 ## Honest limitations
 

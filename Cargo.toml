@@ -11,6 +11,7 @@ repository = "https://github.com/cachix/factorseal"
 members = [
     "crates/hardwareseal",
     "crates/network-manager-protocol",
+    "crates/paste-compat",
     "crates/secret-service-protocol",
     "factorseal-desktop",
     "factorseal-mobile/core",
@@ -281,6 +282,10 @@ opt-level = 3
 ashpd = { git = "https://github.com/domenkozar/ashpd.git", rev = "718c60e4786923916860daacec69295be7cef8bb" }
 # Windows route discovery without WMI: https://github.com/n0-computer/net-tools/pull/226
 netwatch = { git = "https://github.com/domenkozar/net-tools.git", rev = "0b252c90a768cae2aacba8d304e1de5a4ed062db" }
+# Use pastey through the macro names transitive dependencies still expect.
+paste = { path = "crates/paste-compat" }
+# Upstream replaces unmaintained bincode with serde-wincode in syntect's syntax dumps.
+syntect = { git = "https://github.com/trishume/syntect.git", rev = "7acaeb58af26f7686af10529f69a77020a34d352" }
 # Upstream replaces unmaintained proc-macro-error2 with proc-macro-error3.
 # Keep the workspace crates on the same source: Nix's Cargo vendor directory
 # cannot contain registry and Git copies with identical names and versions.
