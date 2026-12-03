@@ -94,8 +94,9 @@ and zbus 6 has merged in [PR #388](https://github.com/gpui-ce/gpui-ce/pull/388)
 and still needs a compatible GPUI release.
 Desktop does not call GPUI's credential-storage APIs. gpui-tray 0.3 and
 notify-rust 4.19 use zbus 6. Linux file dialogs use the XDG FileChooser portal
-through ashpd 0.14 and zbus 6. Linux keeps the Zenity fallback and confirmation
-behavior from the previous file-dialog backend.
+through ashpd 0.14 and zbus 6. Selecting a file on Linux requires an installed
+portal backend that implements FileChooser. Import and restore confirmations
+use the Desktop window's GPUI prompt.
 See [GPUI CE integration](gpui-ce.md) for the component compatibility Git pin
 and its validation limits.
 

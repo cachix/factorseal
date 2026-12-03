@@ -819,16 +819,20 @@ impl SettingsView {
                 "factorseal-diagnostics.json",
                 ("Diagnostic report", "json"),
             ).await;
-            let result = if let Some(path) = chosen {
-                Some(smol::unblock(move || factorseal::diagnostics::export(&path)).await)
-            } else {
-                None
+            let result = match chosen {
+                Ok(Some(path)) => Some(
+                    smol::unblock(move || factorseal::diagnostics::export(&path))
+                        .await
+                        .map_err(|_| "Could not export diagnostics. Choose a writable location and try again."),
+                ),
+                Ok(None) => None,
+                Err(error) => Some(Err(error)),
             };
             let _ = view.update(cx, |view, cx| {
                 view.export_busy = false;
                 match result {
                     Some(Ok(())) => view.export_complete = true,
-                    Some(Err(_)) => view.error = Some("Could not export diagnostics. Choose a writable location and try again."),
+                    Some(Err(error)) => view.error = Some(error),
                     None => {}
                 }
                 cx.notify();

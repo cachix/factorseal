@@ -151,6 +151,10 @@ impl DesktopView {
             return;
         };
         let metadata = metadata.clone();
+        let Some(window) = cx.global::<DesktopWindow>().handle else {
+            self.cancel_system_transfer();
+            return;
+        };
         let runtime = Arc::clone(&self.runtime);
         let replace = self.transfer_replace_existing;
         self.close_item_editor(cx);
@@ -167,7 +171,7 @@ impl DesktopView {
                 Ok(prepared) => {
                     let preview = format!("{} items are ready to import. {} contain data without full functional support.\n\nExisting items will be {}. Keep the source vault until you have verified important credentials.",
                         prepared.len(), prepared.preserved_only(), if replace { "replaced" } else { "kept" });
-                    let confirmed = crate::file_dialog::confirm("Review import", &preview).await;
+                    let confirmed = confirm_transfer(window, "Review import", &preview, "Import", cx).await;
                     if !view.update(cx, |view, _| view.system_transfer_current(generation)).unwrap_or(false) { return; }
                     if !confirmed {
                         let _ = view.update(cx, |view, cx| view.system_transfer_event(Event::Cancelled, cx));

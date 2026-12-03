@@ -48,9 +48,9 @@ pub(crate) enum AccessEvent {
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyWindowHandle, App, Bounds, ColorExt as _, Context, Div, Global, HighlightStyle, Hsla,
-    MenuItem, Render, ScrollHandle, StyledText, Subscription, Task, Window, WindowBounds,
-    WindowOptions, actions, div, prelude::*, px, rems, size, svg,
+    AnyWindowHandle, App, AsyncApp, Bounds, ColorExt as _, Context, Div, Global, HighlightStyle,
+    Hsla, MenuItem, PromptButton, PromptLevel, Render, ScrollHandle, StyledText, Subscription,
+    Task, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, rems, size, svg,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, IconName, Root, Selectable as _, Side, Sizable as _, Size,
@@ -229,6 +229,28 @@ struct TransferCompletion {
 enum TransferOperation {
     Prepared(crate::runtime::PreparedImport),
     Exported(TransferCompletion),
+}
+
+async fn confirm_transfer(
+    window: AnyWindowHandle,
+    title: &str,
+    preview: &str,
+    action: &str,
+    cx: &mut AsyncApp,
+) -> bool {
+    let answer = window.update(cx, |_, window, cx| {
+        window.prompt(
+            PromptLevel::Info,
+            title,
+            Some(preview),
+            &[PromptButton::ok(action), PromptButton::cancel("Cancel")],
+            cx,
+        )
+    });
+    match answer {
+        Ok(answer) => matches!(answer.await, Ok(0)),
+        Err(_) => false,
+    }
 }
 
 impl Global for EventTask {}
@@ -2420,9 +2442,13 @@ impl DesktopView {
             let chosen = crate::file_dialog::pick_file(title, None).await;
             let _ = view.update(cx, |view, cx| {
                 view.transfer_busy = false;
-                if let Some(chosen) = chosen {
-                    view.transfer_key_file = Some(chosen);
-                    view.transfer_notice = None;
+                match chosen {
+                    Ok(Some(path)) => {
+                        view.transfer_key_file = Some(path);
+                        view.transfer_notice = None;
+                    }
+                    Ok(None) => {}
+                    Err(error) => view.transfer_notice = Some(TransferNotice::Error(error.into())),
                 }
                 cx.notify();
             });
@@ -2512,6 +2538,7 @@ impl DesktopView {
         self.transfer_notice = None;
         let replace_existing = self.transfer_replace_existing;
         let runtime = Arc::clone(&self.runtime);
+        let window = window.window_handle();
         cx.spawn(async move |view, cx| {
             let title = match (format.is_native(), is_import) {
                 (true, true) => "Choose backup to restore",
@@ -2527,12 +2554,16 @@ impl DesktopView {
                 let file_name = format!("factorseal-{export_kind}.{}", format.extension());
                 crate::file_dialog::save_file(Some(title), &file_name, filter).await
             };
-            let Some(path) = chosen else {
-                let _ = view.update(cx, |view, cx| {
-                    view.transfer_busy = false;
-                    cx.notify();
-                });
-                return;
+            let path = match chosen {
+                Ok(Some(path)) => path,
+                other => {
+                    let _ = view.update(cx, |view, cx| {
+                        view.transfer_busy = false;
+                        view.transfer_notice = other.err().map(|error| TransferNotice::Error(error.into()));
+                        cx.notify();
+                    });
+                    return;
+                }
             };
             let operation_path = path.clone();
             let commit_runtime = Arc::clone(&runtime);
@@ -2581,8 +2612,12 @@ impl DesktopView {
                         prepared.len(), if format.is_native() { "restore" } else { "import" }, prepared.preserved_only(),
                         if replace_existing { "replaced" } else { "kept" },
                     );
-                    let title = if format.is_native() { "Review restore" } else { "Review import" };
-                    if !crate::file_dialog::confirm(title, &preview).await {
+                    let (title, action) = if format.is_native() {
+                        ("Review restore", "Restore")
+                    } else {
+                        ("Review import", "Import")
+                    };
+                    if !confirm_transfer(window, title, &preview, action, cx).await {
                         let _ = view.update(cx, |view, cx| {
                             view.transfer_busy = false;
                             view.transfer_notice = None;
