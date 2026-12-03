@@ -814,11 +814,7 @@ impl SettingsView {
         self.error = None;
         cx.notify();
         cx.spawn(async move |view, cx| {
-            let chosen = crate::file_dialog::save_file(
-                None,
-                "factorseal-diagnostics.json",
-                ("Diagnostic report", "json"),
-            ).await;
+            let chosen = crate::file_dialog::save_file(cx, "factorseal-diagnostics.json").await;
             let result = match chosen {
                 Ok(Some(path)) => Some(
                     smol::unblock(move || factorseal::diagnostics::export(&path))

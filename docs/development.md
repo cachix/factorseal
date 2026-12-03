@@ -93,10 +93,10 @@ Stable GPUI CE 0.3 uses oo7 0.6 with zbus 5. The upstream migration to oo7 0.7
 and zbus 6 has merged in [PR #388](https://github.com/gpui-ce/gpui-ce/pull/388)
 and still needs a compatible GPUI release.
 Desktop does not call GPUI's credential-storage APIs. gpui-tray 0.3 and
-notify-rust 4.19 use zbus 6. Linux file dialogs use the XDG FileChooser portal
-through ashpd 0.14 and zbus 6. Selecting a file on Linux requires an installed
-portal backend that implements FileChooser. Import and restore confirmations
-use the Desktop window's GPUI prompt.
+notify-rust 4.19 use zbus 6. Desktop uses GPUI for file dialogs and for
+import and restore confirmation prompts. GPUI's Linux file picker uses the
+XDG FileChooser portal through the pinned ashpd backport and zbus 6. Linux
+requires an installed portal backend that implements FileChooser.
 See [GPUI CE integration](gpui-ce.md) for the component compatibility Git pin
 and its validation limits.
 

@@ -2439,7 +2439,7 @@ impl DesktopView {
             } else {
                 "Choose public age recipient"
             };
-            let chosen = crate::file_dialog::pick_file(title, None).await;
+            let chosen = crate::file_dialog::pick_file(cx, title).await;
             let _ = view.update(cx, |view, cx| {
                 view.transfer_busy = false;
                 match chosen {
@@ -2540,19 +2540,17 @@ impl DesktopView {
         let runtime = Arc::clone(&self.runtime);
         let window = window.window_handle();
         cx.spawn(async move |view, cx| {
-            let title = match (format.is_native(), is_import) {
-                (true, true) => "Choose backup to restore",
-                (true, false) => "Save vault backup",
-                (false, true) => "Choose credentials to import",
-                (false, false) => "Save credential transfer",
-            };
-            let filter = (format.label(), format.extension());
             let chosen = if is_import {
-                crate::file_dialog::pick_file(title, Some(filter)).await
+                let prompt = if format.is_native() {
+                    "Choose backup to restore"
+                } else {
+                    "Choose credentials to import"
+                };
+                crate::file_dialog::pick_file(cx, prompt).await
             } else {
                 let export_kind = if format.is_native() { "backup" } else { "credentials" };
                 let file_name = format!("factorseal-{export_kind}.{}", format.extension());
-                crate::file_dialog::save_file(Some(title), &file_name, filter).await
+                crate::file_dialog::save_file(cx, &file_name).await
             };
             let path = match chosen {
                 Ok(Some(path)) => path,

@@ -40,7 +40,7 @@ url = "2.5"
 zeroize = "1.8"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { version = "=0.14.0", default-features = false, features = ["async-io", "file_chooser", "screenshot", "settings"] }
+ashpd = { version = "=0.14.0", default-features = false, features = ["async-io", "screenshot", "settings"] }
 zbus = { version = "6.2.1", default-features = false, features = ["tokio", "proxy", "service", "object-manager", "tracing"] }
 tokio = { version = "1.47.1", features = ["time"] }
 detect-desktop-environment = "=1.3.0"
@@ -49,9 +49,6 @@ native-theme-gtk = "=0.1.1"
 native-theme-qt = "=0.1.0"
 notify = "=8.2.0"
 xdg = "=3.0.0"
-
-[target.'cfg(not(target_os = "linux"))'.dependencies]
-rfd = { version = "0.18.0", default-features = false }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.61.2", features = [
