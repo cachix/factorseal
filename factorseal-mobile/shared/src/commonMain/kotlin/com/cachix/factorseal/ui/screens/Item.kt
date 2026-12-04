@@ -708,6 +708,7 @@ private fun Fields(
                 }
             }
         }
+        SavedImportData(item.retained)
         if (item.notesFilled) {
             val key = "" to NOTES_ID
             val source = Triple(item.id, "", NOTES_ID)
