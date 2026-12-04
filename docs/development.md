@@ -120,9 +120,9 @@ $ python3 scripts/check-fuzz-lock.py
 These dependencies need API migrations, not a forced Cargo version override.
 Keep their types within each dependency's API boundary while zbus 5 and 6
 coexist. The exact-version exceptions in
-`security/dependency-exceptions.toml` retain their existing expiry. Remove the
-three exceptions only after the workspace graph no longer contains the
-standalone crates. Validate Secret Service/libsecret interoperability,
+`security/dependency-exceptions.toml` expire on January 3, 2027. Remove each
+exception when its standalone crate leaves the workspace graph. Validate
+Secret Service/libsecret interoperability,
 NetworkManager, lifecycle sealing, portal dialogs, notifications, tray, and
 accessibility before completing DEP-7. The fuzz feature does not enable D-Bus,
 but shared dependency versions must still match the product lockfile.

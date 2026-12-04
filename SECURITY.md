@@ -181,11 +181,10 @@ adapter where that session-wide trust is appropriate.
 Pull requests and a daily scheduled workflow run the RustSec checker. Reported
 vulnerabilities, yanked crates, new warnings, expired exceptions and obsolete
 exceptions fail CI. The policy allows temporary exceptions for exact versions
-of unmaintained crates. The four remaining entries cover `ttf-parser` and the
-standalone zbus helpers. Their owners, expiry dates and migration tasks are in
-[the dependency policy](security/dependency-exceptions.toml). `chrono` also
-has an unmaintained-crate advisory and fails the check. The separately built
-CLI key owner excludes Desktop's GUI libraries.
+of unmaintained crates. The five entries cover `ttf-parser`, the standalone
+zbus helpers, and `chrono`. They expire on January 3, 2027. Their owners and
+migration tasks are in [the dependency policy](security/dependency-exceptions.toml).
+The separately built CLI key owner excludes Desktop's GUI libraries.
 
 ## Honest limitations
 

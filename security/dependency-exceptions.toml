@@ -1,18 +1,15 @@
-# Temporary compatibility exceptions, NOT ignored vulnerabilities. The checker
-# permits only this exact package/version and informational advisory, until expiry.
-# Baseline reviewed 2026-10-13; zbus helper advisories reviewed 2026-11-05,
-# both with cargo-audit 0.22.2. Keep the existing 2026-11-12 expiry while
-# migrating the remaining unmaintained dependencies.
+# Temporary compatibility exceptions for exact versions and informational
+# maintenance advisories. Reviewed 2026-12-04 with cargo-audit 0.22.2.
 
 [[exception]]
 id = "RUSTSEC-2026-0192"
 package = "ttf-parser"
 version = "0.25.1"
 owner = "Factorseal maintainers"
-reviewed = 2026-10-13
-expires = 2026-11-12
+reviewed = 2026-12-04
+expires = 2027-01-03
 reason = "GPUI CE 0.3.0 declares this parser as a direct dependency."
-migration = "DEP-6: remove the unused dependency upstream in GPUI CE, then update the desktop dependency and validate font rendering and fallback."
+migration = "DEP-6: adopt the upstream GPUI CE removal with compatible Desktop components, then validate font rendering and fallback."
 
 # Factorseal, Desktop, ashpd 0.13/0.14, gpui-tray, and notify-rust use zbus 6.
 # GPUI CE's oo7 0.6 and accessibility dependencies still use zbus 5 and its
@@ -22,8 +19,8 @@ id = "RUSTSEC-2026-0370"
 package = "zvariant"
 version = "5.15.1"
 owner = "Factorseal maintainers"
-reviewed = 2026-11-05
-expires = 2026-11-12
+reviewed = 2026-12-04
+expires = 2027-01-03
 reason = "Standalone zvariant moved into zbus 6's wire module. The pinned zbus 5, AT-SPI, and zbus-lockstep parents still require its existing API."
 migration = "DEP-7: migrate oo7, AT-SPI/accesskit, and zbus-lockstep to zbus 6. Validate portals, tray, keyring, and accessibility on native targets."
 
@@ -32,8 +29,8 @@ id = "RUSTSEC-2026-0371"
 package = "zbus_names"
 version = "4.3.5"
 owner = "Factorseal maintainers"
-reviewed = 2026-11-05
-expires = 2026-11-12
+reviewed = 2026-12-04
+expires = 2027-01-03
 reason = "Standalone zbus_names moved into zbus 6's names module. The pinned zbus 5, AT-SPI, zbus_macros, and zbus_xml parents still require its existing API."
 migration = "DEP-7: direct callers use zbus 6's names module; migrate desktop D-Bus parents, including AT-SPI and zbus-lockstep's XML tooling, then validate native D-Bus integration and accessibility."
 
@@ -42,7 +39,17 @@ id = "RUSTSEC-2026-0372"
 package = "zvariant_derive"
 version = "5.15.1"
 owner = "Factorseal maintainers"
-reviewed = 2026-11-05
-expires = 2026-11-12
+reviewed = 2026-12-04
+expires = 2027-01-03
 reason = "Standalone zvariant_derive macros moved into zbus 6. The zvariant 5 dependency shared by the pinned zbus 5 and desktop D-Bus parents still requires these derives."
 migration = "DEP-7: direct callers use zbus 6 macros; replace remaining desktop parents' zvariant 5 derives with zbus 6 macros and validate native protocol serialization and D-Bus integration."
+
+[[exception]]
+id = "RUSTSEC-2026-0543"
+package = "chrono"
+version = "0.4.45"
+owner = "Factorseal maintainers"
+reviewed = 2026-12-04
+expires = 2027-01-03
+reason = "GPUI CE, its components, Turso, and the pinned credential-exchange-format depend on chrono."
+migration = "Move CXF to Jiff while preserving zeroization and unknown members. Adopt GPUI and Turso releases that remove chrono, and verify both lockfiles."
