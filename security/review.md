@@ -2,9 +2,7 @@
 
 Scope: issue #3, including process memory, local storage integrity, native
 authentication, authorization abuse, diagnostic privacy and parser assurance.
-This is an internal code/implementation review by the coding agent, not an
-independent security audit, penetration test, certification or production
-approval. The unaudited-prototype warning remains in force.
+This is an internal code and implementation review.
 
 ## Findings and dispositions
 

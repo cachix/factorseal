@@ -1,0 +1,35 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import * as desktop from '../../../factorseal-desktop/PRIVACY.md';
+import * as extension from '../../../extensions/browser/PRIVACY.md';
+import * as mobile from '../../../factorseal-mobile/PRIVACY.md';
+
+const policies = [
+  { slug: 'desktop', text: 'Desktop', file: desktop },
+  { slug: 'android-and-ios', text: 'Android and iOS', file: mobile },
+  { slug: 'browser-extension', text: 'Browser extension', file: extension },
+];
+
+const sections = await Promise.all(
+  policies.map(async ({ slug, text, file }) => ({
+    slug,
+    text,
+    html: (await file.compiledContent())
+      .replace(/<h1[^>]*>.*?<\/h1>\s*/, '')
+      .replace(/ id="/g, ` id="${slug}-`)
+      .replace(/<(\/?)h2/g, '<$1h3'),
+  })),
+);
+---
+
+<StarlightPage
+  frontmatter={{ title: 'Privacy', description: 'What the FactorSeal apps share, and with whom.' }}
+  headings={sections.map(({ slug, text }) => ({ depth: 2, slug, text }))}
+>
+  {sections.map(({ slug, text, html }) => (
+    <>
+      <h2 id={slug}>{text}</h2>
+      <Fragment set:html={html} />
+    </>
+  ))}
+</StarlightPage>
