@@ -1,0 +1,12 @@
+---
+import Navbar from '@cachix/site-kit/starlight/Navbar.astro';
+import { repoDocs } from '../loaders/repo-docs';
+
+const path = Astro.url.pathname;
+const security = path.startsWith('/security/');
+const docs = path !== '/' && !security && !path.startsWith('/blog/');
+---
+
+<Navbar docs={{ label: 'Docs', href: `/${repoDocs[0].slug}/`, current: docs }}>
+  <a slot="before" class="csk-navbar-link" href="/security/" aria-current={security ? 'page' : undefined}>Security</a>
+</Navbar>

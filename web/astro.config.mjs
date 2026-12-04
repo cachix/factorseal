@@ -16,6 +16,7 @@ export default defineConfig({
   site: 'https://factorseal.dev/',
   redirects: {
     '/downloads': '/#download',
+    '/security-model': '/security/',
   },
   vite: {
     server: { fs: { allow: ['..'] } },
@@ -36,7 +37,9 @@ export default defineConfig({
         { tag: 'meta', attrs: { name: 'theme-color', content: '#f7f3ea', media: '(prefers-color-scheme: light)' } },
       ],
       components: {
+        Hero: './src/overrides/Hero.astro',
         SiteTitle: './src/overrides/SiteTitle.astro',
+        SocialIcons: './src/overrides/SocialIcons.astro',
       },
       social: [
         { icon: 'github', label: 'GitHub', href: repository },

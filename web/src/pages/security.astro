@@ -1,0 +1,192 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import AnchorHeading from '@astrojs/starlight/components/AnchorHeading.astro';
+import TerminalFrame from '@cachix/site-kit/ui/TerminalFrame.astro';
+import VaultAssembly from '../components/security/VaultAssembly.astro';
+import Icon from '../components/landing/Icon.astro';
+import { checks, cipher, faq, more, quantum, record, specs } from '../data/security';
+import { repository } from '../loaders/repo-docs';
+import '../styles/landing.css';
+import '../styles/security.css';
+
+const description = 'How FactorSeal keeps your passwords on your own devices, sealed by their security chip and signed with post-quantum cryptography.';
+---
+
+<StarlightPage
+  frontmatter={{ title: 'Security', description, template: 'splash', hero: { tagline: '' }, pagefind: false, llmActions: false }}
+  hasSidebar={false}
+>
+  <article class="not-content landing security">
+    <header class="security-hero">
+      <div class="landing-container">
+        <h1>Security</h1>
+        <p class="security-lead">{description}</p>
+        <input type="checkbox" id="vault-toggle" class="vault-toggle" />
+        <div class="hero-actions">
+          <label class="csk-button" data-variant="primary" for="vault-toggle">
+            <Icon name="fs:key" /><span class="when-sealed">Unseal</span><span class="when-open">Seal</span>
+          </label>
+        </div>
+        <VaultAssembly />
+      </div>
+    </header>
+
+    <section class="feature" aria-labelledby="post-quantum">
+      <div class="landing-container feature-layout">
+        <div class="feature-copy">
+          <AnchorHeading level="2" id="post-quantum">Post-quantum cryptography</AnchorHeading>
+          <p>A large quantum computer could break the RSA and elliptic-curve math most apps rely on. FactorSeal signs your vault and encrypts sync packets with NIST's post-quantum standards.</p>
+        </div>
+        <TerminalFrame class="terminal feature-panel" title="Post-quantum">
+          <table class="quantum-table">
+            <thead><tr><th scope="col">Protects</th><th scope="col">Algorithm</th></tr></thead>
+            <tbody>{quantum.map(({ use, algorithm }) => (
+              <tr><th scope="row"><span><Icon name="check" />{use}</span></th><td>{algorithm}</td></tr>
+            ))}</tbody>
+          </table>
+        </TerminalFrame>
+      </div>
+    </section>
+
+    <section class="feature flip" aria-labelledby="disk">
+      <div class="landing-container feature-layout">
+        <div class="feature-copy">
+          <AnchorHeading level="2" id="disk">Nothing readable on disk</AnchorHeading>
+          <p>Names, websites and passwords live only inside encrypted documents. The database holds no names, websites or passwords you can read or search.</p>
+        </div>
+        <TerminalFrame class="terminal feature-panel" title="GitHub login">
+          <div class="record-views">
+            <div class="record-view">
+              <span class="record-label"><Icon name="laptop" />In FactorSeal</span>
+              <dl class="record-fields">
+                {record.map(({ label, value }) => <div><dt>{label}</dt><dd>{value}</dd></div>)}
+              </dl>
+            </div>
+            <div class="record-view">
+              <span class="record-arrow" aria-hidden="true"><Icon name="chevron-right" /></span>
+              <span class="record-label"><Icon name="hard-drive" />In factorseal.db</span>
+              <pre class="record-cipher">{cipher.join('\n')}</pre>
+              <span class="record-seal"><Icon name="lock" />AES-256-GCM</span>
+            </div>
+          </div>
+          <pre class="record-proof"><code><span class="prompt">$</span> grep -ci github factorseal.db
+0</code></pre>
+        </TerminalFrame>
+      </div>
+    </section>
+
+    <section class="feature" aria-labelledby="security-chip">
+      <div class="landing-container feature-layout">
+        <div class="feature-copy">
+          <AnchorHeading level="2" id="security-chip">A copied vault stays sealed</AnchorHeading>
+          <p>The security chip in your device guards your vault key. A copy of your vault files does not open anywhere else, even with your password.</p>
+          <p>When you lock the screen or leave it idle, FactorSeal wipes the vault key from memory.</p>
+          <p>Getting a new device? Pair it under Devices first, so your logins sync to it. You can also restore an encrypted backup.</p>
+        </div>
+        <TerminalFrame class="terminal feature-panel" title="Opening factorseal.db">
+          <ul class="attempts">
+            <li>
+              <span class="attempt-device"><Icon name="laptop" />Your laptop</span>
+              <span class="attempt-factor"><Icon name="check" />Password</span>
+              <span class="attempt-factor"><Icon name="check" />Its own chip</span>
+              <span class="status" data-status="yes">Unsealed</span>
+            </li>
+            <li>
+              <span class="attempt-device"><Icon name="laptop" />Another computer</span>
+              <span class="attempt-factor"><Icon name="check" />Password</span>
+              <span class="attempt-factor" data-missing><Icon name="x" />Different chip</span>
+              <span class="status" data-status="no">Sealed</span>
+            </li>
+          </ul>
+        </TerminalFrame>
+      </div>
+    </section>
+
+    <section class="feature flip" aria-labelledby="apps">
+      <div class="landing-container feature-layout">
+        <div class="feature-copy">
+          <AnchorHeading level="2" id="apps">Apps get one secret, not your vault</AnchorHeading>
+          <p>Programs ask FactorSeal for a secret over a local socket. FactorSeal checks who is asking before it answers. An updated or replaced program has to ask you again.</p>
+          <p>The browser extension works the same way. It gets the one login you pick, and only for the site you are on.</p>
+        </div>
+        <TerminalFrame class="terminal feature-panel" title="Request from ./api">
+          <ul class="checks">
+            {checks.map(({ title, body }) => (
+              <li><Icon name="check" /><span><strong>{title}</strong>{body}</span></li>
+            ))}
+          </ul>
+        </TerminalFrame>
+      </div>
+    </section>
+
+    <section class="feature" aria-labelledby="sync">
+      <div class="landing-container feature-layout">
+        <div class="feature-copy">
+          <AnchorHeading level="2" id="sync">Sync without cloud storage</AnchorHeading>
+          <p>Your phone and computer connect directly. When they can't, a relay forwards the packets but cannot read them.</p>
+          <p>Each change is encrypted for every paired device and signed by the one that made it.</p>
+        </div>
+        <TerminalFrame class="terminal feature-panel" title="One change, three places">
+          <ol class="route">
+            <li><Icon name="laptop" /><strong>Laptop</strong><span class="route-data"><b>GitHub</b>you@<wbr />example.com</span></li>
+            <li><Icon name="network" /><strong>Relay</strong><span class="route-data" data-cipher>9f2c 41a7<br />0be3 d61f<br />77b2 e08c</span></li>
+            <li><Icon name="smartphone" /><strong>Phone</strong><span class="route-data"><b>GitHub</b>you@<wbr />example.com</span></li>
+          </ol>
+        </TerminalFrame>
+      </div>
+    </section>
+
+    <section class="feature stacked" aria-labelledby="specifications">
+      <div class="landing-container">
+        <div class="feature-copy">
+          <AnchorHeading level="2" id="specifications">Specifications</AnchorHeading>
+          <p>The main algorithms FactorSeal uses, and their parameters.</p>
+        </div>
+        <TerminalFrame class="terminal feature-panel" title="Cryptography">
+          <table class="spec-table">
+            <thead><tr><th scope="col">Purpose</th><th scope="col">Algorithm</th><th scope="col">Parameters</th></tr></thead>
+            <tbody>{specs.map(({ purpose, algorithm, parameters }) => (
+              <tr><th scope="row">{purpose}</th><td>{algorithm}</td><td>{parameters}</td></tr>
+            ))}</tbody>
+          </table>
+        </TerminalFrame>
+      </div>
+    </section>
+
+    <section class="feature faq" aria-labelledby="faq">
+      <div class="landing-container feature-layout">
+        <div class="feature-copy">
+          <AnchorHeading level="2" id="faq">Security FAQ</AnchorHeading>
+          <p>Something missing? Ask on <a href="https://discord.gg/naMgvexb6q">Discord</a> or open an <a href={`${repository}/issues`}>issue on GitHub</a>.</p>
+        </div>
+        <div class="faq-list">
+          {faq.map(({ question, answer }) => (
+            <details>
+              <summary>{question}<i aria-hidden="true"></i></summary>
+              <p>{answer}</p>
+            </details>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <section class="feature more" aria-labelledby="read-more">
+      <div class="landing-container feature-layout">
+        <div class="feature-copy">
+          <AnchorHeading level="2" id="read-more">Read more</AnchorHeading>
+        </div>
+        <ul class="more-list">
+          {more.map(({ title, text, href }) => (
+            <li><a href={href}><span><strong>{title}</strong>{text}</span><Icon name="chevron-right" /></a></li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  </article>
+  <script>
+    import { mountOnPageLoad } from '../scripts/page';
+    import { mountAssembly } from '../scripts/security';
+
+    mountOnPageLoad('.security', mountAssembly);
+  </script>
+</StarlightPage>
