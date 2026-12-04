@@ -86,13 +86,17 @@ with zbus 6.2.1. GPUI's portals and oo7's Secret portal still require ashpd
 [zbus 6 migration](https://github.com/bilelmoussaoui/ashpd/pull/491) in
 `domenkozar/ashpd`. Remove the patch after those parents support ashpd 0.14.
 The `async-io` feature selects zbus's built-in runtime; it remains usable
-from GPUI's background executor. Its native I/O requires rustix 1.1.5, which
-is also selected in the fuzz lockfile.
+from GPUI's background executor. The product and fuzz lockfiles both select
+rustix 1.1.6 for native I/O.
 
-Stable GPUI CE 0.3 uses oo7 0.6 with zbus 5. The previous GPUI and oo7 Git
-patches are removed. oo7 0.7 already uses zbus 6; adoption in GPUI CE is
-tracked by [PR #388](https://github.com/gpui-ce/gpui-ce/pull/388).
-Desktop does not call GPUI's credential-storage APIs. gpui-tray 0.3 uses zbus 6.
+Stable GPUI CE 0.3 uses oo7 0.6 with zbus 5. The upstream migration to oo7 0.7
+and zbus 6 has merged in [PR #388](https://github.com/gpui-ce/gpui-ce/pull/388)
+and still needs a compatible GPUI release.
+Desktop does not call GPUI's credential-storage APIs. gpui-tray 0.3 and
+notify-rust 4.19 use zbus 6. Desktop uses GPUI for file dialogs and for
+import and restore confirmation prompts. GPUI's Linux file picker uses the
+XDG FileChooser portal through the pinned ashpd backport and zbus 6. Linux
+requires an installed portal backend that implements FileChooser.
 See [GPUI CE integration](gpui-ce.md) for the component compatibility Git pin
 and its validation limits.
 
@@ -102,9 +106,7 @@ Desktop still pulls in zbus 5 and the unmaintained standalone `zvariant`,
 | Path | Remaining migration |
 | --- | --- |
 | GPUI CE 0.3 → oo7 0.6 | Adopt a GPUI CE release containing [PR #388](https://github.com/gpui-ce/gpui-ce/pull/388), which upgrades oo7 to 0.7 and ashpd to 0.14. |
-| rfd 0.15.4 → ashpd 0.11.1 | Replace the file-dialog integration separately; retain the existing rfd version for now. |
 | GPUI CE → accesskit_unix 0.22.1 → AT-SPI | Migrate accesskit_atspi_common, atspi-common, atspi-proxies, and zbus-lockstep/XML tooling together. |
-| GPUI CE → notify-rust 4.18.2 | Migrate notification calls to zbus 6. |
 
 Use these commands to inspect the remaining paths after each parent upgrade:
 
@@ -118,9 +120,9 @@ $ python3 scripts/check-fuzz-lock.py
 These dependencies need API migrations, not a forced Cargo version override.
 Keep their types within each dependency's API boundary while zbus 5 and 6
 coexist. The exact-version exceptions in
-`security/dependency-exceptions.toml` retain their existing expiry. Remove the
-three exceptions only after the workspace graph no longer contains the
-standalone crates. Validate Secret Service/libsecret interoperability,
+`security/dependency-exceptions.toml` expire on January 3, 2027. Remove each
+exception when its standalone crate leaves the workspace graph. Validate
+Secret Service/libsecret interoperability,
 NetworkManager, lifecycle sealing, portal dialogs, notifications, tray, and
 accessibility before completing DEP-7. The fuzz feature does not enable D-Bus,
 but shared dependency versions must still match the product lockfile.

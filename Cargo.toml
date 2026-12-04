@@ -11,6 +11,7 @@ repository = "https://github.com/cachix/factorseal"
 members = [
     "crates/hardwareseal",
     "crates/network-manager-protocol",
+    "crates/paste-compat",
     "crates/secret-service-protocol",
     "factorseal-desktop",
     "factorseal-mobile/core",
@@ -32,6 +33,7 @@ vault-store = [
     "dep:getrandom_04",
     "dep:ghash",
     "dep:hmac",
+    "dep:leb128",
     "dep:ml-dsa",
     "dep:polyval",
     "dep:tokio",
@@ -75,7 +77,7 @@ personal-sync-iroh = ["personal-sync", "dep:iroh", "dep:qrcode", "tokio/net", "t
 personal-sync-network = ["personal-sync-iroh", "helper-isolation", "dep:image", "dep:reqwest", "dep:rustls", "dep:webpki-roots"]
 helper-isolation = ["vault-client", "dep:ciborium", "dep:seccompiler", "dep:landlock"]
 personal-sync = ["vault-store", "key-protection", "dep:hpke", "dep:aes-gcm-hpke", "dep:tempfile"]
-transfer = ["personal", "dep:age", "dep:age-core", "dep:credential-exchange-format", "dep:hpke", "hpke/chacha", "hpke/x25519", "dep:csv", "dep:percent-encoding", "dep:tempfile", "dep:nt-token", "dep:zip"]
+transfer = ["personal", "dep:age", "dep:age-core", "dep:credential-exchange-format", "dep:csv", "dep:percent-encoding", "dep:tempfile", "dep:nt-token", "dep:zip"]
 secretspec-provider = [
     "dep:async-trait",
     "dep:percent-encoding",
@@ -121,10 +123,8 @@ url = { version = "2.5", optional = true }
 # and `polyval` entries exist only to wipe the expanded key schedule and the
 # GHASH authentication key when a cipher instance is dropped.
 aes = { version = "0.8.4", features = ["zeroize"], optional = true }
-# Upstream's RustCrypto update shares our HPKE/KEM versions; crates.io 0.12.1
-# still pulls an incompatible pre-release KEM API.
-age = { git = "https://github.com/str4d/rage.git", rev = "b5b68c4f4f7ea5c368bc060f6fe0237549c3a13f", version = "0.12.1", default-features = false, optional = true }
-age-core = { git = "https://github.com/str4d/rage.git", rev = "b5b68c4f4f7ea5c368bc060f6fe0237549c3a13f", version = "0.12.0", optional = true }
+age = { version = "0.13.0", default-features = false, optional = true }
+age-core = { version = "0.13.0", optional = true }
 aes-gcm = { version = "0.10.3", features = ["zeroize"], optional = true }
 argon2 = { version = "0.5.3", features = ["zeroize"], optional = true }
 anyhow = { version = "1.0", optional = true }
@@ -154,6 +154,7 @@ qrcode = { version = "0.14.1", default-features = false, features = ["svg"], opt
 hpke = { version = "=0.14.1", default-features = false, features = ["alloc", "mlkem", "aes", "hkdfsha2", "getrandom"], optional = true }
 # Feature-unify HPKE's newer AES implementation with key-schedule wiping.
 aes-gcm-hpke = { package = "aes-gcm", version = "0.11.1", features = ["zeroize"], optional = true }
+leb128 = { version = "0.2.7", optional = true }
 ml-dsa = { version = "0.1.1", features = ["zeroize"], optional = true }
 percent-encoding = { version = "2.3.2", optional = true }
 polyval = { version = "0.6.2", features = ["zeroize"], optional = true }
@@ -172,19 +173,21 @@ sha2 = "0.10.9"
 thiserror = "2.0.12"
 tempfile = { version = "3.20.0", optional = true }
 tokio = { version = "1.47.1", features = ["macros", "rt", "sync", "time"], optional = true }
-turso = { version = "0.8.2", default-features = false, optional = true }
+turso = { version = "=0.9.0-pre.8", default-features = false, optional = true }
 uuid = { version = "1.0", features = ["v4"], optional = true }
 webpki-roots = { version = "1.0.10", optional = true }
 zeroize = "1.8.1"
 # Shared integration/factorseal-cxf branch for upstream PRs #153 and #154.
 credential-exchange-format = { git = "https://github.com/domenkozar/credential-exchange", rev = "886ff4641b86da458d467185532b8b8e222f6060", features = ["zeroize", "preserve-unknown"], optional = true }
 zip = { version = "9.0", default-features = false, features = ["deflate"], optional = true }
-zxcvbn = { version = "3.1.1", optional = true }
+zxcvbn = { version = "3.1.2", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]
+# Exercise rejection of classical recipients with Age's legacy test types.
+age = { version = "0.13.0", default-features = false, features = ["legacy"] }
 qrcode = { version = "0.14.1", default-features = false }
 tempfile = "3.20.0"
 
@@ -281,6 +284,10 @@ opt-level = 3
 ashpd = { git = "https://github.com/domenkozar/ashpd.git", rev = "718c60e4786923916860daacec69295be7cef8bb" }
 # Windows route discovery without WMI: https://github.com/n0-computer/net-tools/pull/226
 netwatch = { git = "https://github.com/domenkozar/net-tools.git", rev = "0b252c90a768cae2aacba8d304e1de5a4ed062db" }
+# Use pastey through the macro names transitive dependencies still expect.
+paste = { path = "crates/paste-compat" }
+# Upstream replaces unmaintained bincode with serde-wincode in syntect's syntax dumps.
+syntect = { git = "https://github.com/trishume/syntect.git", rev = "7acaeb58af26f7686af10529f69a77020a34d352" }
 # Upstream replaces unmaintained proc-macro-error2 with proc-macro-error3.
 # Keep the workspace crates on the same source: Nix's Cargo vendor directory
 # cannot contain registry and Git copies with identical names and versions.

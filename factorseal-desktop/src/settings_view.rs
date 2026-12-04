@@ -814,22 +814,21 @@ impl SettingsView {
         self.error = None;
         cx.notify();
         cx.spawn(async move |view, cx| {
-            let chosen = rfd::AsyncFileDialog::new()
-                .add_filter("Diagnostic report", &["json"])
-                .set_file_name("factorseal-diagnostics.json")
-                .save_file()
-                .await;
-            let result = if let Some(chosen) = chosen {
-                let path = chosen.path().to_owned();
-                Some(smol::unblock(move || factorseal::diagnostics::export(&path)).await)
-            } else {
-                None
+            let chosen = crate::file_dialog::save_file(cx, "factorseal-diagnostics.json").await;
+            let result = match chosen {
+                Ok(Some(path)) => Some(
+                    smol::unblock(move || factorseal::diagnostics::export(&path))
+                        .await
+                        .map_err(|_| "Could not export diagnostics. Choose a writable location and try again."),
+                ),
+                Ok(None) => None,
+                Err(error) => Some(Err(error)),
             };
             let _ = view.update(cx, |view, cx| {
                 view.export_busy = false;
                 match result {
                     Some(Ok(())) => view.export_complete = true,
-                    Some(Err(_)) => view.error = Some("Could not export diagnostics. Choose a writable location and try again."),
+                    Some(Err(error)) => view.error = Some(error),
                     None => {}
                 }
                 cx.notify();

@@ -4041,39 +4041,44 @@ fn single_use_write_permission_allows_exactly_one_write() {
         })
     ));
     let permissions = listed_permissions(&service, &manager, now + 3);
-    assert!(matches!(
-        permissions[0].state,
-        PermissionState::Granted {
-            single_use: true,
-            expires_at: Some(deadline),
-            ..
-        } if deadline == now + 2 + SINGLE_USE_GRANT_SECONDS
-    ));
+    // The approval samples the request clock again after authorization.
+    let [permission] = permissions.as_slice() else {
+        panic!("expected one permission, got {permissions:?}");
+    };
+    let PermissionState::Granted {
+        single_use: true,
+        expires_at: Some(deadline),
+        granted_at,
+    } = permission.state
+    else {
+        panic!("expected an expiring single-use grant");
+    };
+    assert_eq!(deadline, granted_at + SINGLE_USE_GRANT_SECONDS);
 
-    let written = service.handle(&provider, cache_write("demo", b"first"), now + 4);
+    let written = service.handle(&provider, cache_write("demo", b"first"), granted_at + 1);
     assert!(matches!(written.result, Ok(VaultResponseBody::Stored)));
     assert!(
-        listed_permissions(&service, &manager, now + 5).is_empty(),
+        listed_permissions(&service, &manager, granted_at + 2).is_empty(),
         "the write spent the permission"
     );
-    let second = service.handle(&provider, cache_write("demo", b"second"), now + 6);
+    let second = service.handle(&provider, cache_write("demo", b"second"), granted_at + 3);
     assert!(second.result.unwrap_err().interaction.is_some());
 
     // Spending it was persisted: sealing and reopening does not bring it back.
-    let service = reopen_after_seal(&directory, service, now + 7);
+    let service = reopen_after_seal(&directory, service, granted_at + 4);
     service
-        .authorize_permission_manager(&manager, now + 8)
+        .authorize_permission_manager(&manager, granted_at + 5)
         .unwrap();
-    assert_eq!(pending_ids(&service, &manager, now + 8).len(), 1);
+    assert_eq!(pending_ids(&service, &manager, granted_at + 5).len(), 1);
     assert!(
-        listed_permissions(&service, &manager, now + 8)
+        listed_permissions(&service, &manager, granted_at + 5)
             .iter()
             .all(|permission| matches!(permission.state, PermissionState::Pending { .. }))
     );
-    let after_reopen = service.handle(&provider, cache_write("demo", b"second"), now + 9);
+    let after_reopen = service.handle(&provider, cache_write("demo", b"second"), granted_at + 6);
     assert!(after_reopen.result.unwrap_err().interaction.is_some());
     // Reads never had a permission, and a single-use write grant is not one.
-    let read = service.handle(&provider, cache_request("demo"), now + 10);
+    let read = service.handle(&provider, cache_request("demo"), granted_at + 7);
     assert!(read.result.unwrap_err().interaction.is_some());
 }
 
@@ -4087,12 +4092,20 @@ fn unused_single_use_write_permission_expires() {
     let asked = service.handle(&provider, cache_write("demo", b"late"), now + 1);
     assert!(asked.result.unwrap_err().interaction.is_some());
     approve_only_pending(&directory, &service, &manager, true, now + 2).unwrap();
+    let permissions = listed_permissions(&service, &manager, now + 3);
+    let [permission] = permissions.as_slice() else {
+        panic!("expected one permission, got {permissions:?}");
+    };
+    let PermissionState::Granted {
+        single_use: true,
+        expires_at: Some(deadline),
+        ..
+    } = permission.state
+    else {
+        panic!("expected an expiring single-use grant");
+    };
 
-    let late = service.handle(
-        &provider,
-        cache_write("demo", b"late"),
-        now + 2 + SINGLE_USE_GRANT_SECONDS,
-    );
+    let late = service.handle(&provider, cache_write("demo", b"late"), deadline);
     assert!(late.result.unwrap_err().interaction.is_some());
 }
 

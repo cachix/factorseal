@@ -95,8 +95,7 @@ fn hybrid_identity() -> HybridIdentity {
 
 #[test]
 fn hybrid_authenticates_all_chunks_and_rejects_wrong_keys() {
-    use age_core::primitives::bech32_encode;
-    use hpke::{Kem as _, Serializable as _};
+    use age::secrecy::ExposeSecret as _;
     let identity = hybrid_identity();
     let recipient: HybridRecipient = HYBRID_RECIPIENT.trim().parse().unwrap();
     let payload = vec![b'x'; 150_000];
@@ -109,18 +108,10 @@ fn hybrid_authenticates_all_chunks_and_rejects_wrong_keys() {
         *encrypt_to_recipient(&payload, &recipient).unwrap(),
         *encrypted
     );
-    let (wrong, _) = hpke::kem::XWing::gen_keypair();
-    let wrong = age_core::primitives::bech32_decode(
-        HYBRID_KEY
-            .lines()
-            .find(|line| line.starts_with("AGE-SECRET-KEY-PQ-"))
-            .unwrap(),
-        |_| (),
-        |_| Ok(()),
-        |hrp, _| Ok(bech32_encode(hrp, &wrong.to_bytes())),
-    )
-    .unwrap();
-    assert!(decrypt_with_hybrid_identity(&encrypted, &wrong.parse().unwrap()).is_err());
+    let wrong = age::pq::Identity::generate().to_string();
+    assert!(
+        decrypt_with_hybrid_identity(&encrypted, &wrong.expose_secret().parse().unwrap()).is_err()
+    );
     assert!(decrypt(&encrypted, b"synthetic passphrase").is_err());
     for length in [0, 20, encrypted.len() - 1, encrypted.len() - 32] {
         assert!(decrypt_with_hybrid_identity(&encrypted[..length], &identity).is_err());
@@ -141,6 +132,7 @@ fn hybrid_authenticates_all_chunks_and_rejects_wrong_keys() {
 }
 
 #[test]
+#[expect(deprecated, reason = "exercise rejection of a classical age key")]
 fn hybrid_rejects_classical_keys_and_mixed_encryption() {
     use age::secrecy::ExposeSecret as _;
     let classical = age::x25519::Identity::generate();
@@ -171,16 +163,14 @@ fn hybrid_rejects_classical_keys_and_mixed_encryption() {
 
 #[test]
 fn hybrid_rejects_malformed_stanzas_before_unwrapping() {
-    use age::Identity as _;
-    use age_core::format::Stanza;
-    use base64::engine::general_purpose::STANDARD_NO_PAD;
+    use age::{Identity as _, Recipient as _};
+    use age_core::format::FileKey;
     let identity = hybrid_identity();
-    let mut stanza = Stanza {
-        tag: "mlkem768x25519".into(),
-        args: vec![STANDARD_NO_PAD.encode([0; 1120])],
-        body: vec![0; 32],
-    };
-    // Correct shape, but authentication fails: this is not our stanza.
+    let other_recipient = age::pq::Identity::generate().to_public();
+    let file_key = FileKey::init_with_mut(|key| key.fill(1));
+    let (mut stanzas, _) = other_recipient.wrap_file_key(&file_key).unwrap();
+    let mut stanza = stanzas.pop().unwrap();
+    // A valid stanza encrypted to an unrelated recipient.
     assert!(identity.unwrap_stanza(&stanza).is_none());
     stanza.body.push(0);
     assert!(matches!(
@@ -200,6 +190,39 @@ fn hybrid_rejects_malformed_stanzas_before_unwrapping() {
         identity.unwrap_stanza(&stanza),
         Some(Err(age::DecryptError::InvalidHeader))
     ));
+}
+
+#[test]
+fn hybrid_keys_keep_uniform_case_compatibility() {
+    let recipient = HYBRID_RECIPIENT.trim();
+    let identity = HYBRID_KEY
+        .lines()
+        .find(|line| line.starts_with("AGE-SECRET-KEY-PQ-"))
+        .unwrap();
+    assert!(
+        recipient
+            .to_ascii_uppercase()
+            .parse::<HybridRecipient>()
+            .is_ok()
+    );
+    assert!(
+        identity
+            .to_ascii_lowercase()
+            .parse::<HybridIdentity>()
+            .is_ok()
+    );
+    assert!(
+        recipient
+            .replacen('a', "A", 1)
+            .parse::<HybridRecipient>()
+            .is_err()
+    );
+    assert!(
+        identity
+            .replacen('A', "a", 1)
+            .parse::<HybridIdentity>()
+            .is_err()
+    );
 }
 
 #[test]

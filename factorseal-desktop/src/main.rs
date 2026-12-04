@@ -5,6 +5,7 @@ mod apple_exchange;
 mod branding;
 mod controls;
 mod crash_reporting;
+mod file_dialog;
 mod instance;
 mod keymap;
 mod motion;
