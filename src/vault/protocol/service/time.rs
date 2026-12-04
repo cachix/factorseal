@@ -88,6 +88,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn request_time_advances_at_the_next_wall_clock_second() {
+        let mut clock = RequestTime::new(100, Instant::now());
+        clock.wall_fraction = Duration::from_millis(950);
+        let wall_at_elapsed = |elapsed| {
+            clock
+                .sample_at(clock.started + elapsed, clock.system_started + elapsed)
+                .0
+        };
+        assert_eq!(wall_at_elapsed(Duration::from_millis(49)), 100);
+        assert_eq!(wall_at_elapsed(Duration::from_millis(50)), 101);
+    }
+
+    #[test]
     fn queued_time_advances_and_wall_rollback_does_not_extend_authority() {
         let mut clock = RequestTime::new(100, Instant::now());
         clock.wall_fraction = Duration::ZERO;
