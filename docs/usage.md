@@ -219,10 +219,10 @@ account. Classical age keys and SSH keys are rejected; key-file options cannot
 be combined with `--passphrase-file`. FactorSeal does not need an external age
 executable to encrypt or decrypt.
 
-Hybrid mode uses ML-KEM-768 + X25519. Both age modes retain the standard 128-bit
-file key; hybrid mode does not raise that to 256 bits. Passphrase mode uses
-symmetric encryption and its security also depends on passphrase strength.
-See the [age post-quantum security rationale](https://words.filippo.io/post-quantum-age/).
+Hybrid mode uses age's native ML-KEM-768 + X25519 recipient. Both modes use the
+standard 128-bit file key. Passphrase mode uses scrypt and symmetric encryption,
+and its security depends on passphrase strength.
+See the [age post-quantum guidance](https://age-encryption.org/pq-warning).
 
 The contents follow FIDO's [Credential Exchange Format 1.0, March 2026 errata](https://fidoalliance.org/specs/cx/cxf-v1.0-ps-errata-20260309.html);
 the file uses the open [age v1 encryption format](https://age-encryption.org/v1).
