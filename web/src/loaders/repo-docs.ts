@@ -18,13 +18,14 @@ export const repository = 'https://github.com/cachix/factorseal';
 
 export const repoDocs: RepoDoc[] = [
   { slug: 'overview', file: 'README.md', group: 'start', title: 'Overview' },
-  { slug: 'usage', file: 'docs/usage.md', group: 'start', label: 'Usage guide' },
+  { slug: 'usage', file: 'docs/usage.md', group: 'start', label: 'Using FactorSeal' },
+  { slug: 'migrate', file: 'docs/migrate.md', group: 'start', label: 'Switch password managers' },
   { slug: 'desktop', file: 'factorseal-desktop/README.md', group: 'apps', label: 'Desktop' },
+  { slug: 'wifi', file: 'docs/network-manager.md', group: 'apps', label: 'Wi-Fi on Linux' },
   { slug: 'mobile', file: 'factorseal-mobile/README.md', group: 'apps', label: 'Android and iOS' },
   { slug: 'browser-extension', file: 'extensions/browser/README.md', group: 'apps', label: 'Browser extension' },
-  { slug: 'security', file: 'SECURITY.md', group: 'reference' },
-  { slug: 'architecture', file: 'docs/architecture.md', group: 'reference', label: 'Architecture' },
-  { slug: 'browser-integration', file: 'docs/browser-integration.md', group: 'reference', label: 'Browser integration' },
+  { slug: 'cli', file: 'docs/cli.md', group: 'reference', label: 'Command line' },
+  { slug: 'architecture', file: 'docs/architecture.md', group: 'reference', label: 'How it works' },
   { slug: 'packaging', file: 'packaging/README.md', group: 'reference' },
   { slug: 'development', file: 'docs/development.md', group: 'reference', label: 'Development' },
 ];

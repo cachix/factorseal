@@ -1,158 +1,47 @@
-# Development and release status
+# Development
 
-[Back to the project overview](../README.md).
+On Linux, use [devenv](https://devenv.sh). On macOS and Windows, install Rust
+1.97 or later and run the same `cargo` commands without `devenv shell --`.
+On macOS, run Desktop from `packaging/macos/Factorseal.xcodeproj` in Xcode 26 or
+later. The Keychain refuses an unsigned binary.
 
-## Build and test
+```console
+$ devenv shell -- cargo build --workspace --bins
+$ devenv shell -- cargo run -p factorseal-desktop
+```
 
-The desktop tray shows the package version beside FactorSeal in its title,
-tooltip, and menu heading. Development builds (with debug assertions enabled)
-also show the short Git revision, for example `FactorSeal 0.1.0 (dev · abc12345)`.
-Development source archives without Git metadata show `(dev)` instead.
+`cargo run` does not rebuild the `factorseal` binaries Desktop starts, so build
+the workspace again after you pull.
 
-The repository uses [devenv](https://devenv.sh/) on Linux:
+## Test
 
 ```console
 $ devenv shell -- bash scripts/test-with-dbus.sh cargo test --workspace --all-targets --all-features
-$ devenv shell cargo clippy --workspace --all-targets --all-features -- -D warnings
-$ devenv shell cargo fmt --all -- --check
+$ devenv shell -- cargo clippy --workspace --all-targets --all-features -- -D warnings
+$ devenv shell -- cargo fmt --all -- --check
 ```
 
-On macOS and Windows with Rust 1.91 or newer:
+On macOS and Windows, run `cargo test --workspace --all-targets --all-features`
+without the D-Bus script.
+
+Tests use a mock chip. To test a real TPM, or the NixOS module in a VM:
 
 ```console
-$ cargo test --workspace --all-targets --all-features
-$ cargo clippy --workspace --all-targets --all-features -- -D warnings
-$ cargo fmt --all -- --check
+$ nix run .#acceptance-linux -- --root /absolute/test/root --password-file /private/file
+$ nix build .#checks.x86_64-linux.nixos-module
 ```
 
-The macOS app bundle comes from `packaging/macos/Factorseal.xcodeproj`. Xcode
-runs `cargo build` through `packaging/macos/cargo-build.sh` and then assembles
-and signs the bundle. See [packaging](../packaging/README.md).
+## Linux desktop dependencies
 
-For Apple credential-exchange SDK and Rust interoperability checks on macOS 26+
-with Xcode 26+, run `bash scripts/test-apple-exchange.sh`. See the
-[Apple test setup](../platform/macos/credential-exchange/README.md) for CI artifacts and the separate
-signed-app acceptance procedure.
+Desktop uses the XDG FileChooser portal through GPUI. Install a portal backend
+that implements FileChooser to use file dialogs on Linux.
 
-The feature split is intentional:
+The remaining zbus 5 paths (DEP-7) are GPUI's oo7 and AT-SPI accessibility
+dependencies. GPUI has merged its oo7 upgrade and still needs a compatible
+release. See the [dependency policy](../security/dependency-exceptions.toml)
+for the current RustSec exceptions and migration tasks.
 
-- `vault-client`: lightweight native IPC protocol and clients;
-- `vault-store`: Automerge documents, encrypted envelopes, Turso, and
-  `VaultService`;
-- `key-protection`: factor nesting and the injectable enclave boundary;
-- `personal-sync-iroh`: the iroh courier and pairing manager in the host's own
-  process, without the sandboxed network helper that `personal-sync-network`
-  adds for Desktop;
-- `vault`: the full desktop service and platform adapters;
-- `hardware`, `cli`, and `secretspec-provider`: native enclave adapter, product
-  CLI, and SecretSpec endpoint respectively.
-
-CI runs native Linux, macOS, and Windows jobs. Unit tests use deterministic mock
-protectors and never weaken production backend selection. The Nix flake also
-provides `nixosModules.factorseal` and a NixOS VM test with a virtual TPM.
-
-SecretSpec provider tests exercise every advertised provider method over the
-wire, including convention and native addresses, missing values, and rejected
-cross-project access. Linux CI also runs upstream transport conformance against
-the built Factorseal executable using the release tag matching the
-`secretspec-ipc` version in `Cargo.toml`:
-
-```console
-$ devenv shell -- cargo build -p factorseal --all-features --bins
-$ devenv shell -- python3 scripts/test-provider-conformance.py --endpoint target/debug/factorseal
-```
-
-The transport profile checks framing, strict wire validation, initialization,
-notifications, and connection lifecycle. Upstream's memory-provider operation,
-error-fixture, and lifecycle cases are explicitly reported as not applicable;
-they require fixture behavior Factorseal does not implement. The NixOS VM test
-separately checks installed SecretSpec discovery, approvals, CRUD, project
-isolation, and cache expiry. This is not full protocol conformance on every
-desktop platform.
-
-## D-Bus dependency migration (DEP-7)
-
-Factorseal and Desktop depend directly on zbus 6. Secret Service,
-NetworkManager, logind, provider transport, and desktop keyring probes use its
-async API and integrated wire types. Synchronous entry points drive complete
-operations with `zbus::block_on`; caller identity lookup keeps that runtime on
-its dedicated thread so async embedders do not enter a nested Tokio runtime.
-The desktop activation poll uses an async timer, and test services run on a
-runtime that remains active between synchronous probes.
-
-Desktop's settings watcher and screenshot capture use released ashpd 0.14.0
-with zbus 6.2.1. GPUI's portals and oo7's Secret portal still require ashpd
-0.13.13, so that version retains the pinned backport of the
-[zbus 6 migration](https://github.com/bilelmoussaoui/ashpd/pull/491) in
-`domenkozar/ashpd`. Remove the patch after those parents support ashpd 0.14.
-The `async-io` feature selects zbus's built-in runtime; it remains usable
-from GPUI's background executor. The product and fuzz lockfiles both select
-rustix 1.1.6 for native I/O.
-
-Stable GPUI CE 0.3 uses oo7 0.6 with zbus 5. The upstream migration to oo7 0.7
-and zbus 6 has merged in [PR #388](https://github.com/gpui-ce/gpui-ce/pull/388)
-and still needs a compatible GPUI release.
-Desktop does not call GPUI's credential-storage APIs. gpui-tray 0.3 and
-notify-rust 4.19 use zbus 6. Desktop uses GPUI for file dialogs and for
-import and restore confirmation prompts. GPUI's Linux file picker uses the
-XDG FileChooser portal through the pinned ashpd backport and zbus 6. Linux
-requires an installed portal backend that implements FileChooser.
-See [GPUI CE integration](gpui-ce.md) for the component compatibility Git pin
-and its validation limits.
-
-Desktop still pulls in zbus 5 and the unmaintained standalone `zvariant`,
-`zvariant_derive`, and `zbus_names` crates through these locked dependencies:
-
-| Path | Remaining migration |
-| --- | --- |
-| GPUI CE 0.3 → oo7 0.6 | Adopt a GPUI CE release containing [PR #388](https://github.com/gpui-ce/gpui-ce/pull/388), which upgrades oo7 to 0.7 and ashpd to 0.14. |
-| GPUI CE → accesskit_unix 0.22.1 → AT-SPI | Migrate accesskit_atspi_common, atspi-common, atspi-proxies, and zbus-lockstep/XML tooling together. |
-
-Use these commands to inspect the remaining paths after each parent upgrade:
-
-```console
-$ cargo tree --locked --workspace --target all -i zbus@5.19.0
-$ cargo tree --locked --workspace --target all -i zvariant
-$ cargo tree --locked --workspace --target all -i zbus_names
-$ python3 scripts/check-fuzz-lock.py
-```
-
-These dependencies need API migrations, not a forced Cargo version override.
-Keep their types within each dependency's API boundary while zbus 5 and 6
-coexist. The exact-version exceptions in
-`security/dependency-exceptions.toml` expire on January 3, 2027. Remove each
-exception when its standalone crate leaves the workspace graph. Validate
-Secret Service/libsecret interoperability,
-NetworkManager, lifecycle sealing, portal dialogs, notifications, tray, and
-accessibility before completing DEP-7. The fuzz feature does not enable D-Bus,
-but shared dependency versions must still match the product lockfile.
-
-## Release status
-
-The shared core, native transports, lifecycle monitors, CLI, Secret Service,
-SecretSpec endpoint, developer package builders, and physical-host acceptance
-runners are implemented. Before an MVP release, Factorseal still needs:
-
-- installed SecretSpec end-to-end conformance on all desktop targets;
-- signed and notarized release artifacts;
-- native lifecycle and physical TPM/Secure Enclave acceptance across the
-  release matrix, including Windows prompt and modern Windows Hello behavior;
-- independent security review.
-
-The outstanding security checks are tracked in the
-[security release gates](../acceptance/security-release-gates.md), including
-cross-account transport tests and packaged-build crash recovery and fault
-injection. The release-candidate procedures are in
-[Physical enclave and lifecycle acceptance](../acceptance/README.md). Passing one
-runner proves only that machine and event; it does not approve the release
-matrix. On NixOS/Linux, the real-TPM suite can be run with:
-
-```console
-$ nix run .#acceptance-linux -- \
-    --root /absolute/test/root \
-    --password-file /private/file
-```
-
-Developer packaging inputs are described in [Packaging](../packaging/README.md).
-No platform is considered release-ready merely because the shared Rust core
-builds or its unit tests pass.
+See also [Packaging](../packaging/README.md),
+[Android and iOS](../factorseal-mobile/README.md),
+[the browser extension](../extensions/browser/README.md) and
+[fuzzing](../fuzz/README.md).

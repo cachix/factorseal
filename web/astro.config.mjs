@@ -56,7 +56,7 @@ export default defineConfig({
         },
         {
           label: 'Reference',
-          items: docsGroup('reference'),
+          items: [...docsGroup('reference'), { label: 'Privacy', link: '/privacy/' }],
         },
       ],
     }),
