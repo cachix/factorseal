@@ -4041,13 +4041,14 @@ fn single_use_write_permission_allows_exactly_one_write() {
         })
     ));
     let permissions = listed_permissions(&service, &manager, now + 3);
+    // The approval samples the request clock again after authorization.
     assert!(matches!(
         permissions[0].state,
         PermissionState::Granted {
             single_use: true,
             expires_at: Some(deadline),
-            ..
-        } if deadline == now + 2 + SINGLE_USE_GRANT_SECONDS
+            granted_at,
+        } if deadline == granted_at + SINGLE_USE_GRANT_SECONDS
     ));
 
     let written = service.handle(&provider, cache_write("demo", b"first"), now + 4);
@@ -4087,12 +4088,17 @@ fn unused_single_use_write_permission_expires() {
     let asked = service.handle(&provider, cache_write("demo", b"late"), now + 1);
     assert!(asked.result.unwrap_err().interaction.is_some());
     approve_only_pending(&directory, &service, &manager, true, now + 2).unwrap();
+    let permissions = listed_permissions(&service, &manager, now + 3);
+    let PermissionState::Granted {
+        single_use: true,
+        expires_at: Some(deadline),
+        ..
+    } = permissions[0].state
+    else {
+        panic!("expected an expiring single-use grant");
+    };
 
-    let late = service.handle(
-        &provider,
-        cache_write("demo", b"late"),
-        now + 2 + SINGLE_USE_GRANT_SECONDS,
-    );
+    let late = service.handle(&provider, cache_write("demo", b"late"), deadline);
     assert!(late.result.unwrap_err().interaction.is_some());
 }
 
