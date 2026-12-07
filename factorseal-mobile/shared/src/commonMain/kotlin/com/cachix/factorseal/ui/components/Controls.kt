@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import com.cachix.factorseal.core.Strength
 import com.cachix.factorseal.resources.Res
 import com.cachix.factorseal.resources.icon_check
+import com.cachix.factorseal.resources.icon_minus
 import com.cachix.factorseal.ui.theme.Medium
 import com.cachix.factorseal.ui.theme.Shapes
 import com.cachix.factorseal.ui.theme.Theme
@@ -99,8 +100,6 @@ fun Checkbox(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    val colors = Theme.colors
-    val fill by animateColorAsState(if (checked) colors.primary else colors.inputBackground, Theme.motion.hover())
     Row(
         modifier
             .fillMaxWidth()
@@ -117,16 +116,27 @@ fun Checkbox(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .size(18.dp)
-                .background(fill, CheckboxShape)
-                .border(1.dp, if (checked) colors.primary else colors.border, CheckboxShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (checked) Icon(Res.drawable.icon_check, size = 14.dp, tint = colors.primaryForeground)
-        }
+        CheckboxMark(checked)
         Text(label, Modifier.weight(1f))
+    }
+}
+
+@Composable
+fun CheckboxMark(
+    checked: Boolean,
+    mixed: Boolean = false,
+) {
+    val colors = Theme.colors
+    val on = checked || mixed
+    val fill by animateColorAsState(if (on) colors.primary else colors.inputBackground, Theme.motion.hover())
+    Box(
+        Modifier
+            .size(18.dp)
+            .background(fill, CheckboxShape)
+            .border(1.dp, if (on) colors.primary else colors.border, CheckboxShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (on) Icon(if (mixed) Res.drawable.icon_minus else Res.drawable.icon_check, size = 14.dp, tint = colors.primaryForeground)
     }
 }
 
