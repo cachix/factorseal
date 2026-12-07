@@ -146,7 +146,7 @@ fn open(request: &Prompt, snapshot: &Snapshot, cx: &mut App) {
             layered,
             "Browser access · FactorSeal",
             "dev.factorseal.BrowserAccess",
-            px(640.),
+            gpui::size(px(500.), px(640.)),
             cx,
         )
     };
