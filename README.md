@@ -29,6 +29,9 @@ Nix:
 $ nix run github:cachix/factorseal#factorseal-desktop
 ```
 
+On NixOS, use the [module](docs/nixos.md). It also makes FactorSeal your system
+keyring.
+
 ## Get started
 
 1. Open FactorSeal and create your vault.

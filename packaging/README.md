@@ -13,23 +13,7 @@ comes from that same build.
 
 ## NixOS
 
-```nix
-{
-  imports = [ factorseal.nixosModules.factorseal ];
-
-  services.factorseal = {
-    enable = true;
-    mode = "desktop";
-    users = [ "your-user" ];
-    desktop.autostart = true;
-  };
-
-  services.gnome.gnome-keyring.enable = lib.mkForce false;
-}
-```
-
-`mode = "agent"` runs the vault as a systemd user service instead of Desktop.
-Turn off GNOME Keyring, because FactorSeal is the system keyring in both modes.
+See [NixOS](../docs/nixos.md).
 
 ## Running without Desktop
 

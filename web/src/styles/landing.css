@@ -367,6 +367,12 @@ html:has(.landing) {
   padding-top: 1.25rem;
 }
 
+.source-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+}
+
 .section-kicker {
   color: var(--sl-color-gray-2);
   font-family: var(--sl-font-mono);
