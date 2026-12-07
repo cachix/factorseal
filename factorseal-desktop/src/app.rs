@@ -82,6 +82,7 @@ use crate::{
     controls,
     settings::Page,
     theming,
+    unlock_animation::UnsealMotion,
 };
 use factorseal::transfer::{
     PersonalField, PersonalFieldType, PersonalSecret, PersonalSecretKind, PersonalSection,
@@ -551,7 +552,7 @@ const fn unlock_step_description(step: UnlockStep, biometric: bool) -> &'static 
     }
 }
 
-fn render_unlock_steps(current: UnlockStep, biometric: bool, cx: &App) -> Div {
+fn render_unlock_steps(current: Option<UnlockStep>, biometric: bool, cx: &App) -> Div {
     let theme = cx.theme();
     v_flex()
         .gap_1()
@@ -560,9 +561,9 @@ fn render_unlock_steps(current: UnlockStep, biometric: bool, cx: &App) -> Div {
         .children(
             UNLOCK_STEPS
                 .into_iter()
-                .take_while(|step| *step <= current)
+                .take_while(|step| current.is_none_or(|current| *step <= current))
                 .map(|step| {
-                    let icon = if step < current {
+                    let icon = if current.is_none_or(|current| step < current) {
                         Some(
                             gpui_component::Icon::new(IconName::Check)
                                 .small()
@@ -576,7 +577,7 @@ fn render_unlock_steps(current: UnlockStep, biometric: bool, cx: &App) -> Div {
                     };
                     h_flex()
                         .gap_2()
-                        .text_color(if step == current {
+                        .text_color(if Some(step) == current {
                             theme.foreground
                         } else {
                             theme.muted_foreground
@@ -1471,6 +1472,7 @@ struct DesktopView {
     setup_error: Option<(SetupField, String)>,
     password_revealed: bool,
     focus_password: bool,
+    unseal_motion: Option<UnsealMotion>,
     selected_vault_item: Option<VaultSelection>,
     open_item_before_seal: Option<String>,
     vault_sidebar_scroll: ScrollHandle,
@@ -1869,6 +1871,7 @@ impl DesktopView {
             setup_error: None,
             password_revealed: false,
             focus_password: true,
+            unseal_motion: None,
             selected_vault_item: None,
             open_item_before_seal: None,
             vault_sidebar_scroll: ScrollHandle::new(),
@@ -2101,7 +2104,7 @@ impl DesktopView {
         cx: &Context<Self>,
     ) -> Div {
         let revealed = self.password_revealed;
-        let unlocking = matches!(self.snapshot, Snapshot::Unlocking { .. });
+        let unlocking = self.unsealing(cx);
         let field = if unlocking {
             div()
                 .h_8()
@@ -2330,6 +2333,20 @@ impl DesktopView {
             snapshot,
             Snapshot::Sealed { .. } | Snapshot::Uninitialized { .. }
         );
+        self.unseal_motion = self.unseal_motion.take().and_then(|mut motion| {
+            match (&self.snapshot, &snapshot) {
+                (_, Snapshot::Unlocking { step, .. }) if *step > UnlockStep::Verifying => {
+                    motion.open();
+                }
+                (Snapshot::Unlocking { .. }, Snapshot::Unsealed { .. }) => motion.open(),
+                (Snapshot::Unlocking { .. }, Snapshot::Sealed { .. }) => motion.refuse(),
+                (_, Snapshot::Unlocking { .. })
+                | (Snapshot::Sealed { .. }, Snapshot::Sealed { .. })
+                | (Snapshot::Unsealed { .. }, Snapshot::Unsealed { .. }) => {}
+                _ => return None,
+            }
+            Some(motion)
+        });
         self.snapshot = snapshot;
         self.refresh_website_icons(cx);
         if unsealed && !was_unsealed && self.selected_vault_item.is_none() {
@@ -2844,6 +2861,7 @@ impl DesktopView {
             };
         } else {
             window.blur(cx);
+            self.unseal_motion = Some(UnsealMotion::start());
             self.snapshot = Snapshot::Unlocking {
                 metadata,
                 group,
@@ -2851,6 +2869,17 @@ impl DesktopView {
             };
         }
         cx.notify();
+    }
+
+    fn holding_unseal_card(&self, cx: &App) -> bool {
+        !cx.reduce_motion()
+            && self
+                .unseal_motion
+                .is_some_and(|motion| motion.holds_card(std::time::Instant::now()))
+    }
+
+    fn unsealing(&self, cx: &App) -> bool {
+        matches!(self.snapshot, Snapshot::Unlocking { .. }) || self.holding_unseal_card(cx)
     }
 
     fn seal(&mut self, cx: &mut Context<Self>) {
@@ -2916,7 +2945,7 @@ impl DesktopView {
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = cx.theme().clone();
-        let unlocking = matches!(self.snapshot, Snapshot::Unlocking { .. });
+        let unlocking = self.unsealing(cx);
         let has_multiple_groups = metadata.unlock_policy().groups().len() > 1;
         let mut choices = h_flex().gap_2().flex_wrap();
         for (index, group) in metadata.unlock_policy().groups().iter().enumerate() {
@@ -2940,8 +2969,15 @@ impl DesktopView {
 
         let status = match &self.snapshot {
             Snapshot::Unlocking { group, step, .. } => Some(render_unlock_steps(
-                *step,
+                Some(*step),
                 group.requires(factorseal::UnlockFactorKind::Biometric),
+                cx,
+            )),
+            Snapshot::Unsealed { .. } => Some(render_unlock_steps(
+                None,
+                self.selected_group
+                    .as_ref()
+                    .is_some_and(|group| group.requires(factorseal::UnlockFactorKind::Biometric)),
                 cx,
             )),
             _ => error.map(|error| self.render_error_notice(error, false, cx)),
@@ -2984,7 +3020,7 @@ impl DesktopView {
                     .gap_3()
                     .child(crate::unlock_animation::vault_mark(
                         &theme,
-                        unlocking && !cx.reduce_motion(),
+                        self.unseal_motion.filter(|_| !cx.reduce_motion()),
                     ))
                     .child(div().text_title().font_semibold().child("Vault is sealed"))
                     .child(
@@ -4148,6 +4184,9 @@ impl DesktopView {
                 .child(brand_mark(56., theme.foreground))
                 .child(Spinner::new().with_size(Size::Large).color(theme.primary))
                 .child(div().text_title().font_semibold().child("Sealing vault…")),
+            Snapshot::Unsealed { metadata, .. } if self.holding_unseal_card(cx) => {
+                self.render_sealed(metadata, None, cx)
+            }
             Snapshot::Unsealed { .. } => div(),
             Snapshot::Error(error) => vault_card(&theme)
                 .items_center()
@@ -4198,7 +4237,11 @@ impl DesktopView {
                             .max_w(rems(body_max_width / 16.))
                             .flex_none()
                             .child(crate::motion::enter(
-                                screen_key(self.settings_open, &self.snapshot),
+                                if self.holding_unseal_card(cx) {
+                                    "sealed"
+                                } else {
+                                    screen_key(self.settings_open, &self.snapshot)
+                                },
                                 self.render_body(cx),
                             )),
                     ),
@@ -4304,7 +4347,7 @@ impl Render for DesktopView {
                 contents_error,
                 error,
                 ..
-            } => crate::motion::enter(
+            } if !self.holding_unseal_card(cx) => crate::motion::enter(
                 screen_key(false, &self.snapshot),
                 self.render_unsealed(
                     contents,
