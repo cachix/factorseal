@@ -162,6 +162,20 @@ html:has(.landing) {
   margin-top: 2rem;
 }
 
+.security-section h2 {
+  text-wrap: balance;
+}
+
+.security-fact {
+  color: inherit;
+  text-decoration: none;
+}
+
+.security-fact:hover strong {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .hero-demo {
   display: grid;
   justify-items: stretch;
@@ -204,8 +218,9 @@ html:has(.landing) {
 .reasons {
   display: grid;
   gap: 1rem;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin-top: 3.5rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 3.5rem auto 0;
+  max-width: 52rem;
 }
 
 .reason {

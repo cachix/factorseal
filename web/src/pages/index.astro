@@ -35,8 +35,12 @@ const quickstart = [
 ];
 const reasons = [
   { icon: 'cloud-off', title: 'No account or cloud storage', body: 'Pair your devices to sync personal items with end-to-end encryption.' },
-  { icon: 'fs:lock', title: 'Your hardware protects your vault', body: 'Each paired device protects its own vault with its security chip. A copied vault file still needs the original device’s hardware to unseal.' },
   { icon: 'fs:key', title: 'Apps get one login, not your vault', body: 'The browser extension and other apps never hold your vault. They ask FactorSeal for one login, and you choose what they get.' },
+];
+const security = [
+  { icon: 'fs:lock', anchor: 'security-chip', title: 'A copied vault stays sealed', body: 'A copy of your vault files does not open on another device, even with your password.' },
+  { icon: 'hard-drive', anchor: 'disk', title: 'Nothing readable on disk', body: 'Names, websites and passwords live only inside encrypted documents.' },
+  { icon: 'fs:key', anchor: 'post-quantum', title: 'Post-quantum cryptography', body: 'FactorSeal signs your vault and encrypts sync with NIST’s post-quantum standards.' },
 ];
 const everyday = [
   { icon: 'fs:card', title: 'Logins, cards, and notes', body: 'Also identities, SSH keys, passports, and bank accounts.' },
@@ -80,12 +84,29 @@ const everyday = [
       </div>
     </LandingHero>
 
+    <section class="security-section" aria-labelledby="security-title">
+      <div class="landing-container">
+        <div class="section-heading centered">
+          <h2 id="security-title">Sealed by your security chip</h2>
+          <p>Your vault stays on your devices, locked to their hardware.</p>
+          <a class="arrow-link csk-text-link" href="/security/">How FactorSeal protects your data <span aria-hidden="true">→</span></a>
+        </div>
+        <ul class="everyday">
+          {security.map(({ icon, title, body, anchor }) => (
+            <li>
+              <span class="everyday__icon"><Icon name={icon} /></span>
+              <span><a class="security-fact" href={`/security/#${anchor}`}><strong>{title}</strong></a>{body}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+
     <section class="reasons-section" aria-labelledby="reasons-title">
       <div class="landing-container">
         <div class="section-heading centered">
           <h2 id="reasons-title">Why FactorSeal</h2>
           <p>FactorSeal is <a class="csk-text-link" href={repository}>open source</a>, with a vault core written in Rust.</p>
-          <a class="arrow-link csk-text-link" href="/security/">See how FactorSeal protects your data <span aria-hidden="true">→</span></a>
         </div>
         <div class="reasons">
           {reasons.map(({ icon, title, body }) => (
