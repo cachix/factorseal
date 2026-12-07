@@ -514,6 +514,7 @@ fun SealedScreen(
     val needsPassword = Factor.Password in group
     val busy = phase.step != null
     var missing by remember { mutableStateOf<Message?>(null) }
+    val motion = !Theme.motion.reduced
     fun submit() {
         val password = form.password.text.toString()
         if (needsPassword && password.isEmpty()) {
@@ -522,12 +523,12 @@ fun SealedScreen(
         }
         missing = null
         form.password.edit { replace(0, length, "") }
-        app.unlock(group, password.takeIf { needsPassword })
+        app.unlock(group, password.takeIf { needsPassword }, motion)
     }
     Framed(app, settings = settings) {
         VaultCard {
             Column {
-                CardHeader(stringResource(Res.string.vault_is_sealed)) { UnlockMark(busy) }
+                CardHeader(stringResource(Res.string.vault_is_sealed)) { UnlockMark(app.unseal) }
                 Column(Modifier.fillMaxWidth().height(60.dp).verticalScroll(rememberScrollState())) {
                     if (phase.step != null) {
                         UnlockSteps(phase.step, phase.biometric)
