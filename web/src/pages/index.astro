@@ -10,6 +10,8 @@ import HeroDesktop from '../components/landing/HeroDesktop.astro';
 import Icon from '../components/landing/Icon.astro';
 import SyncDemo from '../components/landing/SyncDemo.astro';
 import { repository } from '../loaders/repo-docs';
+import chrome from '../../../assets/brands/chrome.svg?raw';
+import firefox from '../../../assets/brands/firefox.svg?raw';
 import android from '../assets/platforms/android.svg?raw';
 import linux from '../assets/platforms/linux.svg?raw';
 import macos from '../assets/platforms/macos.svg?raw';
@@ -20,6 +22,8 @@ import '../styles/landing.css';
 
 const lead = 'A local vault for passwords and application secrets, protected by your device’s hardware. Sync personal items across your devices without cloud storage.';
 const releases = `${repository}/releases`;
+const firefoxInstall = 'https://addons.mozilla.org/en-US/firefox/addon/factorseal/';
+const chromeInstall = 'https://chromewebstore.google.com/detail/factorseal/dpfkfmddmpbpnkhbmdaaoleiackehgjb';
 const platforms = [
   { name: 'Linux', icon: linux },
   { name: 'macOS', icon: macos },
@@ -27,7 +31,18 @@ const platforms = [
   { name: 'Android', icon: android },
   { name: 'iOS', icon: macos },
 ];
-const downloads = platforms.filter(({ name }) => name !== 'iOS');
+const browserExtensions = [
+  { name: 'Firefox', icon: firefox, href: firefoxInstall },
+  { name: 'Chrome', icon: chrome, href: chromeInstall },
+];
+const downloads = [
+  ...platforms.filter(({ name }) => name !== 'iOS').map(({ name, icon }) => ({
+    label: name, icon, href: releases, platform: name.toLowerCase(),
+  })),
+  ...browserExtensions.map(({ name, icon, href }) => ({
+    label: `${name} extension`, icon, href, platform: undefined,
+  })),
+];
 const quickstart = [
   { title: 'Create your vault', body: 'Open FactorSeal and choose how to unseal it: a password, biometrics, or both.' },
   { title: 'Bring your logins', body: 'Import them from Bitwarden, 1Password, or KeePass under Transfer credentials.' },
@@ -73,9 +88,18 @@ const everyday = [
 
         <div class="hero-demo">
           <HeroDesktop />
-          <a class="platform-support" href="#download">
-            {platforms.map(({ name, icon }) => <strong><span class="platform-icon" set:html={inlineSvg(icon)} />{name}</strong>)}
-          </a>
+          <div class="platform-support">
+            <a class="platform-support__systems" href="#download">
+              {platforms.map(({ name, icon }) => (
+                <span class="platform-support__badge"><span class="platform-icon" set:html={inlineSvg(icon)} />{name}</span>
+              ))}
+            </a>
+            {browserExtensions.map(({ name, icon, href }) => (
+              <a class="platform-support__badge" href={href} aria-label={`Install the FactorSeal extension for ${name}`}>
+                <span class="platform-icon" set:html={inlineSvg(icon)} />{name}
+              </a>
+            ))}
+          </div>
         </div>
       </div>
     </LandingHero>
@@ -116,7 +140,8 @@ const everyday = [
           <p>
             The extension adds a FactorSeal button to login fields. Pick the account in FactorSeal,
             and only that login is filled. After you sign in, it offers to save new logins.
-            <a class="csk-text-link" href="https://chromewebstore.google.com/detail/factorseal/dpfkfmddmpbpnkhbmdaaoleiackehgjb">Install from the Chrome Web Store</a>.
+            Install it for <a class="csk-text-link" href={firefoxInstall}>Firefox</a> or
+            <a class="csk-text-link" href={chromeInstall}>Chrome</a>.
           </p>
           <a class="arrow-link csk-text-link" href="/browser-extension/">Set up the browser extension <span aria-hidden="true">→</span></a>
         </div>
@@ -156,10 +181,10 @@ const everyday = [
         <div class="install-card">
           <h2 id="download-title">Download</h2>
           <div class="platforms" role="group" aria-label="Downloads">
-            {downloads.map(({ name, icon }) => (
-              <div class="platform" data-platform={name.toLowerCase()}>
+            {downloads.map(({ label, icon, href, platform }) => (
+              <div class="platform" data-platform={platform}>
                 <span class="platform-icon" aria-hidden="true" set:html={inlineSvg(icon)} />
-                <a class="platform-link csk-interactive-surface" href={releases}>{name}</a>
+                <a class="platform-link csk-interactive-surface" href={href}>{label}</a>
               </div>
             ))}
           </div>
