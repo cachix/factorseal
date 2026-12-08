@@ -40,8 +40,11 @@ on Linux and Windows or Apple's Secure Enclave on macOS.
   and fills logins through Android autofill.
 
 An experimental [browser extension](extensions/browser/README.md) detects login
-forms and fills credentials after Desktop approval. Usable passkeys, auto-type,
-TOTP code generation, and SSH-agent integration are not currently provided.
+forms and fills credentials after Desktop approval. Install it from the
+[Chrome Web Store](https://chromewebstore.google.com/detail/factorseal/dpfkfmddmpbpnkhbmdaaoleiackehgjb).
+
+Usable passkeys, auto-type, TOTP code generation, and SSH-agent integration are
+not currently provided.
 
 ## Quick start
 

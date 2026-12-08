@@ -4,6 +4,14 @@ One dependency-free extension core is packaged for Firefox and Chromium. Desktop
 owns pairing, unlock, account selection, and one-time approval. The extension
 never receives the personal inventory or vault keys.
 
+## Google Chrome
+
+Install and launch a compatible [FactorSeal Desktop](../../factorseal-desktop/README.md)
+to register the native messaging host. In Chrome 137 or later, install
+[FactorSeal from the Chrome Web Store](https://chromewebstore.google.com/detail/factorseal/dpfkfmddmpbpnkhbmdaaoleiackehgjb).
+Open the extension popup, choose **Pair with Desktop**, and approve the request
+in Desktop.
+
 ## Build and install for development
 
 Build matching CLI, worker helpers, native host, and Desktop binaries:
@@ -40,14 +48,7 @@ public key ([Chrome documentation](https://developer.chrome.com/docs/extensions/
 An older unpacked installation with a path-dependent ID needs to be removed
 and paired again.
 
-### Google Chrome
-
-Desktop registers the official Chrome Web Store item ID for Chrome 137 and
-later. To test that identity before publication, open the draft's **Package**
-tab, choose **View public key**, and add that public key as the `key` in a
-temporary unpacked copy of the Chrome store package. Load the copy in Chrome
-and confirm its ID matches the draft. The upload ZIP stays as generated. See
-[store packages](#store-packages).
+## Pair and use the extension
 
 Desktop refreshes registration on every startup. There is no global disable
 setting. Extension installation and pairing still require the user’s actions.
