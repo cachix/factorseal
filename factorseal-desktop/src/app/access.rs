@@ -2,7 +2,10 @@
 use super::activity::{application_name, visible_text};
 use super::*;
 use factorseal::{SecretServiceAccessContext, SecretServiceAccessRequest};
+use gpui::{InteractivityPrepaint, Pixels};
 use gpui_component::kbd::Kbd;
+
+const DEFAULT_HEIGHT_REMS: f32 = 37.;
 
 #[derive(Default)]
 struct AccessWindow(Option<(AnyWindowHandle, gpui::Entity<AccessView>)>, bool);
@@ -17,7 +20,14 @@ struct InputEditor {
 #[derive(Default)]
 struct RequestDetails {
     expanded: bool,
-    scroll: gpui::ScrollHandle,
+    clipped: bool,
+    scroll: ScrollHandle,
+}
+
+impl RequestDetails {
+    fn needs_expansion(&self) -> bool {
+        self.clipped && !self.expanded
+    }
 }
 
 #[allow(clippy::struct_excessive_bools)]
@@ -36,6 +46,7 @@ struct AccessView {
     // The person's pick; `None` until they click one. See `grant_choice`.
     choice: Option<GrantChoice>,
     details: RequestDetails,
+    requested_size: Option<gpui::Size<Pixels>>,
     expired: bool,
     password: gpui::Entity<SecretInputState>,
     group: Option<factorseal::UnlockGroup>,
@@ -362,6 +373,7 @@ fn open(event: AccessEvent, cx: &mut App) {
                 reviewing: false,
                 choice: None,
                 details: RequestDetails::default(),
+                requested_size: None,
                 expired: false,
                 error: None,
                 _submit: submit,
@@ -373,19 +385,18 @@ fn open(event: AccessEvent, cx: &mut App) {
         entity = Some(view.clone());
         cx.new(|cx| Root::new(view, window, cx))
     };
-    let mut layered = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let layered = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    cx.global_mut::<AccessWindow>().1 = layered;
     let mut opened = cx.open_window(window_options(layered, cx), &mut build);
     if opened.is_err() && layered {
         // GNOME and other compositors without layer-shell still get the normal
         // access dialog. The builder has not run when platform creation fails.
-        layered = false;
+        cx.global_mut::<AccessWindow>().1 = false;
         opened = cx.open_window(window_options(false, cx), &mut build);
     }
     match opened {
         Ok(handle) => {
-            let state = cx.global_mut::<AccessWindow>();
-            state.0 = Some((handle.into(), entity.unwrap()));
-            state.1 = layered;
+            cx.global_mut::<AccessWindow>().0 = Some((handle.into(), entity.unwrap()));
         }
         Err(error) => eprintln!("FactorSeal: could not open access window: {error}"),
     }
@@ -398,10 +409,29 @@ fn window_options(layered: bool, cx: &App) -> WindowOptions {
         "dev.factorseal.Access",
         gpui::size(
             crate::appearance::rem_size(cx) * 31.25,
-            crate::appearance::rem_size(cx) * 37.,
+            crate::appearance::rem_size(cx) * DEFAULT_HEIGHT_REMS,
         ),
         cx,
     )
+}
+
+fn available_content_height(window: &Window, cx: &App) -> Option<Pixels> {
+    let display = window.display(cx).or_else(|| cx.primary_display())?;
+    let area = display.visible_bounds();
+    let frame = window.bounds();
+    let decorations = (frame.size.height - window.viewport_size().height).max(px(0.));
+    let available = if cx.global::<AccessWindow>().1 {
+        // The compositor centers layer-shell windows after resizing.
+        area.size.height
+    } else if cfg!(target_os = "macos") {
+        let above = frame.top() - area.top();
+        let below = area.bottom() - frame.bottom();
+        frame.size.height + above.min(below).max(px(0.))
+    } else {
+        area.bottom() - frame.top().max(area.top())
+    };
+    let limit = available.min(area.size.height) - decorations;
+    Some(limit.floor().max(px(1.)))
 }
 
 fn approval_in_progress(cx: &App) -> bool {
@@ -525,7 +555,10 @@ impl AccessView {
     }
 
     fn allow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.approving || matches!(self.snapshot, Snapshot::Unlocking { .. }) {
+        if self.approving
+            || matches!(self.snapshot, Snapshot::Unlocking { .. })
+            || self.details.needs_expansion()
+        {
             return;
         }
         if self.prune_inputs(cx) {
@@ -1684,6 +1717,37 @@ fn password_field(
     )
 }
 
+impl AccessView {
+    fn fit_window(
+        &mut self,
+        layout: &InteractivityPrepaint,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let viewport = window.viewport_size();
+        let body_overflow = layout.content_size.height - layout.bounds.size.height;
+        let clipped = body_overflow >= px(1.);
+        if self.details.clipped != clipped {
+            self.details.clipped = clipped;
+            cx.notify();
+        }
+
+        let desired_height = (viewport.height + body_overflow)
+            .max(window.rem_size() * DEFAULT_HEIGHT_REMS)
+            .ceil();
+        let height = available_content_height(window, cx)
+            .map_or(desired_height, |limit| desired_height.min(limit));
+        let target = size(viewport.width, height);
+        if (viewport.height - target.height).abs() < px(1.) {
+            self.requested_size = None;
+        } else if self.requested_size != Some(target) {
+            // Some window managers acknowledge the resize on a later frame.
+            self.requested_size = Some(target);
+            window.defer(cx, move |window, _| window.resize(target));
+        }
+    }
+}
+
 impl Render for AccessView {
     #[allow(clippy::too_many_lines)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1848,12 +1912,14 @@ impl Render for AccessView {
             } else {
                 IconName::ChevronRight
             })
-            .label("Details")
+            .label(if self.details.needs_expansion() {
+                "View full request"
+            } else {
+                "Details"
+            })
             .on_click(cx.listener(|view, _, _, cx| {
                 view.details.expanded = !view.details.expanded;
-                if view.details.expanded {
-                    view.details.scroll.scroll_to_bottom();
-                }
+                view.details.scroll.set_offset(gpui::Point::default());
                 cx.notify();
             }));
         let expired = self.expired
@@ -1951,6 +2017,15 @@ impl Render for AccessView {
                     },
                 )
         };
+        let body = v_flex()
+            .id("access-request-body")
+            .size_full()
+            .overflow_hidden()
+            .when(self.details.expanded, |body| {
+                body.overflow_y_scroll().track_scroll(&self.details.scroll)
+            })
+            .on_prepaint(cx.listener(Self::fit_window))
+            .child(content.flex_none());
         crate::motion::enter(
             "access-request",
             v_flex()
@@ -1984,15 +2059,10 @@ impl Render for AccessView {
                         .flex_1()
                         .min_h_0()
                         .relative()
-                        .child(
-                            div()
-                                .id("access-request-details")
-                                .size_full()
-                                .overflow_y_scroll()
-                                .track_scroll(&self.details.scroll)
-                                .child(content),
-                        )
-                        .vertical_scrollbar(&self.details.scroll),
+                        .child(body)
+                        .when(self.details.expanded, |body| {
+                            body.vertical_scrollbar(&self.details.scroll)
+                        }),
                 )
                 .when(has_entry, |window| window.child(entry))
                 .when(!expired, |window| {
@@ -2030,11 +2100,13 @@ impl Render for AccessView {
                                     .when(busy, |button| button.icon(IconName::LoaderCircle))
                                     .loading(busy)
                                     .disabled(
-                                        !busy
-                                            && !matches!(
-                                                self.snapshot,
-                                                Snapshot::Sealed { .. } | Snapshot::Unsealed { .. }
-                                            ),
+                                        self.details.needs_expansion()
+                                            || (!busy
+                                                && !matches!(
+                                                    self.snapshot,
+                                                    Snapshot::Sealed { .. }
+                                                        | Snapshot::Unsealed { .. }
+                                                )),
                                     )
                                     .label(prompt.primary)
                                     .on_click(
@@ -2046,7 +2118,6 @@ impl Render for AccessView {
                 .when(expired, |window| {
                     window.child(
                         h_flex()
-                            .mt_auto()
                             .p_6()
                             .justify_end()
                             .border_t_1()
