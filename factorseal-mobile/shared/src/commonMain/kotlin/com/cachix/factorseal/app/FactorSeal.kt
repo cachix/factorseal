@@ -194,6 +194,8 @@ class FactorSeal(
     var setupError by mutableStateOf<VaultException?>(null)
         private set
     var unlockError by mutableStateOf<VaultException?>(null)
+    var unseal by mutableStateOf<UnsealMotion?>(null)
+        private set
     var sync by mutableStateOf<Response.Sync?>(null)
         private set
     var revision by mutableIntStateOf(0)
@@ -318,17 +320,21 @@ class FactorSeal(
     fun unlock(
         group: List<Factor>,
         password: String?,
+        motion: Boolean = false,
     ) {
         unlockError = null
         lockPending = false
         val biometric = Factor.Biometric in group
+        unseal = if (motion) UnsealMotion(time.markNow()) else null
         phase = Phase.Sealed(UnlockStep.Verifying, biometric)
         scope.launch {
             try {
                 status = call<Response.Status>(Request.Unlock(group, password, preferences.lease))
+                unseal = unseal?.opened()
                 phase = Phase.Sealed(UnlockStep.Loading, biometric)
                 opened()
             } catch (failure: VaultException) {
+                unseal = unseal?.refused()
                 unlockError = failure
                 phase = Phase.Sealed()
             }
@@ -343,6 +349,8 @@ class FactorSeal(
         pages.addAll(restore.filter { page -> page !is Page.Entry || page.id in known })
         restore = emptyList()
         settingsOpen = false
+        unseal?.let { delay(it.holdRemaining()) }
+        unseal = null
         phase = Phase.Unsealed
         if (lockPending) {
             lockPending = false

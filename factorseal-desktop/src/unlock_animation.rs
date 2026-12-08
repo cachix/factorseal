@@ -1,66 +1,168 @@
-//! The canonical mark and a brand-colored key. The animation is decorative:
-//! runtime snapshots still determine when unlocking ends, including on failure.
+//! The canonical mark as a 3D chip and a key that unseals it. The animation is
+//! decorative: runtime snapshots still decide when unsealing starts and ends.
 
-use std::{f32::consts::PI, time::Duration};
+use std::{
+    f32::consts::PI,
+    sync::LazyLock,
+    time::{Duration, Instant},
+};
 
 use gpui::{
-    Animation, AnimationExt as _, App, Bounds, ColorExt as _, Hsla, IntoElement, PathBuilder,
-    Pixels, TransformationMatrix, Window, canvas, div, point, prelude::*, px, rems, size, svg,
+    App, Background, Bounds, ColorExt as _, Hsla, IntoElement, PathBuilder, Pixels, Window, canvas,
+    div, linear_color_stop, linear_gradient, point, prelude::*, px, rems, svg,
 };
 use gpui_component::theme::Theme;
 
-// Geometry of the canonical mark in assets/logo/factorseal-mark.svg. Align the
-// insertion axis with the center of its round keyhole head.
-const MARK_VIEWBOX_SIZE: f32 = 160.;
-const KEYHOLE_CENTER_Y: f32 = 65.644;
-const KEYHOLE_OFFSET_Y: f32 = KEYHOLE_CENTER_Y - MARK_VIEWBOX_SIZE / 2.;
+const WIDTH: f32 = 260.;
+const HEIGHT: f32 = 104.;
+const MARK_SIZE: f32 = 72.;
+const VIEWBOX: f32 = 160.;
+const FRONT: f32 = 9.;
+const KEYHOLE_Y: f32 = 65.644 - VIEWBOX / 2.;
+const FOCAL: f32 = 560.;
+const KEY_SCALE: f32 = 3.5;
+const KEY_THICKNESS: f32 = 4.9;
+const KEY_SHOULDER: f32 = 11.;
+const KEY_TIP: f32 = -38.4;
 
-/// Keep one logo slot in both states so the transition starts in place.
-pub(crate) fn vault_mark(theme: &Theme, unlocking: bool) -> impl IntoElement {
+const SEATED: f32 = 0.95;
+const TURN: f32 = 0.45;
+const OPENED: f32 = 0.6;
+const REFUSED: f32 = 1.55;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct UnsealMotion {
+    started: Instant,
+    outcome: Option<Outcome>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Outcome {
+    Opened(Instant),
+    Refused(Instant),
+}
+
+impl UnsealMotion {
+    pub(crate) fn start() -> Self {
+        Self {
+            started: Instant::now(),
+            outcome: None,
+        }
+    }
+
+    pub(crate) fn open(&mut self) {
+        self.outcome.get_or_insert(Outcome::Opened(Instant::now()));
+    }
+
+    pub(crate) fn refuse(&mut self) {
+        self.outcome.get_or_insert(Outcome::Refused(Instant::now()));
+    }
+
+    pub(crate) fn holds_card(&self, now: Instant) -> bool {
+        matches!(self.outcome, Some(Outcome::Opened(_))) && self.since_outcome(now) < OPENED
+    }
+
+    fn finished(&self, now: Instant) -> bool {
+        matches!(self.outcome, Some(Outcome::Refused(_))) && self.since_outcome(now) >= REFUSED
+    }
+
+    fn since_outcome(&self, now: Instant) -> f32 {
+        let Some(Outcome::Opened(at) | Outcome::Refused(at)) = self.outcome else {
+            return 0.;
+        };
+        let seated = self.started + Duration::from_secs_f32(SEATED);
+        now.saturating_duration_since(at.max(seated)).as_secs_f32()
+    }
+
+    fn pose(&self, now: Instant) -> (Pose, bool) {
+        let elapsed = now.saturating_duration_since(self.started).as_secs_f32();
+        let arriving = Pose {
+            view: smooth(elapsed, 0., 0.55),
+            key: smooth(elapsed, 0.2, 0.45),
+            insertion: smooth(elapsed, 0.3, SEATED),
+            ..Pose::default()
+        };
+        let moment = self.since_outcome(now);
+        match self.outcome {
+            None => (arriving, elapsed < SEATED),
+            Some(_) if elapsed < SEATED => (arriving, true),
+            Some(Outcome::Opened(_)) => (
+                Pose {
+                    turn: settle(moment, 0., TURN) * PI / 2.,
+                    glow: smooth(moment, 0.3, 0.45) - smooth(moment, 0.5, 0.9),
+                    ..arriving
+                },
+                moment < 0.9,
+            ),
+            Some(Outcome::Refused(_)) => {
+                let rattle = if (0.12..0.6).contains(&moment) {
+                    ((moment - 0.12) * 2. * PI / 0.11).sin() * (-(moment - 0.12) * 7.).exp()
+                } else {
+                    0.
+                };
+                (
+                    Pose {
+                        view: 1. - smooth(moment, 1.05, REFUSED),
+                        key: 1. - smooth(moment, 0.95, 1.15),
+                        insertion: 1. - smooth(moment, 0.65, 1.1),
+                        turn: (smooth(moment, 0., 0.12) - smooth(moment, 0.45, 0.62)) * 0.2
+                            + rattle * 0.08,
+                        shake: rattle * 2.4,
+                        glow: 0.,
+                    },
+                    moment < REFUSED,
+                )
+            }
+        }
+    }
+}
+
+/// Keep one logo slot in every state so the animation starts in place.
+pub(crate) fn vault_mark(theme: &Theme, motion: Option<UnsealMotion>) -> impl IntoElement {
     let ink = theme.foreground;
+    let edge = theme.background;
     let slot = div()
-        .w(rems(260. / 16.))
-        .h(rems(104. / 16.))
+        .w(rems(WIDTH / 16.))
+        .h(rems(HEIGHT / 16.))
         .flex_shrink_0();
-    if !unlocking {
-        return slot
+    match motion.filter(|motion| !motion.finished(Instant::now())) {
+        None => slot
             .flex()
             .items_center()
             .justify_center()
             .child(
                 svg()
                     .path(crate::branding::MARK_ASSET)
-                    .size(rems(72. / 16.))
+                    .size(rems(MARK_SIZE / 16.))
                     .text_color(ink),
             )
-            .into_any_element();
-    }
-    slot.with_animation(
-        "unlock-logo-intro",
-        Animation::new(Duration::from_millis(450)).with_max_fps(30.),
-        move |element, intro| {
-            element.child(
-                div().size_full().with_animation(
-                    "unlock-key",
-                    Animation::new(Duration::from_secs(3))
-                        .repeat()
-                        .with_max_fps(30.),
-                    move |element, phase| {
-                        element.child(
-                            canvas(
-                                |_, _, _| (),
-                                move |bounds, (), window, cx| {
-                                    paint(bounds, smooth(intro, 0., 1.), phase, ink, window, cx);
-                                },
-                            )
-                            .size_full(),
-                        )
+            .into_any_element(),
+        Some(motion) => slot
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, _: &mut App| {
+                        let (pose, moving) = motion.pose(Instant::now());
+                        paint(bounds, pose, ink, edge, window);
+                        if moving {
+                            window.request_animation_frame();
+                        }
                     },
-                ),
+                )
+                .size_full(),
             )
-        },
-    )
-    .into_any_element()
+            .into_any_element(),
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Pose {
+    view: f32,
+    key: f32,
+    insertion: f32,
+    turn: f32,
+    shake: f32,
+    glow: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -75,196 +177,652 @@ impl Vertex {
         Self { x, y, z }
     }
 
-    fn turn(self, angle: f32) -> Self {
-        let (sin, cos) = angle.sin_cos();
+    fn minus(self, other: Self) -> Self {
+        Self::new(self.x - other.x, self.y - other.y, self.z - other.z)
+    }
+
+    fn cross(self, other: Self) -> Self {
         Self::new(
-            self.x * cos - self.y * sin,
-            self.x * sin + self.y * cos,
-            self.z,
+            self.y * other.z - self.z * other.y,
+            self.z * other.x - self.x * other.z,
+            self.x * other.y - self.y * other.x,
         )
     }
 
-    fn depth(self) -> f32 {
-        self.x * 0.8 - self.y * 0.24 + self.z
+    fn dot(self, other: Self) -> f32 {
+        self.x * other.x + self.y * other.y + self.z * other.z
+    }
+
+    fn normalized(self) -> Self {
+        let length = self.dot(self).sqrt().max(f32::EPSILON);
+        Self::new(self.x / length, self.y / length, self.z / length)
+    }
+
+    fn scaled(self, factor: f32) -> Self {
+        Self::new(self.x * factor, self.y * factor, self.z * factor)
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Chip,
+    Key,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Wall,
+    Front,
+    Back,
+}
+
+#[derive(Clone)]
 struct Face {
-    vertices: Vec<Vertex>,
-    color: Hsla,
+    outline: Vec<Vertex>,
+    holes: Vec<Vec<Vertex>>,
+    normal: Vertex,
+    part: Part,
+    side: Side,
 }
 
-impl Face {
-    /// A fixed upper-left light shades the key's edges, leaving its faces in Ink/Paper.
-    fn new(vertices: Vec<Vertex>, mut color: Hsla) -> Self {
-        let edge = |a: Vertex, b: Vertex| Vertex::new(b.x - a.x, b.y - a.y, b.z - a.z);
-        let first = edge(vertices[0], vertices[1]);
-        let second = edge(vertices[0], vertices[2]);
-        let normal = Vertex::new(
-            first.y * second.z - first.z * second.y,
-            first.z * second.x - first.x * second.z,
-            first.x * second.y - first.y * second.x,
-        );
-        let length = (normal.x * normal.x + normal.y * normal.y + normal.z * normal.z).sqrt();
-        // Orient the normal toward the camera, independent of outline winding.
-        let light = (-0.4 * normal.x - 0.65 * normal.y + 0.65 * normal.z) * normal.depth().signum()
-            / length.max(0.001);
-        let shading = 0.08 + 0.10 * (1. - light.clamp(-1., 1.));
-        color.lightness = (color.lightness
-            + if color.lightness > 0.5 {
-                -shading
-            } else {
-                shading
-            })
-        .clamp(0., 1.);
-        Self { vertices, color }
+type Outline = Vec<(f32, f32)>;
+
+fn arc(center: (f32, f32), radius: f32, from: f32, to: f32, steps: u16) -> Outline {
+    (0..=steps)
+        .map(|step| {
+            let angle = from + (to - from) * f32::from(step) / f32::from(steps);
+            (
+                center.0 + radius * angle.cos(),
+                center.1 + radius * angle.sin(),
+            )
+        })
+        .collect()
+}
+
+fn area(outline: &[(f32, f32)]) -> f32 {
+    outline
+        .iter()
+        .zip(outline.iter().cycle().skip(1))
+        .map(|(a, b)| a.0 * b.1 - b.0 * a.1)
+        .sum::<f32>()
+        / 2.
+}
+
+fn centered(outline: Outline) -> Outline {
+    outline
+        .into_iter()
+        .map(|(x, y)| (x - VIEWBOX / 2., y - VIEWBOX / 2.))
+        .collect()
+}
+
+fn prism(
+    outline: &[(f32, f32)],
+    holes: &[Outline],
+    depths: (f32, f32),
+    place: impl Fn(f32, f32, f32) -> Vertex,
+    part: Part,
+) -> Vec<Face> {
+    let origin = place(0., 0., 0.);
+    let handed = place(1., 0., 0.)
+        .minus(origin)
+        .cross(place(0., 1., 0.).minus(origin))
+        .dot(place(0., 0., 1.).minus(origin))
+        .signum();
+    let (near, far) = depths;
+    let mut faces = Vec::new();
+    for (ring, inner) in
+        std::iter::once((outline, false)).chain(holes.iter().map(|h| (&h[..], true)))
+    {
+        let sign = if (area(ring) > 0.) == inner {
+            -handed
+        } else {
+            handed
+        };
+        for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            let outline = vec![
+                place(a.0, a.1, near),
+                place(b.0, b.1, near),
+                place(b.0, b.1, far),
+                place(a.0, a.1, far),
+            ];
+            let normal = outline[1]
+                .minus(outline[0])
+                .cross(outline[3].minus(outline[0]))
+                .normalized()
+                .scaled(sign);
+            faces.push(Face {
+                outline,
+                holes: Vec::new(),
+                normal,
+                part,
+                side: Side::Wall,
+            });
+        }
     }
+    let up = place(0., 0., far).minus(place(0., 0., near)).normalized();
+    let cap = |depth: f32, normal: Vertex, side: Side| Face {
+        outline: outline.iter().map(|&(a, b)| place(a, b, depth)).collect(),
+        holes: holes
+            .iter()
+            .map(|hole| hole.iter().map(|&(a, b)| place(a, b, depth)).collect())
+            .collect(),
+        normal,
+        part,
+        side,
+    };
+    faces.push(cap(far, up, Side::Front));
+    faces.push(cap(near, up.scaled(-1.), Side::Back));
+    faces
 }
 
-fn solid(faces: &mut Vec<Face>, front: &[Vertex], back: &[Vertex], color: Hsla) {
-    faces.push(Face {
-        vertices: back.to_vec(),
-        color,
-    });
-    for index in 0..front.len() {
-        let next = (index + 1) % front.len();
-        faces.push(Face::new(
-            vec![front[index], back[index], back[next], front[next]],
-            color,
-        ));
+#[derive(Clone, Copy)]
+enum Out {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+struct Chip {
+    body: Vec<Face>,
+    pins: Vec<(Vertex, Vec<Face>)>,
+}
+
+static CHIP: LazyLock<Chip> = LazyLock::new(|| {
+    let flat = |x, y, z| Vertex::new(x, y, z);
+    let body = centered(
+        [
+            arc((123., 37.), 5., -PI / 2., 0., 5),
+            arc((123., 123.), 5., 0., PI / 2., 5),
+            arc((37., 123.), 5., PI / 2., PI, 5),
+            arc((37., 37.), 5., PI, PI * 1.5, 5),
+        ]
+        .concat(),
+    );
+    let keyhole = centered(
+        [
+            arc(
+                (80., 65.644),
+                15.644,
+                14.139_f32.atan2(6.702),
+                14.384_f32.atan2(-6.16) - PI * 2.,
+                32,
+            ),
+            vec![(69.142, 110.), (91.965, 110.)],
+        ]
+        .concat(),
+    );
+    let pin = |(x0, y0): (f32, f32), (x1, y1): (f32, f32), out: Out| {
+        let r = 2.;
+        let outline = match out {
+            Out::Up => [
+                vec![(x1, y1), (x0, y1)],
+                arc((x0 + r, y0 + r), r, PI, PI * 1.5, 3),
+                arc((x1 - r, y0 + r), r, -PI / 2., 0., 3),
+            ],
+            Out::Down => [
+                vec![(x0, y0), (x1, y0)],
+                arc((x1 - r, y1 - r), r, 0., PI / 2., 3),
+                arc((x0 + r, y1 - r), r, PI / 2., PI, 3),
+            ],
+            Out::Left => [
+                vec![(x1, y0), (x1, y1)],
+                arc((x0 + r, y1 - r), r, PI / 2., PI, 3),
+                arc((x0 + r, y0 + r), r, PI, PI * 1.5, 3),
+            ],
+            Out::Right => [
+                vec![(x0, y1), (x0, y0)],
+                arc((x1 - r, y0 + r), r, -PI / 2., 0., 3),
+                arc((x1 - r, y1 - r), r, 0., PI / 2., 3),
+            ],
+        };
+        let direction = match out {
+            Out::Up => Vertex::new(0., -1., 0.),
+            Out::Down => Vertex::new(0., 1., 0.),
+            Out::Left => Vertex::new(-1., 0., 0.),
+            Out::Right => Vertex::new(1., 0., 0.),
+        };
+        (
+            direction,
+            prism(
+                &centered(outline.concat()),
+                &[],
+                (-FRONT * 0.55, FRONT * 0.55),
+                flat,
+                Part::Chip,
+            ),
+        )
+    };
+    Chip {
+        body: prism(&body, &[keyhole], (-FRONT, FRONT), flat, Part::Chip),
+        pins: vec![
+            pin((56., 16.), (72., 32.), Out::Up),
+            pin((88., 16.), (104., 32.), Out::Up),
+            pin((56., 128.), (72., 144.), Out::Down),
+            pin((88., 128.), (104., 144.), Out::Down),
+            pin((16., 56.), (32., 72.), Out::Left),
+            pin((16., 88.), (32., 104.), Out::Left),
+            pin((128., 56.), (144., 72.), Out::Right),
+            pin((128., 88.), (144., 104.), Out::Right),
+        ],
     }
-    faces.push(Face {
-        vertices: front.to_vec(),
-        color,
-    });
+});
+
+static KEY: LazyLock<(Outline, Outline)> = LazyLock::new(|| {
+    let neck = (5.2_f32 / 13.5).asin();
+    let bow = arc((0., 23.5), 13.5, -PI / 2. - neck, -PI * 2.5 + neck, 40);
+    let outline = [
+        arc((1., KEY_TIP), 1.4, 0., -PI / 2., 4),
+        arc((-1., KEY_TIP), 1.4, -PI / 2., -PI, 4),
+        vec![
+            (-2.4, 3.),
+            (-4., 3.),
+            (-4., 5.2),
+            (-2.8, 5.2),
+            (-2.8, 6.6),
+            (-5.2, 6.6),
+            (-5.2, 10.4),
+        ],
+        bow[1..bow.len() - 1].to_vec(),
+        vec![
+            (5.2, 10.4),
+            (5.2, 6.6),
+            (2.8, 6.6),
+            (2.8, 5.2),
+            (4., 5.2),
+            (4., 3.),
+            (2.4, 3.),
+            (2.4, -13.),
+            (8.8, -13.),
+            (8.8, -18.),
+            (6.2, -18.),
+            (6.2, -22.5),
+            (8.8, -22.5),
+            (8.8, -28.5),
+            (5.4, -28.5),
+            (5.4, -32.5),
+            (2.4, -32.5),
+        ],
+    ]
+    .concat();
+    let ring = arc((0., 23.5), 6.8, 0., -2. * PI, 24);
+    let longer = |outline: Outline| {
+        outline
+            .into_iter()
+            .map(|(u, v)| (u, if v >= 3. { v + KEY_SHOULDER - 3. } else { v }))
+            .collect()
+    };
+    (longer(outline), longer(ring[..ring.len() - 1].to_vec()))
+});
+
+fn clip(outline: &[Vertex], plane: f32, above: bool) -> Vec<Vertex> {
+    let keep = |vertex: &Vertex| {
+        if above {
+            vertex.z >= plane
+        } else {
+            vertex.z <= plane
+        }
+    };
+    let mut clipped = Vec::with_capacity(outline.len() + 2);
+    for (a, b) in outline.iter().zip(outline.iter().cycle().skip(1)) {
+        if keep(a) {
+            clipped.push(*a);
+        }
+        if keep(a) != keep(b) {
+            let t = (plane - a.z) / (b.z - a.z);
+            clipped.push(Vertex::new(
+                a.x + (b.x - a.x) * t,
+                a.y + (b.y - a.y) * t,
+                plane,
+            ));
+        }
+    }
+    clipped
 }
 
-fn smooth(phase: f32, start: f32, end: f32) -> f32 {
-    let progress = ((phase - start) / (end - start)).clamp(0., 1.);
+fn key(pose: Pose, outside: bool) -> Vec<Face> {
+    let travel = 6. + (KEY_SHOULDER - KEY_TIP) * KEY_SCALE - 1.;
+    let tip = FRONT + 6. - pose.insertion * travel;
+    let (sin, cos) = pose.turn.sin_cos();
+    let place = |u: f32, v: f32, d: f32| {
+        Vertex::new(
+            pose.shake + d * cos - u * KEY_SCALE * sin,
+            KEYHOLE_Y + d * sin + u * KEY_SCALE * cos,
+            tip + (v - KEY_TIP) * KEY_SCALE,
+        )
+    };
+    let cut = |outline: &[Vertex]| {
+        if outside {
+            clip(outline, FRONT, true)
+        } else {
+            clip(&clip(outline, FRONT, false), -FRONT, true)
+        }
+    };
+    let (outline, ring) = &*KEY;
+    prism(
+        outline,
+        std::slice::from_ref(ring),
+        (-KEY_THICKNESS, KEY_THICKNESS),
+        place,
+        Part::Key,
+    )
+    .into_iter()
+    .filter_map(|face| {
+        let outline = cut(&face.outline);
+        (outline.len() >= 3).then(|| Face {
+            outline,
+            holes: face
+                .holes
+                .iter()
+                .map(|hole| cut(hole))
+                .filter(|hole| hole.len() >= 3)
+                .collect(),
+            ..face
+        })
+    })
+    .collect()
+}
+
+fn smooth(time: f32, start: f32, end: f32) -> f32 {
+    let progress = ((time - start) / (end - start)).clamp(0., 1.);
     progress * progress * (3. - 2. * progress)
 }
 
-/// A substantial square bow echoes the chip's subtly rounded body.
-fn bow_point(step: u16, half_width: f32, half_height: f32, radius: f32) -> (f32, f32) {
-    let corner = (step / 8) % 4;
-    let angle = -PI / 2. + f32::from(corner) * PI / 2. + f32::from(step % 8) * PI / 16.;
-    let x = if corner < 2 {
-        half_width - radius
-    } else {
-        radius - half_width
-    };
-    let z = if corner == 0 || corner == 3 {
-        radius - half_height
-    } else {
-        half_height - radius
-    };
-    (x + radius * angle.cos(), 128. + z + radius * angle.sin())
+fn settle(time: f32, start: f32, end: f32) -> f32 {
+    let progress = ((time - start) / (end - start)).clamp(0., 1.) - 1.;
+    1. + 2.4 * progress.powi(3) + 1.4 * progress.powi(2)
 }
 
-fn key(faces: &mut Vec<Face>, phase: f32, ink: Hsla) {
-    // Insert without rotation, pause fully seated, then turn. Straighten again
-    // before withdrawing so the next loop follows the same horizontal axis.
-    let insertion = smooth(phase, 0.18, 0.44) - smooth(phase, 0.90, 0.99);
-    let turn = (smooth(phase, 0.54, 0.69) - smooth(phase, 0.79, 0.87)) * PI * 0.5;
-    let tip = 54. - insertion * 112.;
-    // Clip the blade at the keyhole so it disappears into the logo.
-    let mut key_plate = |outline: &[(f32, f32)]| {
-        let layer = |y| {
-            outline
+fn lift(ink: Hsla, amount: f32) -> Hsla {
+    let mut color = ink;
+    color.lightness = if ink.lightness < 0.5 {
+        ink.lightness + amount
+    } else {
+        ink.lightness - amount
+    }
+    .clamp(0., 1.);
+    color
+}
+
+struct Camera {
+    yaw: (f32, f32),
+    pitch: (f32, f32),
+    scale: f32,
+    origin: (f32, f32),
+}
+
+impl Camera {
+    fn new(bounds: Bounds<Pixels>, view: f32) -> Self {
+        let unit = f32::from(bounds.size.width) / WIDTH;
+        Self {
+            yaw: (-0.8 * view).sin_cos(),
+            pitch: (-0.3 * view).sin_cos(),
+            scale: (MARK_SIZE - 4. * view) / VIEWBOX * (FOCAL - FRONT) / FOCAL * unit,
+            origin: (
+                f32::from(bounds.origin.x) + (WIDTH / 2. + 14. * view) * unit,
+                f32::from(bounds.origin.y) + (HEIGHT / 2. - 4. * view) * unit,
+            ),
+        }
+    }
+
+    fn view(&self, vertex: Vertex) -> Vertex {
+        let (yaw_sin, yaw_cos) = self.yaw;
+        let (pitch_sin, pitch_cos) = self.pitch;
+        let x = vertex.x * yaw_cos + vertex.z * yaw_sin;
+        let z = -vertex.x * yaw_sin + vertex.z * yaw_cos;
+        Vertex::new(
+            x,
+            vertex.y * pitch_cos - z * pitch_sin,
+            vertex.y * pitch_sin + z * pitch_cos,
+        )
+    }
+
+    fn project(&self, vertex: Vertex) -> gpui::Point<Pixels> {
+        let factor = FOCAL / (FOCAL - vertex.z) * self.scale;
+        point(
+            px(self.origin.0 + vertex.x * factor),
+            px(self.origin.1 + vertex.y * factor),
+        )
+    }
+}
+
+struct Visible<'a> {
+    face: &'a Face,
+    normal: Vertex,
+    depth: f32,
+    facing: f32,
+}
+
+fn visible<'a>(camera: &Camera, faces: impl IntoIterator<Item = &'a Face>) -> Vec<Visible<'a>> {
+    let eye = Vertex::new(0., 0., FOCAL);
+    let mut visible: Vec<_> = faces
+        .into_iter()
+        .filter_map(|face| {
+            let count = f32::from(u16::try_from(face.outline.len()).unwrap_or(u16::MAX));
+            let center = face
+                .outline
                 .iter()
-                .map(|&(x, z)| Vertex::new(y, x, (z + tip).max(3.)).turn(turn))
-                .collect::<Vec<_>>()
-        };
-        solid(faces, &layer(-3.5), &layer(3.5), ink);
-    };
-    key_plate(&[(-4.5, 0.), (4.5, 0.), (4.5, 103.), (-4.5, 103.)]);
-    for z in [6., 20., 34.] {
-        if tip + z + 8. > 3. {
-            key_plate(&[(4.5, z), (14., z), (14., z + 8.), (4.5, z + 8.)]);
-        }
-    }
-    for step in 0..32_u16 {
-        key_plate(&[
-            bow_point(step, 28., 32., 3.),
-            bow_point(step + 1, 28., 32., 3.),
-            bow_point(step + 1, 18., 22., 2.),
-            bow_point(step, 18., 22., 2.),
-        ]);
-    }
+                .fold(Vertex::new(0., 0., 0.), |sum, vertex| {
+                    let vertex = camera.view(*vertex);
+                    Vertex::new(sum.x + vertex.x, sum.y + vertex.y, sum.z + vertex.z)
+                })
+                .scaled(1. / count);
+            let normal = camera.view(face.normal);
+            let facing = normal.dot(eye.minus(center).normalized());
+            (facing > 0.003).then_some(Visible {
+                face,
+                normal,
+                depth: center.z,
+                facing,
+            })
+        })
+        .collect();
+    visible.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+    visible
 }
 
-/// Keep the canonical mark upright and uniformly scaled throughout the animation.
-fn paint_logo(bounds: Bounds<Pixels>, reveal: f32, ink: Hsla, window: &mut Window, cx: &App) {
-    let unit = bounds.size.width / px(260.);
-    let scale = (72. - 20. * reveal) / MARK_VIEWBOX_SIZE * unit;
-    let center = bounds.origin
-        + point(
-            bounds.size.width / 2. + px(20. * reveal * unit),
-            bounds.size.height / 2.,
-        );
-    // A fixed raster size lets GPUI reuse the SVG atlas entry during the zoom.
-    let source = Bounds::new(
-        bounds.origin,
-        size(px(MARK_VIEWBOX_SIZE), px(MARK_VIEWBOX_SIZE)),
-    );
-    let device_scale = window.scale_factor();
-    let transform = TransformationMatrix::unit()
-        .translate(center.scale(device_scale))
-        .scale(size(scale, scale))
-        .translate(source.center().scale(-device_scale));
-    let _ = window.paint_svg(
-        source,
-        crate::branding::MARK_ASSET.into(),
-        None,
-        transform,
-        ink,
-        cx,
-    );
-}
+const LIGHT: Vertex = Vertex::new(-0.42, -0.7, 0.58);
 
-fn paint(
-    bounds: Bounds<Pixels>,
-    reveal: f32,
-    phase: f32,
+struct Painter {
+    camera: Camera,
+    unit: f32,
+    pose: Pose,
     ink: Hsla,
-    window: &mut Window,
-    cx: &App,
-) {
-    paint_logo(bounds, reveal, ink, window, cx);
-    let key_opacity = smooth(reveal, 0.8, 1.);
-    if key_opacity == 0. {
-        return;
-    }
-    let mut faces = Vec::with_capacity(320);
-    key(&mut faces, phase, ink);
+    edge: Hsla,
+}
 
-    let depth = |face: &Face| {
-        face.vertices.iter().map(|v| v.depth()).sum::<f32>()
-            / f32::from(u16::try_from(face.vertices.len()).unwrap_or(1))
-    };
-    faces.sort_by(|left, right| depth(left).total_cmp(&depth(right)));
-    let unit = bounds.size.width / px(260.);
-    let scale = (72. + 28. * reveal) / MARK_VIEWBOX_SIZE * unit;
-    // Keep the key's size while following the smaller mark's keyhole center.
-    let keyhole_y = KEYHOLE_OFFSET_Y * (72. - 20. * reveal) / MARK_VIEWBOX_SIZE * unit;
-    for face in faces {
-        // Depth moves only horizontally; a slight cross-sectional tilt keeps
-        // the bow visible after the quarter-turn without angling the insertion.
-        let project = |v: Vertex| {
-            bounds.origin
-                + point(
-                    bounds.size.width / 2. + px(20. * reveal * unit + (v.x - v.z * 0.8) * scale),
-                    bounds.size.height / 2. + px((v.y + v.x * 0.3) * scale + keyhole_y),
-                )
+impl Painter {
+    fn shadow(&self, window: &mut Window) {
+        let center = (
+            self.camera.origin.0 + 6. * self.pose.view * self.unit,
+            self.camera.origin.1 + 64. * self.camera.scale + 6. * self.unit,
+        );
+        for ring in 0..6_u16 {
+            let spread = 1.3 - f32::from(ring) * 0.16;
+            let outline: Vec<_> = arc((0., 0.), 1., 0., 2. * PI, 32)
+                .into_iter()
+                .map(|(x, y)| {
+                    point(
+                        px(center.0 + x * 52. * self.camera.scale * spread),
+                        px(center.1 + y * 5. * self.unit * spread),
+                    )
+                })
+                .collect();
+            let mut path = PathBuilder::fill();
+            path.add_polygon(&outline, true);
+            if let Ok(path) = path.build() {
+                window.paint_path(path, gpui::black().opacity(0.035 * self.pose.view));
+            }
+        }
+    }
+
+    fn colors(&self, item: &Visible) -> (Background, Hsla) {
+        let ink = self.ink;
+        let dark = ink.lightness < 0.5;
+        let lit = item.normal.dot(LIGHT.normalized()).max(0.);
+        let shaded = |amount_dark: f32, amount_light: f32| {
+            let color = lift(ink, if dark { amount_dark } else { amount_light });
+            (color.into(), color)
         };
+        match (item.face.part, item.face.side) {
+            (Part::Chip, Side::Front) => (
+                linear_gradient(
+                    135.,
+                    linear_color_stop(lift(ink, 0.12 * self.pose.view + 0.16 * self.pose.glow), 0.),
+                    linear_color_stop(ink, 1.),
+                ),
+                self.edge
+                    .opacity(0.16 * self.pose.view + 0.3 * self.pose.glow),
+            ),
+            (Part::Chip, _) => shaded(-0.03 + 0.27 * lit.powf(1.5), 0.38 * (1. - lit)),
+            (Part::Key, Side::Wall) => shaded(0.04 + 0.47 * lit.powf(1.3), 0.4 * (1. - lit)),
+            (Part::Key, _) => (
+                linear_gradient(
+                    150.,
+                    linear_color_stop(lift(ink, 0.13 + 0.12 * item.facing), 0.),
+                    linear_color_stop(ink, 1.),
+                ),
+                self.edge.opacity(0.38),
+            ),
+        }
+    }
+
+    fn face(&self, window: &mut Window, item: &Visible, alpha: f32) {
+        let face = item.face;
+        let camera = &self.camera;
+        let rings = || std::iter::once(&face.outline).chain(&face.holes);
+        let (fill, stroke) = self.colors(item);
         let mut path = PathBuilder::fill();
-        path.move_to(project(face.vertices[0]));
-        for vertex in &face.vertices[1..] {
-            path.line_to(project(*vertex));
+        for ring in rings() {
+            let points: Vec<_> = ring
+                .iter()
+                .map(|vertex| camera.project(camera.view(*vertex)))
+                .collect();
+            path.add_polygon(&points, true);
         }
-        path.close();
         if let Ok(path) = path.build() {
-            window.paint_path(path, face.color.opacity(key_opacity));
+            window.paint_path(path, fill.opacity(alpha));
         }
+        let cut = |a: &Vertex, b: &Vertex| {
+            face.part == Part::Key
+                && [FRONT, -FRONT]
+                    .iter()
+                    .any(|z| (a.z - z).abs() < 1e-4 && (b.z - z).abs() < 1e-4)
+        };
+        let width = if face.side == Side::Wall { 0.5 } else { 0.6 };
+        let mut outline = PathBuilder::stroke(px(width * self.unit));
+        for ring in rings() {
+            for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                if !cut(a, b) {
+                    outline.move_to(camera.project(camera.view(*a)));
+                    outline.line_to(camera.project(camera.view(*b)));
+                }
+            }
+        }
+        if let Ok(path) = outline.build() {
+            window.paint_path(path, stroke.opacity(alpha));
+        }
+    }
+}
+
+fn paint(bounds: Bounds<Pixels>, pose: Pose, ink: Hsla, edge: Hsla, window: &mut Window) {
+    let painter = Painter {
+        camera: Camera::new(bounds, pose.view),
+        unit: f32::from(bounds.size.width) / WIDTH,
+        pose,
+        ink,
+        edge,
+    };
+    let camera = &painter.camera;
+    if pose.view > 0. {
+        painter.shadow(window);
+    }
+    let chip = &*CHIP;
+    let pins = |toward: bool| {
+        visible(
+            camera,
+            chip.pins
+                .iter()
+                .filter(move |(out, _)| (camera.view(*out).z > 0.) == toward)
+                .flat_map(|(_, faces)| faces),
+        )
+    };
+    let body = visible(camera, &chip.body);
+    let (front, sides): (Vec<_>, Vec<_>) =
+        body.iter().partition(|item| item.face.side == Side::Front);
+    let inside = key(pose, false);
+    let outside = key(pose, true);
+    let key_alpha = pose.key;
+    for item in pins(false) {
+        painter.face(window, &item, 1.);
+    }
+    for item in sides {
+        painter.face(window, item, 1.);
+    }
+    if key_alpha > 0. {
+        for item in visible(camera, &inside) {
+            painter.face(window, &item, key_alpha);
+        }
+    }
+    for item in pins(true) {
+        painter.face(window, &item, 1.);
+    }
+    for item in front {
+        painter.face(window, item, 1.);
+    }
+    if key_alpha > 0. {
+        for item in visible(camera, &outside) {
+            painter.face(window, &item, key_alpha);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn after(started: Instant, seconds: f32) -> Instant {
+        started + Duration::from_secs_f32(seconds)
+    }
+
+    #[test]
+    fn an_early_answer_waits_until_the_key_is_seated() {
+        let started = Instant::now();
+        let motion = UnsealMotion {
+            started,
+            outcome: Some(Outcome::Refused(after(started, 0.1))),
+        };
+        let (pose, moving) = motion.pose(after(started, 0.5));
+        assert!(moving);
+        assert!(pose.insertion < 1.);
+        assert!(pose.turn.abs() < f32::EPSILON);
+        assert!(!motion.finished(after(started, 0.5)));
+    }
+
+    #[test]
+    fn the_card_stays_until_the_key_has_turned() {
+        let started = Instant::now();
+        let motion = UnsealMotion {
+            started,
+            outcome: Some(Outcome::Opened(after(started, 1.2))),
+        };
+        assert!(motion.holds_card(after(started, 1.5)));
+        assert!(!motion.holds_card(after(started, 1.9)));
+        let (pose, _) = motion.pose(after(started, 1.9));
+        assert!((pose.turn - PI / 2.).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_refused_key_ends_on_the_flat_mark() {
+        let started = Instant::now();
+        let motion = UnsealMotion {
+            started,
+            outcome: Some(Outcome::Refused(after(started, 1.))),
+        };
+        let end = after(started, 1. + REFUSED);
+        let (pose, moving) = motion.pose(end);
+        assert!(!moving);
+        assert!(motion.finished(end));
+        assert!(pose.view.abs() < f32::EPSILON && pose.key.abs() < f32::EPSILON);
     }
 }
