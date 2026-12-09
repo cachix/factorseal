@@ -27,6 +27,20 @@ pub(crate) fn kind_to_core(kind: Kind) -> PersonalSecretKind {
     }
 }
 
+pub(crate) fn entry_kind(entry: &VaultEntryMetadata) -> Kind {
+    kind_from_core(
+        entry
+            .display_type
+            .as_deref()
+            .and_then(|label| {
+                PersonalSecretKind::ALL
+                    .into_iter()
+                    .find(|kind| kind.label() == label)
+            })
+            .unwrap_or_default(),
+    )
+}
+
 fn kind_from_core(kind: PersonalSecretKind) -> Kind {
     match kind {
         PersonalSecretKind::Login => Kind::Login,
@@ -93,19 +107,10 @@ pub(crate) fn summaries(entries: Vec<VaultEntryMetadata>) -> Vec<Summary> {
             let (id, None) = entry.address.as_local()? else {
                 return None;
             };
-            let kind = entry
-                .display_type
-                .as_deref()
-                .and_then(|label| {
-                    PersonalSecretKind::ALL
-                        .into_iter()
-                        .find(|kind| kind.label() == label)
-                })
-                .unwrap_or_default();
             Some(Summary {
                 id: id.to_owned(),
                 title: entry.display_name.clone().unwrap_or_default(),
-                kind: kind_from_core(kind),
+                kind: entry_kind(&entry),
                 username: entry.display_username.clone(),
                 website: entry.display_website.clone(),
                 updated_at: entry.updated_at,
@@ -124,6 +129,7 @@ pub(crate) fn summaries(entries: Vec<VaultEntryMetadata>) -> Vec<Summary> {
 
 pub(crate) fn view(item: &PersonalSecret, version: Option<&[u8; 32]>, values: bool) -> Item {
     Item {
+        retained: factorseal::transfer::unusable_data(item),
         id: item.id.clone(),
         kind: kind_from_core(item.kind),
         title: item.title.clone(),

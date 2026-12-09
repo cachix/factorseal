@@ -1,7 +1,6 @@
 package com.cachix.factorseal.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -78,6 +78,7 @@ import com.cachix.factorseal.resources.hardware_unavailable
 import com.cachix.factorseal.resources.hide_details
 import com.cachix.factorseal.resources.hide_password
 import com.cachix.factorseal.resources.how_protection_works
+import com.cachix.factorseal.resources.icon_check
 import com.cachix.factorseal.resources.icon_chevron_right
 import com.cachix.factorseal.resources.icon_settings
 import com.cachix.factorseal.resources.method_biometric
@@ -102,7 +103,6 @@ import com.cachix.factorseal.resources.try_again
 import com.cachix.factorseal.resources.unknown_cause
 import com.cachix.factorseal.resources.unlock_vault
 import com.cachix.factorseal.resources.unlocking
-import com.cachix.factorseal.resources.unlocking_title
 import com.cachix.factorseal.resources.vault_is_sealed
 import com.cachix.factorseal.resources.vault_unavailable
 import com.cachix.factorseal.resources.wordmark
@@ -111,7 +111,6 @@ import com.cachix.factorseal.ui.components.Button
 import com.cachix.factorseal.ui.components.ButtonSize
 import com.cachix.factorseal.ui.components.Divider
 import com.cachix.factorseal.ui.components.FieldError
-import com.cachix.factorseal.ui.components.FieldHeight
 import com.cachix.factorseal.ui.components.Icon
 import com.cachix.factorseal.ui.components.InfoBox
 import com.cachix.factorseal.ui.components.Labeled
@@ -356,8 +355,6 @@ fun Actions(
 @Composable
 private fun CardHeader(
     title: String,
-    line: String?,
-    reserve: Boolean = false,
     mark: @Composable () -> Unit,
 ) {
     Column(
@@ -369,15 +366,6 @@ private fun CardHeader(
     ) {
         mark()
         Text(title, style = Type.title, align = TextAlign.Center)
-        if (line != null || reserve) {
-            Text(
-                line.orEmpty(),
-                if (reserve) Modifier.heightIn(min = 48.dp) else Modifier,
-                style = Type.lead,
-                color = Theme.colors.mutedForeground,
-                align = TextAlign.Center,
-            )
-        }
     }
 }
 
@@ -410,7 +398,7 @@ fun SetupScreen(app: FactorSeal) {
     }
     Framed(app, width = 520.dp) {
         VaultCard {
-            CardHeader(stringResource(Res.string.create_your_vault), null) { Mark(72.dp) }
+            CardHeader(stringResource(Res.string.create_your_vault)) { Mark(72.dp) }
             InfoBox {
                 Text(
                     stringResource(if (methods.size > 1) Res.string.setup_protection_choose else Res.string.setup_protection_password),
@@ -526,6 +514,7 @@ fun SealedScreen(
     val needsPassword = Factor.Password in group
     val busy = phase.step != null
     var missing by remember { mutableStateOf<Message?>(null) }
+    val motion = !Theme.motion.reduced
     fun submit() {
         val password = form.password.text.toString()
         if (needsPassword && password.isEmpty()) {
@@ -534,25 +523,20 @@ fun SealedScreen(
         }
         missing = null
         form.password.edit { replace(0, length, "") }
-        app.unlock(group, password.takeIf { needsPassword })
+        app.unlock(group, password.takeIf { needsPassword }, motion)
     }
     Framed(app, settings = settings) {
         VaultCard {
-            CardHeader(
-                stringResource(if (busy) Res.string.unlocking_title else Res.string.vault_is_sealed),
-                if (busy) {
-                    stringResource(
-                        when {
-                            phase.step == UnlockStep.Loading -> Res.string.step_loading
-                            phase.biometric -> Res.string.step_biometric
-                            else -> Res.string.step_verifying
-                        },
-                    )
-                } else {
-                    null
-                },
-                reserve = true,
-            ) { UnlockMark(busy) }
+            Column {
+                CardHeader(stringResource(Res.string.vault_is_sealed)) { UnlockMark(app.unseal) }
+                Column(Modifier.fillMaxWidth().height(60.dp).verticalScroll(rememberScrollState())) {
+                    if (phase.step != null) {
+                        UnlockSteps(phase.step, phase.biometric)
+                    } else {
+                        missing?.let { Banner(it.text()) } ?: app.unlockError?.let { ErrorNotice(it, app) }
+                    }
+                }
+            }
             if (groups.size > 1) {
                 Text(stringResource(Res.string.choose_unlock), color = Theme.colors.mutedForeground)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -572,28 +556,17 @@ fun SealedScreen(
                 }
             }
             if (needsPassword) {
-                if (busy) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(FieldHeight)
-                            .background(Theme.colors.muted.copy(alpha = 0.5f), Shapes.input)
-                            .border(1.dp, Theme.colors.border.copy(alpha = 0.5f), Shapes.input),
-                    )
-                } else {
-                    PasswordField(
-                        state = form.password,
-                        placeholder = stringResource(Res.string.placeholder_password),
-                        revealed = form.revealed,
-                        show = stringResource(Res.string.show_password),
-                        hide = stringResource(Res.string.hide_password),
-                        onReveal = { form.revealed = !form.revealed },
-                        onSubmit = ::submit,
-                    )
-                }
+                PasswordField(
+                    state = form.password,
+                    placeholder = stringResource(Res.string.placeholder_password),
+                    revealed = form.revealed,
+                    show = stringResource(Res.string.show_password),
+                    hide = stringResource(Res.string.hide_password),
+                    onReveal = { form.revealed = !form.revealed },
+                    enabled = !busy,
+                    onSubmit = ::submit,
+                )
             }
-            missing?.let { Banner(it.text()) }
-            app.unlockError?.let { ErrorNotice(it, app) }
             Button(
                 stringResource(
                     when {
@@ -606,8 +579,41 @@ fun SealedScreen(
                 modifier = Modifier.fillMaxWidth(),
                 variant = Variant.Primary,
                 size = ButtonSize.Large,
-                loading = busy,
+                enabled = !busy,
             )
+        }
+    }
+}
+
+@Composable
+private fun UnlockSteps(
+    current: UnlockStep,
+    biometric: Boolean,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        UnlockStep.entries.takeWhile { it <= current }.forEach { step ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(16.dp)) {
+                    when {
+                        step < current -> Icon(Res.drawable.icon_check, tint = Theme.colors.success)
+                        step == current && !Theme.motion.reduced -> Spinner()
+                    }
+                }
+                Text(
+                    stringResource(
+                        when {
+                            step == UnlockStep.Loading -> Res.string.step_loading
+                            biometric -> Res.string.step_biometric
+                            else -> Res.string.step_verifying
+                        },
+                    ),
+                    style = Type.caption,
+                    color = if (step == current) Theme.colors.foreground else Theme.colors.mutedForeground,
+                )
+            }
         }
     }
 }

@@ -87,6 +87,7 @@ import com.cachix.factorseal.core.Item
 import com.cachix.factorseal.core.Kind
 import com.cachix.factorseal.core.Request
 import com.cachix.factorseal.core.Response
+import com.cachix.factorseal.core.RetainedData
 import com.cachix.factorseal.core.Scan
 import com.cachix.factorseal.core.VaultException
 import com.cachix.factorseal.resources.Res
@@ -117,6 +118,7 @@ import com.cachix.factorseal.resources.expiry_date
 import com.cachix.factorseal.resources.field_name
 import com.cachix.factorseal.resources.field_type
 import com.cachix.factorseal.resources.generate_password
+import com.cachix.factorseal.resources.glyph_archive
 import com.cachix.factorseal.resources.glyph_generate
 import com.cachix.factorseal.resources.glyph_pencil
 import com.cachix.factorseal.resources.glyph_qr_code
@@ -137,6 +139,7 @@ import com.cachix.factorseal.resources.icon_plus
 import com.cachix.factorseal.resources.icon_star
 import com.cachix.factorseal.resources.icon_star_fill
 import com.cachix.factorseal.resources.icon_undo_2
+import com.cachix.factorseal.resources.import_kept
 import com.cachix.factorseal.resources.invalid_setup_key
 import com.cachix.factorseal.resources.item_changed
 import com.cachix.factorseal.resources.item_deleted
@@ -209,7 +212,7 @@ private fun labels() = Labels(
     notes = stringResource(Res.string.notes),
 )
 
-private const val MASK = "••••••••"
+internal const val MASK = "••••••••"
 private const val RECENT_ACCESS = 5
 
 private fun Item.draft() = Draft(id, kind, title, favorite, notes, sections)
@@ -708,33 +711,50 @@ private fun Fields(
                 }
             }
         }
-        if (item.notesFilled) {
-            val key = "" to NOTES_ID
-            val source = Triple(item.id, "", NOTES_ID)
-            val shown = revealed[key]
-            suspend fun notes() = shown ?: runCatching { app.call<Response.Value>(Request.Reveal(item.id, NOTES_ID, NOTES_ID)).value }.getOrNull()
+        if (item.notesFilled || item.retained.isNotEmpty()) {
             Group(null) {
-                ViewRow(
-                    icon = Res.drawable.icon_file,
-                    label = stringResource(Res.string.notes),
-                    clip = app.clip?.takeIf { it.source == source },
-                    onCopy = {
-                        scope.launch {
-                            notes()?.let { text -> app.copy(text, source) }
-                        }
-                    },
-                    onOpen = null,
-                    revealed = shown != null,
-                    onReveal = {
-                        if (shown != null) {
-                            revealed.remove(key)
-                        } else {
-                            scope.launch { notes()?.let { revealed[key] = it } }
-                        }
-                    },
-                ) { Text(shown ?: MASK, Modifier.semantics { if (shown == null) contentDescription = hidden }) }
+                if (item.notesFilled) {
+                    val key = "" to NOTES_ID
+                    val source = Triple(item.id, "", NOTES_ID)
+                    val shown = revealed[key]
+                    suspend fun notes() = shown ?: runCatching { app.call<Response.Value>(Request.Reveal(item.id, NOTES_ID, NOTES_ID)).value }.getOrNull()
+                    ViewRow(
+                        icon = Res.drawable.icon_file,
+                        label = stringResource(Res.string.notes),
+                        clip = app.clip?.takeIf { it.source == source },
+                        onCopy = {
+                            scope.launch {
+                                notes()?.let { text -> app.copy(text, source) }
+                            }
+                        },
+                        onOpen = null,
+                        revealed = shown != null,
+                        onReveal = {
+                            if (shown != null) {
+                                revealed.remove(key)
+                            } else {
+                                scope.launch { notes()?.let { revealed[key] = it } }
+                            }
+                        },
+                    ) { Text(shown ?: MASK, Modifier.semantics { if (shown == null) contentDescription = hidden }) }
+                }
+                if (item.retained.isNotEmpty()) KeptRow(item.retained)
             }
         }
+    }
+}
+
+@Composable
+private fun KeptRow(retained: List<RetainedData>) {
+    Column(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(vertical = 6.dp)) {
+            FieldLabel(Res.drawable.glyph_archive, stringResource(Res.string.import_kept))
+            Box(
+                Modifier.fillMaxWidth().defaultMinSize(minHeight = 42.dp).padding(start = 24.dp, end = 8.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) { Text(retained.map { it.label() }.joinToString(", ")) }
+        }
+        Divider()
     }
 }
 

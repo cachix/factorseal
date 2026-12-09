@@ -32,6 +32,10 @@ $ nix run github:cachix/factorseal#factorseal-desktop
 On NixOS, use the [module](docs/nixos.md). It also makes FactorSeal your system
 keyring.
 
+The [browser extension](extensions/browser/README.md) detects login forms and
+fills credentials after Desktop approval. Install it from the
+[Chrome Web Store](https://chromewebstore.google.com/detail/factorseal/dpfkfmddmpbpnkhbmdaaoleiackehgjb).
+
 ## Get started
 
 1. Open FactorSeal and create your vault.

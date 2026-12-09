@@ -4,7 +4,8 @@ Fills and saves website logins. You approve each one in Desktop. The extension
 never sees your vault.
 
 Works in Firefox 140+ and Chrome, Chromium and Edge 137+, with Desktop on the
-same computer.
+same computer. Chrome 137+ users can install
+[FactorSeal from the Chrome Web Store](https://chromewebstore.google.com/detail/factorseal/dpfkfmddmpbpnkhbmdaaoleiackehgjb).
 
 ## Set up
 

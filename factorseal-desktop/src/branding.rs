@@ -26,6 +26,7 @@ pub(crate) const PHONE_ASSET: &str = "factorseal-phone.svg";
 pub(crate) const PENCIL_ASSET: &str = "factorseal-pencil.svg";
 pub(crate) const GRIP_ASSET: &str = "factorseal-grip.svg";
 pub(crate) const KEYBOARD_ASSET: &str = "factorseal-keyboard.svg";
+pub(crate) const ARCHIVE_ASSET: &str = "factorseal-archive.svg";
 
 #[derive(Clone, Copy)]
 pub(crate) enum Brand {
@@ -93,6 +94,7 @@ pub(crate) enum Glyph {
     Pencil,
     Grip,
     Keyboard,
+    Archive,
 }
 
 impl IconNamed for Glyph {
@@ -117,6 +119,7 @@ impl IconNamed for Glyph {
             Self::Pencil => PENCIL_ASSET,
             Self::Grip => GRIP_ASSET,
             Self::Keyboard => KEYBOARD_ASSET,
+            Self::Archive => ARCHIVE_ASSET,
         }
         .into()
     }

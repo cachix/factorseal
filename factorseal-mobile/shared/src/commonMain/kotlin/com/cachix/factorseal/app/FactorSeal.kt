@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import com.cachix.factorseal.core.Access
 import com.cachix.factorseal.core.ErrorCode
 import com.cachix.factorseal.core.Factor
+import com.cachix.factorseal.core.ImportChoice
 import com.cachix.factorseal.core.Kind
 import com.cachix.factorseal.core.Request
 import com.cachix.factorseal.core.Response
@@ -174,6 +175,12 @@ class UnlockForm {
     var group by mutableIntStateOf(0)
 }
 
+class ImportSession(val review: Response.ImportReview, val name: String? = null) {
+    val choices = mutableStateListOf<ImportChoice>().apply { addAll(review.items.map { if (it.existing) ImportChoice.Skip else ImportChoice.Add }) }
+    val search = TextFieldState()
+    var busy by mutableStateOf(false)
+}
+
 class FactorSeal(
     val vault: Vault,
     val host: Host,
@@ -194,6 +201,8 @@ class FactorSeal(
     var setupError by mutableStateOf<VaultException?>(null)
         private set
     var unlockError by mutableStateOf<VaultException?>(null)
+    var unseal by mutableStateOf<UnsealMotion?>(null)
+        private set
     var sync by mutableStateOf<Response.Sync?>(null)
         private set
     var revision by mutableIntStateOf(0)
@@ -207,6 +216,10 @@ class FactorSeal(
     val unlocking = UnlockForm()
     val pages = mutableStateListOf<Page>()
     val editors = mutableStateMapOf<Page, Editor>()
+    var importSession by mutableStateOf<ImportSession?>(null)
+    var importResult by mutableStateOf<Response.Imported?>(null)
+    var importName by mutableStateOf<String?>(null)
+    var importError by mutableStateOf<Message?>(null)
     val toasts = mutableStateListOf<Toast>()
     val query = TextFieldState()
     val layers = Layers()
@@ -318,17 +331,21 @@ class FactorSeal(
     fun unlock(
         group: List<Factor>,
         password: String?,
+        motion: Boolean = false,
     ) {
         unlockError = null
         lockPending = false
         val biometric = Factor.Biometric in group
+        unseal = if (motion) UnsealMotion(time.markNow()) else null
         phase = Phase.Sealed(UnlockStep.Verifying, biometric)
         scope.launch {
             try {
                 status = call<Response.Status>(Request.Unlock(group, password, preferences.lease))
+                unseal = unseal?.opened()
                 phase = Phase.Sealed(UnlockStep.Loading, biometric)
                 opened()
             } catch (failure: VaultException) {
+                unseal = unseal?.refused()
                 unlockError = failure
                 phase = Phase.Sealed()
             }
@@ -343,6 +360,8 @@ class FactorSeal(
         pages.addAll(restore.filter { page -> page !is Page.Entry || page.id in known })
         restore = emptyList()
         settingsOpen = false
+        unseal?.let { delay(it.holdRemaining()) }
+        unseal = null
         phase = Phase.Unsealed
         if (lockPending) {
             lockPending = false
@@ -402,6 +421,10 @@ class FactorSeal(
         restore = pages.toList()
         pages.clear()
         editors.clear()
+        importSession = null
+        importResult = null
+        importName = null
+        importError = null
         layers.entries.clear()
         items = null
         salvage = null
@@ -467,6 +490,7 @@ class FactorSeal(
         val page = pages.removeAt(pages.lastIndex)
         if (page !in pages) editors.remove(page)
         if (page == Page.Search) query.clearText()
+        if (page is Page.TransferForm) clearImport()
         return true
     }
 
@@ -474,8 +498,18 @@ class FactorSeal(
         if (pages.isNotEmpty()) {
             val previous = pages.removeAt(pages.lastIndex)
             if (previous !in pages) editors.remove(previous)
+            if (previous is Page.TransferForm) clearImport()
         }
         pages.add(page)
+    }
+
+    fun clearImport() {
+        val review = importSession?.review?.review
+        importSession = null
+        importResult = null
+        importName = null
+        importError = null
+        if (review != null) run { runCatching { call<Response.Status>(Request.ImportCancel(review)) } }
     }
 
     fun toast(
