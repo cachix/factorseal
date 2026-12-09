@@ -362,14 +362,15 @@ impl DesktopView {
         self.transfer_busy = true;
         let runtime = Arc::clone(&self.runtime);
         cx.spawn(async move |view, cx| {
-            let result =
-                smol::unblock(move || runtime.commit_import(&metadata, prepared, &choices))
-                    .await
-                    .map(|(summary, contents)| TransferCompletion {
-                        summary: Some(summary),
-                        contents: Some(contents),
-                        path,
-                    });
+            let result = crate::platform::unblock(move || {
+                runtime.commit_import(&metadata, prepared, &choices)
+            })
+            .await
+            .map(|(summary, contents)| TransferCompletion {
+                summary: Some(summary),
+                contents: Some(contents),
+                path,
+            });
             let _ = view.update(cx, |view, cx| {
                 if view.transfer_generation != generation || !view.is_unsealed() {
                     return;
