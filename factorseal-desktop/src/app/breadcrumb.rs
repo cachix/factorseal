@@ -99,7 +99,7 @@ impl DesktopView {
         .gap_2()
         .child(brand_mark(36., theme.foreground))
         .when(!compact || trail.is_empty(), |home| {
-            home.child(div().text_title().font_semibold().child("FactorSeal"))
+            home.child(brand_wordmark(cx).text_title())
         });
         trail.into_iter().enumerate().fold(
             h_flex().flex_1().min_w_0().gap_2().child(home),

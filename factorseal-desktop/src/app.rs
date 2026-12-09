@@ -11,6 +11,7 @@ mod devices;
 mod entry_access;
 mod error_notice;
 mod generator;
+mod import_review;
 mod item_editor;
 #[cfg(target_os = "linux")]
 mod niri;
@@ -55,9 +56,9 @@ pub(crate) enum AccessEvent {
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyWindowHandle, App, AsyncApp, Bounds, ColorExt as _, Context, Div, Global, HighlightStyle,
-    Hsla, MenuItem, PromptButton, PromptLevel, Render, ScrollHandle, StyledText, Subscription,
-    Task, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, rems, size, svg,
+    AnyWindowHandle, App, Bounds, ColorExt as _, Context, Div, Global, HighlightStyle, Hsla,
+    MenuItem, Render, ScrollHandle, StyledText, Subscription, Task, Window, WindowBounds,
+    WindowOptions, actions, div, prelude::*, px, rems, size, svg,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, IconName, Root, Selectable as _, Side, Sizable as _, Size,
@@ -89,6 +90,7 @@ use crate::{
     controls,
     settings::Page,
     theming,
+    unlock_animation::UnsealMotion,
 };
 use factorseal::transfer::{
     PersonalField, PersonalFieldType, PersonalSecret, PersonalSecretKind, PersonalSection,
@@ -238,37 +240,17 @@ enum TransferNotice {
 struct TransferCompletion {
     summary: Option<TransferSummary>,
     contents: Option<VaultContents>,
-    location: String,
+    path: std::path::PathBuf,
 }
 
 enum TransferOperation {
-    Prepared(crate::runtime::PreparedImport),
+    Prepared(crate::runtime::ReviewedImport),
     Exported(Zeroizing<Vec<u8>>),
 }
 
-async fn confirm_transfer(
-    window: AnyWindowHandle,
-    title: &str,
-    preview: &str,
-    action: &str,
-    cx: &mut AsyncApp,
-) -> bool {
-    let answer = window.update(cx, |_, window, cx| {
-        window.prompt(
-            PromptLevel::Info,
-            title,
-            Some(preview),
-            &[PromptButton::ok(action), PromptButton::cancel("Cancel")],
-            cx,
-        )
-    });
-    match answer {
-        Ok(answer) => matches!(answer.await, Ok(0)),
-        Err(_) => false,
-    }
-}
-
 impl Global for EventTask {}
+
+const DESKTOP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn brand_mark(size: f32, color: Hsla) -> impl IntoElement {
     svg()
@@ -279,6 +261,21 @@ fn brand_mark(size: f32, color: Hsla) -> impl IntoElement {
         })
         .size(rems(size / 16.))
         .text_color(color)
+}
+
+fn brand_wordmark(cx: &App) -> Div {
+    h_flex()
+        .min_w_0()
+        .flex_wrap()
+        .items_baseline()
+        .gap_x_1()
+        .child(div().font_semibold().child("FactorSeal"))
+        .child(
+            div()
+                .text_caption()
+                .text_color(cx.theme().muted_foreground)
+                .child(DESKTOP_VERSION),
+        )
 }
 
 fn vault_card(theme: &gpui_component::theme::Theme) -> Div {
@@ -551,13 +548,61 @@ fn setup_password_error(password: &str, confirmation: &str) -> Option<(SetupFiel
     })
 }
 
+const UNLOCK_STEPS: [UnlockStep; 3] = [
+    UnlockStep::Verifying,
+    UnlockStep::Starting,
+    UnlockStep::Loading,
+];
+
 const fn unlock_step_description(step: UnlockStep, biometric: bool) -> &'static str {
     match step {
-        UnlockStep::Verifying if biometric => "Confirm on this device if it asks.",
-        UnlockStep::Verifying => "Checking your password with this device’s hardware.",
-        UnlockStep::Starting => "Starting the vault service.",
-        UnlockStep::Loading => "Loading your secrets.",
+        UnlockStep::Verifying if biometric => "Confirm on this device if it asks",
+        UnlockStep::Verifying => "Checking your password with this device’s hardware",
+        UnlockStep::Starting => "Starting the vault service",
+        UnlockStep::Loading => "Loading your secrets",
     }
+}
+
+fn render_unlock_steps(current: Option<UnlockStep>, biometric: bool, cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .gap_1()
+        .text_body()
+        .line_height(rems(18. / 16.))
+        .children(
+            UNLOCK_STEPS
+                .into_iter()
+                .take_while(|step| current.is_none_or(|current| *step <= current))
+                .map(|step| {
+                    let icon = if current.is_none_or(|current| step < current) {
+                        Some(
+                            gpui_component::Icon::new(IconName::Check)
+                                .small()
+                                .text_color(theme.success)
+                                .into_any_element(),
+                        )
+                    } else if !cx.reduce_motion() {
+                        Some(Spinner::new().small().into_any_element())
+                    } else {
+                        None
+                    };
+                    h_flex()
+                        .gap_2()
+                        .text_color(if Some(step) == current {
+                            theme.foreground
+                        } else {
+                            theme.muted_foreground
+                        })
+                        .child(
+                            h_flex()
+                                .size_4()
+                                .flex_none()
+                                .justify_center()
+                                .children(icon),
+                        )
+                        .child(unlock_step_description(step, biometric))
+                }),
+        )
 }
 
 fn hardware_backend_label(backend: &str) -> &str {
@@ -1457,6 +1502,7 @@ struct DesktopView {
     setup_error: Option<(SetupField, String)>,
     password_revealed: bool,
     focus_password: bool,
+    unseal_motion: Option<UnsealMotion>,
     selected_vault_item: Option<VaultSelection>,
     open_item_before_seal: Option<String>,
     vault_sidebar_scroll: ScrollHandle,
@@ -1494,7 +1540,14 @@ struct DesktopView {
     transfer_use_recipient: bool,
     transfer_key_file: Option<std::path::PathBuf>,
     transfer_busy: bool,
-    transfer_replace_existing: bool,
+    import_review: Option<import_review::ImportReview>,
+    import_complete: Option<(
+        bool,
+        crate::runtime::TransferSummary,
+        Option<gpui::SharedString>,
+    )>,
+    import_search: gpui::Entity<InputState>,
+    transfer_generation: u64,
     transfer_plaintext_confirmed: bool,
     transfer_notice: Option<TransferNotice>,
     #[cfg(feature = "apple-credential-exchange")]
@@ -1748,6 +1801,16 @@ impl DesktopView {
         let password_confirmation =
             cx.new(|cx| SecretInputState::new(window, cx).placeholder("Confirm password"));
         let vault_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search secrets"));
+        let import_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search items"));
+        let import_search_changed =
+            cx.subscribe(&import_search, |view, search, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    if let Some(review) = &mut view.import_review {
+                        review.filter(&search.read(cx).value());
+                    }
+                    cx.notify();
+                }
+            });
         let item_name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
         let new_item_menu = cx.new(|cx| CommandState::new(window, cx));
         let archive_passphrase =
@@ -1861,6 +1924,7 @@ impl DesktopView {
             setup_error: None,
             password_revealed: false,
             focus_password: true,
+            unseal_motion: None,
             selected_vault_item: None,
             open_item_before_seal,
             vault_sidebar_scroll: ScrollHandle::new(),
@@ -1898,7 +1962,10 @@ impl DesktopView {
             transfer_use_recipient: false,
             transfer_key_file: None,
             transfer_busy: false,
-            transfer_replace_existing: false,
+            import_review: None,
+            import_complete: None,
+            import_search,
+            transfer_generation: 0,
             transfer_plaintext_confirmed: false,
             transfer_notice: None,
             #[cfg(feature = "apple-credential-exchange")]
@@ -1915,6 +1982,7 @@ impl DesktopView {
                 confirmation_events,
                 password_change,
                 vault_search_change,
+                import_search_changed,
                 settings_changed,
                 settings_report,
                 shortcuts_changed,
@@ -2095,26 +2163,35 @@ impl DesktopView {
         cx: &Context<Self>,
     ) -> Div {
         let revealed = self.password_revealed;
-        h_flex()
-            .w_full()
-            .gap_2()
-            .child(div().flex_1().child(input.clone()))
-            .child(
-                button(id)
-                    .ghost()
-                    .flex_none()
-                    .icon(if revealed {
-                        IconName::EyeOff
-                    } else {
-                        IconName::Eye
-                    })
-                    .tooltip(if revealed {
-                        "Hide password"
-                    } else {
-                        "Show password"
-                    })
-                    .on_click(cx.listener(|view, _, _, cx| view.toggle_password_reveal(cx))),
-            )
+        let unlocking = self.unsealing(cx);
+        let field = if unlocking {
+            div()
+                .h_8()
+                .rounded_md()
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().muted)
+                .opacity(0.5)
+        } else {
+            div().child(input.clone())
+        };
+        h_flex().w_full().gap_2().child(field.flex_1()).child(
+            button(id)
+                .ghost()
+                .disabled(unlocking)
+                .flex_none()
+                .icon(if revealed {
+                    IconName::EyeOff
+                } else {
+                    IconName::Eye
+                })
+                .tooltip(if revealed {
+                    "Hide password"
+                } else {
+                    "Show password"
+                })
+                .on_click(cx.listener(|view, _, _, cx| view.toggle_password_reveal(cx))),
+        )
     }
 
     fn on_vault_search_changed(&mut self, cx: &mut Context<Self>) {
@@ -2198,7 +2275,11 @@ impl DesktopView {
             return;
         }
         self.settings_open = false;
-        self.vault_search.update(cx, |search, cx| {
+        let search = match &self.import_review {
+            Some(review) if review.has_search() => &self.import_search,
+            _ => &self.vault_search,
+        };
+        search.update(cx, |search, cx| {
             search.focus(window, cx);
             search.select_all(window, cx);
         });
@@ -2212,6 +2293,10 @@ impl DesktopView {
     }
 
     fn clear_secret_inputs(&mut self, cx: &mut Context<Self>) {
+        self.import_review = None;
+        self.import_complete = None;
+        self.transfer_busy = false;
+        self.transfer_generation = self.transfer_generation.wrapping_add(1);
         self.opening = self.opening.wrapping_add(1);
         self.clear_personal_detail();
         self.personal_copy = None;
@@ -2314,6 +2399,20 @@ impl DesktopView {
             snapshot,
             Snapshot::Sealed { .. } | Snapshot::Uninitialized { .. }
         );
+        self.unseal_motion = self.unseal_motion.take().and_then(|mut motion| {
+            match (&self.snapshot, &snapshot) {
+                (_, Snapshot::Unlocking { step, .. }) if *step > UnlockStep::Verifying => {
+                    motion.open();
+                }
+                (Snapshot::Unlocking { .. }, Snapshot::Unsealed { .. }) => motion.open(),
+                (Snapshot::Unlocking { .. }, Snapshot::Sealed { .. }) => motion.refuse(),
+                (_, Snapshot::Unlocking { .. })
+                | (Snapshot::Sealed { .. }, Snapshot::Sealed { .. })
+                | (Snapshot::Unsealed { .. }, Snapshot::Unsealed { .. }) => {}
+                _ => return None,
+            }
+            Some(motion)
+        });
         self.snapshot = snapshot;
         self.refresh_website_icons(cx);
         if unsealed && !was_unsealed && self.selected_vault_item.is_none() {
@@ -2377,7 +2476,6 @@ impl DesktopView {
             self.transfer_notice = None;
             self.transfer_key_file = None;
             self.transfer_plaintext_confirmed = false;
-            self.transfer_replace_existing = false;
             self.transfer_is_import = false;
             self.transfer_format = if selection == VaultSelection::BackupVault {
                 TransferFormat::FactorSeal
@@ -2463,7 +2561,6 @@ impl DesktopView {
             self.transfer_format = TransferFormat::CxfAge;
         }
         self.transfer_key_file = None;
-        self.transfer_replace_existing = false;
         self.transfer_plaintext_confirmed = false;
         self.transfer_notice = None;
         cx.notify();
@@ -2500,7 +2597,7 @@ impl DesktopView {
 
     #[allow(clippy::too_many_lines)]
     fn start_transfer(&mut self, is_import: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.transfer_busy {
+        if self.transfer_busy || self.import_review.is_some() {
             return;
         }
         let Snapshot::Unsealed { metadata, .. } = &self.snapshot else {
@@ -2577,9 +2674,12 @@ impl DesktopView {
         }
         self.transfer_busy = true;
         self.transfer_notice = None;
-        let replace_existing = self.transfer_replace_existing;
+        self.import_complete = None;
+        self.import_search
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.transfer_generation = self.transfer_generation.wrapping_add(1);
+        let generation = self.transfer_generation;
         let runtime = Arc::clone(&self.runtime);
-        let window = window.window_handle();
         cx.spawn(async move |view, cx| {
             let chosen = if is_import {
                 let prompt = if format.is_native() {
@@ -2589,7 +2689,11 @@ impl DesktopView {
                 };
                 crate::files::open(cx, prompt, format.extension()).await
             } else {
-                let export_kind = if format.is_native() { "backup" } else { "credentials" };
+                let export_kind = if format.is_native() {
+                    "backup"
+                } else {
+                    "credentials"
+                };
                 let file_name = format!("factorseal-{export_kind}.{}", format.extension());
                 crate::files::save(cx, &file_name).await
             };
@@ -2598,21 +2702,25 @@ impl DesktopView {
                 other => {
                     let _ = view.update(cx, |view, cx| {
                         view.transfer_busy = false;
-                        view.transfer_notice = other.err().map(|error| TransferNotice::Error(error.into()));
+                        view.transfer_notice =
+                            other.err().map(|error| TransferNotice::Error(error.into()));
                         cx.notify();
                     });
                     return;
                 }
             };
-            let location = file.name();
+            let review_path = file
+                .path()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_else(|| std::path::PathBuf::from(file.name()));
             let destination = file.path().map(std::path::Path::to_path_buf);
             let input = if is_import {
                 file.read().await.map(Some)
             } else {
                 Ok(None)
             };
-            let commit_runtime = Arc::clone(&runtime);
-            let commit_metadata = metadata.clone();
+            let operation_runtime = Arc::clone(&runtime);
+            let operation_metadata = metadata.clone();
             let result = crate::platform::unblock(move || {
                 let key = key_file.as_deref().map_or(
                     TransferKey::Passphrase(&passphrase),
@@ -2622,7 +2730,11 @@ impl DesktopView {
                     && key_file.as_deref().is_some_and(|key| {
                         std::fs::canonicalize(key)
                             .ok()
-                            .zip(destination.and_then(|destination| std::fs::canonicalize(destination).ok()))
+                            .zip(
+                                destination.and_then(|destination| {
+                                    std::fs::canonicalize(destination).ok()
+                                }),
+                            )
                             .is_some_and(|(key, destination)| key == destination)
                     })
                 {
@@ -2631,48 +2743,59 @@ impl DesktopView {
                     );
                 }
                 if let Some(bytes) = input? {
-                    DesktopRuntime::prepare_import(&bytes, format, key).map(TransferOperation::Prepared)
-                } else if format.is_native() {
-                    runtime.export_native_archive(&metadata, &passphrase).map(TransferOperation::Exported)
+                    DesktopRuntime::prepare_import(&bytes, format, key)
+                        .and_then(|prepared| {
+                            operation_runtime.review_import(&operation_metadata, prepared)
+                        })
+                        .map(TransferOperation::Prepared)
                 } else {
-                    runtime.export_password_manager(&metadata, format, key).map(TransferOperation::Exported)
+                    let output = if format.is_native() {
+                        operation_runtime.export_native_archive(&operation_metadata, &passphrase)
+                    } else {
+                        operation_runtime.export_password_manager(&operation_metadata, format, key)
+                    }?;
+                    Ok(TransferOperation::Exported(output))
                 }
             })
             .await;
-            let result = match result {
+            match result {
                 Ok(TransferOperation::Prepared(prepared)) => {
-                    let preview = format!(
-                        "{} items are ready to {}. {} contain data without full functional support.\n\nExisting items will be {}. Keep the old vault until you have verified important logins and verification codes.",
-                        prepared.len(), if format.is_native() { "restore" } else { "import" }, prepared.preserved_only(),
-                        if replace_existing { "replaced" } else { "kept" },
-                    );
-                    let (title, action) = if format.is_native() {
-                        ("Review restore", "Restore")
-                    } else {
-                        ("Review import", "Import")
-                    };
-                    if !confirm_transfer(window, title, &preview, action, cx).await {
-                        let _ = view.update(cx, |view, cx| {
-                            view.transfer_busy = false;
-                            view.transfer_notice = None;
-                            cx.notify();
-                        });
-                        return;
-                    }
-                    crate::platform::unblock(move || {
-                        let (summary, contents) = commit_runtime.commit_import(&commit_metadata, prepared, replace_existing)?;
-                        Ok(TransferCompletion { summary: Some(summary), contents: Some(contents), location })
-                    }).await
+                    let _ = view.update(cx, |view, cx| {
+                        if view.transfer_generation != generation || !view.is_unsealed() {
+                            return;
+                        }
+                        view.open_import_review(import_review::ImportReview::new(
+                            prepared,
+                            format.is_native(),
+                            Some(review_path),
+                        ));
+                        cx.notify();
+                    });
                 }
-                Ok(TransferOperation::Exported(output)) => file.write(output)
-                    .await
-                    .map(|()| TransferCompletion { summary: None, contents: None, location }),
-                Err(error) => Err(error),
-            };
-            let _ = view.update(cx, |view, cx| {
-                view.finish_transfer(is_import, format.is_native(), result, cx);
-                cx.notify();
-            });
+                Ok(TransferOperation::Exported(output)) => {
+                    let result = file.write(output).await.map(|()| TransferCompletion {
+                        summary: None,
+                        contents: None,
+                        path: review_path,
+                    });
+                    let _ = view.update(cx, |view, cx| {
+                        if view.transfer_generation != generation || !view.is_unsealed() {
+                            return;
+                        }
+                        view.finish_transfer(is_import, format.is_native(), result, cx);
+                        cx.notify();
+                    });
+                }
+                Err(error) => {
+                    let _ = view.update(cx, |view, cx| {
+                        if view.transfer_generation != generation || !view.is_unsealed() {
+                            return;
+                        }
+                        view.finish_transfer(is_import, format.is_native(), Err(error), cx);
+                        cx.notify();
+                    });
+                }
+            }
         })
         .detach();
         cx.notify();
@@ -2700,30 +2823,13 @@ impl DesktopView {
                     self.refresh_website_icons(cx);
                 }
                 let message = if let Some(summary) = completion.summary {
-                    let mut message = format!(
-                        "{} {} items: {} added, {} replaced, {} kept existing.",
-                        if is_backup { "Restored" } else { "Imported" },
-                        summary.processed(),
-                        summary.added,
-                        summary.replaced,
-                        summary.kept_existing
-                    );
-                    if summary.preserved_only > 0 {
-                        use std::fmt::Write as _;
-                        let _ = write!(
-                            message,
-                            " {} source items contain data preserved without full functional support. Keep the old vault until you have verified important credentials.",
-                            summary.preserved_only
-                        );
-                    }
-                    message
-                } else if is_import {
-                    if is_backup {
-                        "Restore complete."
-                    } else {
-                        "Import complete."
-                    }
-                    .to_owned()
+                    self.import_complete = Some((
+                        is_backup,
+                        summary,
+                        import_review::file_name(Some(&completion.path)),
+                    ));
+                    self.transfer_notice = None;
+                    return;
                 } else {
                     format!(
                         "{} saved to {}.",
@@ -2732,7 +2838,7 @@ impl DesktopView {
                         } else {
                             "Credential transfer"
                         },
-                        completion.location
+                        completion.path.display()
                     )
                 };
                 self.transfer_notice = Some(TransferNotice::Success(message));
@@ -2825,6 +2931,7 @@ impl DesktopView {
             };
         } else {
             window.blur(cx);
+            self.unseal_motion = Some(UnsealMotion::start());
             self.snapshot = Snapshot::Unlocking {
                 metadata,
                 group,
@@ -2832,6 +2939,17 @@ impl DesktopView {
             };
         }
         cx.notify();
+    }
+
+    fn holding_unseal_card(&self, cx: &App) -> bool {
+        !cx.reduce_motion()
+            && self
+                .unseal_motion
+                .is_some_and(|motion| motion.holds_card(std::time::Instant::now()))
+    }
+
+    fn unsealing(&self, cx: &App) -> bool {
+        matches!(self.snapshot, Snapshot::Unlocking { .. }) || self.holding_unseal_card(cx)
     }
 
     fn seal(&mut self, cx: &mut Context<Self>) {
@@ -2897,7 +3015,7 @@ impl DesktopView {
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = cx.theme().clone();
-        let unlocking = matches!(self.snapshot, Snapshot::Unlocking { .. });
+        let unlocking = self.unsealing(cx);
         let has_multiple_groups = metadata.unlock_policy().groups().len() > 1;
         let mut choices = h_flex().gap_2().flex_wrap();
         for (index, group) in metadata.unlock_policy().groups().iter().enumerate() {
@@ -2919,49 +3037,23 @@ impl DesktopView {
             .unwrap_or(metadata.preferred_unlock_group())
             .requires(factorseal::UnlockFactorKind::Password);
 
-        let title = if unlocking {
-            "Unsealing your vault…"
-        } else {
-            "Vault is sealed"
-        };
-        let description = match &self.snapshot {
-            Snapshot::Unlocking { group, step, .. } => Some(unlock_step_description(
-                *step,
+        let status = match &self.snapshot {
+            Snapshot::Unlocking { group, step, .. } => Some(render_unlock_steps(
+                Some(*step),
                 group.requires(factorseal::UnlockFactorKind::Biometric),
+                cx,
             )),
-            _ => None,
+            Snapshot::Unsealed { .. } => Some(render_unlock_steps(
+                None,
+                self.selected_group
+                    .as_ref()
+                    .is_some_and(|group| group.requires(factorseal::UnlockFactorKind::Biometric)),
+                cx,
+            )),
+            _ => error.map(|error| self.render_error_notice(error, false, cx)),
         };
-        let password_field = if unlocking {
-            // Preserve the form's height without leaving an editable secret field.
-            div()
-                .w_full()
-                .h_8()
-                .rounded_md()
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.muted)
-                .opacity(0.5)
-        } else {
-            self.render_password_field("reveal-password", &self.password, cx)
-        };
-
-        vault_card(&theme)
-            .child(
-                v_flex()
-                    .items_center()
-                    .gap_3()
-                    .pb_2()
-                    .child(crate::unlock_animation::vault_mark(&theme, unlocking))
-                    .child(div().text_title().font_semibold().child(title))
-                    .child(
-                        div()
-                            .text_color(theme.muted_foreground)
-                            .text_center()
-                            .text_lead()
-                            .min_h(rems(40. / 16.))
-                            .children(description),
-                    ),
-            )
+        let form = v_flex()
+            .gap_5()
             .when(has_multiple_groups, |element| {
                 element
                     .child(
@@ -2971,26 +3063,46 @@ impl DesktopView {
                     )
                     .child(choices)
             })
-            .when(needs_password, |element| element.child(password_field))
-            .when_some(error, |element, error| {
-                element.child(self.render_error_notice(error, false, cx))
+            .when(needs_password, |element| {
+                element.child(self.render_password_field("reveal-password", &self.password, cx))
             })
             .child(
                 button("unlock-vault")
                     .primary()
                     .large()
                     .w_full()
-                    .loading(unlocking)
                     .disabled(unlocking)
                     .label(if unlocking {
-                        "Unsealing…"
+                        "Unsealing"
                     } else if needs_password {
                         "Unseal vault"
                     } else {
                         "Continue with biometrics"
                     })
                     .on_click(cx.listener(|view, _, window, cx| view.unlock(window, cx))),
+            );
+
+        vault_card(&theme)
+            .gap_0()
+            .child(
+                v_flex()
+                    .items_center()
+                    .gap_3()
+                    .child(crate::unlock_animation::vault_mark(
+                        &theme,
+                        self.unseal_motion.filter(|_| !cx.reduce_motion()),
+                    ))
+                    .child(div().text_title().font_semibold().child("Vault is sealed"))
+                    .child(
+                        div()
+                            .id("unseal-status")
+                            .w_full()
+                            .h(rems(68. / 16.))
+                            .overflow_y_scroll()
+                            .children(status),
+                    ),
             )
+            .child(form)
     }
 
     fn render_sidebar_section(
@@ -3619,26 +3731,12 @@ impl DesktopView {
                 "Save an encrypted backup of your Personal secrets, project secrets, and system-keyring items."
             }
             (false, true) => {
-                "Bring Personal credentials from another password manager or an encrypted transfer file."
+                "Choose an export from your password manager. You can review every item before anything is saved."
             }
             (false, false) => "Export your personal secrets to another password manager.",
         };
         let format = self.transfer_format;
         let use_recipient = format == TransferFormat::CxfAge && self.transfer_use_recipient;
-        let replace_control = {
-            let view = cx.entity().downgrade();
-            Checkbox::new("replace-import-conflicts")
-                .checked(self.transfer_replace_existing)
-                .label("Replace existing items")
-                .disabled(self.transfer_busy)
-                .on_click(move |checked, _, cx| {
-                    let _ = view.update(cx, |view, cx| {
-                        view.transfer_replace_existing = *checked;
-                        view.transfer_notice = None;
-                        cx.notify();
-                    });
-                })
-        };
         let plaintext_control = {
             let view = cx.entity().downgrade();
             Checkbox::new("confirm-plaintext-export")
@@ -3760,13 +3858,6 @@ impl DesktopView {
                     }),
             );
         }
-        if is_import {
-            form = form.child(
-                controls::toggle_frame("replace-import-conflicts-frame", replace_control)
-                    .disabled(self.transfer_busy)
-                    .without_focus_ring(),
-            );
-        }
         form = form
             .when_some(self.transfer_notice.clone(), |form, notice| match notice {
                 TransferNotice::Success(message) => form.child(
@@ -3786,25 +3877,6 @@ impl DesktopView {
                     .items_center()
                     .justify_end()
                     .gap_3()
-                    .when(self.transfer_busy, |row| {
-                        row.child(
-                            h_flex()
-                                .gap_2()
-                                .text_color(theme.muted_foreground)
-                                .child(Spinner::new().small())
-                                .child(if is_import {
-                                    if is_backup {
-                                        "Restore in progress…"
-                                    } else {
-                                        "Import in progress…"
-                                    }
-                                } else if is_backup {
-                                    "Preparing backup…"
-                                } else {
-                                    "Preparing export…"
-                                }),
-                        )
-                    })
                     .child(
                         button(if is_import {
                             "start-secret-import"
@@ -3819,7 +3891,15 @@ impl DesktopView {
                         })
                         .loading(self.transfer_busy)
                         .disabled(self.transfer_busy)
-                        .label(if is_import {
+                        .label(if self.transfer_busy {
+                            if is_import {
+                                "Reading file…"
+                            } else if is_backup {
+                                "Preparing backup…"
+                            } else {
+                                "Preparing export…"
+                            }
+                        } else if is_import {
                             "Choose file and review"
                         } else if is_backup {
                             "Save backup"
@@ -4143,6 +4223,9 @@ impl DesktopView {
                 .child(brand_mark(56., theme.foreground))
                 .child(Spinner::new().with_size(Size::Large).color(theme.primary))
                 .child(div().text_title().font_semibold().child("Sealing vault…")),
+            Snapshot::Unsealed { metadata, .. } if self.holding_unseal_card(cx) => {
+                self.render_sealed(metadata, None, cx)
+            }
             Snapshot::Unsealed { .. } => div(),
             Snapshot::Error(error) => vault_card(&theme)
                 .items_center()
@@ -4193,7 +4276,11 @@ impl DesktopView {
                             .max_w(rems(body_max_width / 16.))
                             .flex_none()
                             .child(crate::motion::enter(
-                                screen_key(self.settings_open, &self.snapshot),
+                                if self.holding_unseal_card(cx) {
+                                    "sealed"
+                                } else {
+                                    screen_key(self.settings_open, &self.snapshot)
+                                },
                                 self.render_body(cx),
                             )),
                     ),
@@ -4259,6 +4346,15 @@ impl DesktopView {
 
 impl Render for DesktopView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(review) = &mut self.import_review
+            && std::mem::take(&mut review.reset_search)
+        {
+            let placeholder = review.search_placeholder();
+            self.import_search.update(cx, |search, cx| {
+                search.set_value("", window, cx);
+                search.set_placeholder(placeholder, window, cx);
+            });
+        }
         self.ensure_new_item_editor(window, cx);
         self.apply_qr_scan(window, cx);
         self.fill_from_one_time_link(window, cx);
@@ -4301,7 +4397,7 @@ impl Render for DesktopView {
                 contents_error,
                 error,
                 ..
-            } => crate::motion::enter(
+            } if !self.holding_unseal_card(cx) => crate::motion::enter(
                 screen_key(false, &self.snapshot),
                 self.render_unsealed(
                     contents,
@@ -4658,7 +4754,7 @@ fn quit(_: &Quit, cx: &mut App) {
 }
 
 fn tray_label() -> String {
-    let version = env!("CARGO_PKG_VERSION");
+    let version = DESKTOP_VERSION;
     let revision = env!("FACTORSEAL_GIT_REVISION");
     if cfg!(debug_assertions) {
         if revision.is_empty() {
@@ -5138,13 +5234,9 @@ mod tests {
 
     #[test]
     fn unlock_progress_follows_each_step() {
-        use super::{UnlockStep, unlock_step_description};
-        let steps = [
-            UnlockStep::Verifying,
-            UnlockStep::Starting,
-            UnlockStep::Loading,
-        ]
-        .map(|step| unlock_step_description(step, false));
+        use super::{UNLOCK_STEPS, UnlockStep, unlock_step_description};
+        assert!(UNLOCK_STEPS.is_sorted());
+        let steps = UNLOCK_STEPS.map(|step| unlock_step_description(step, false));
         assert!(steps.iter().all(|line| !line.is_empty()));
         assert_eq!(
             steps

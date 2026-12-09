@@ -1,0 +1,13 @@
+---
+import { laptop } from '../../scripts/vault-laptop';
+import { phone } from '../../scripts/vault-phone';
+import { svgOf } from '../../scripts/vault-scene';
+---
+
+<figure class="assembly" id="vault-assembly">
+  <label class="assembly-art" for="vault-toggle">
+    <Fragment set:html={svgOf(laptop)} />
+    <Fragment set:html={svgOf(phone)} />
+  </label>
+  <div class="part-card" role="tooltip" id="part-card" hidden><strong></strong><p></p></div>
+</figure>

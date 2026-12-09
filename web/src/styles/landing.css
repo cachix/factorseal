@@ -162,6 +162,20 @@ html:has(.landing) {
   margin-top: 2rem;
 }
 
+.security-section h2 {
+  text-wrap: balance;
+}
+
+.security-fact {
+  color: inherit;
+  text-decoration: none;
+}
+
+.security-fact:hover strong {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .hero-demo {
   display: grid;
   justify-items: stretch;
@@ -171,24 +185,30 @@ html:has(.landing) {
   width: 100%;
 }
 
-.platform-support {
+.platform-support,
+.platform-support__systems {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
   justify-content: center;
+}
+
+.platform-support {
   justify-self: center;
   margin-top: 1.4rem;
 }
 
-.platform-support {
+.platform-support__systems {
+  min-width: 0;
   text-decoration: none;
 }
 
-.platform-support:hover strong {
+.platform-support__systems:is(:hover, :focus-visible) .platform-support__badge,
+a.platform-support__badge:is(:hover, :focus-visible) {
   border-color: var(--fs-quiet);
 }
 
-.platform-support strong {
+.platform-support__badge {
   align-items: center;
   background: var(--landing-panel);
   border: 1px solid var(--landing-line);
@@ -199,13 +219,15 @@ html:has(.landing) {
   font-weight: 600;
   gap: 0.45rem;
   padding: 0.35rem 0.6rem;
+  text-decoration: none;
 }
 
 .reasons {
   display: grid;
   gap: 1rem;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin-top: 3.5rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 3.5rem auto 0;
+  max-width: 52rem;
 }
 
 .reason {
@@ -350,6 +372,12 @@ html:has(.landing) {
   justify-items: start;
   margin-top: auto;
   padding-top: 1.25rem;
+}
+
+.source-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
 }
 
 .section-kicker {

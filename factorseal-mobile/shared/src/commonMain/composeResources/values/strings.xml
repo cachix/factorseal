@@ -32,14 +32,13 @@
     <string name="creating_description">Protecting your vault with this device's hardware.</string>
 
     <string name="vault_is_sealed">Vault is sealed</string>
-    <string name="unlocking_title">Unsealing your vault…</string>
     <string name="choose_unlock">Choose how to unseal this vault.</string>
-    <string name="unlocking">Unsealing…</string>
+    <string name="unlocking">Unsealing</string>
     <string name="unlock_vault">Unseal vault</string>
     <string name="continue_with_biometrics">Continue with biometrics</string>
-    <string name="step_biometric">Confirm on this device if it asks.</string>
-    <string name="step_verifying">Checking your password with this device’s hardware.</string>
-    <string name="step_loading">Loading your secrets.</string>
+    <string name="step_biometric">Confirm on this device if it asks</string>
+    <string name="step_verifying">Checking your password with this device’s hardware</string>
+    <string name="step_loading">Loading your secrets</string>
     <string name="missing_unlock_password">Enter your password to unseal the vault.</string>
     <string name="sealing_vault">Sealing vault…</string>
     <string name="vault_unavailable">Vault unavailable</string>
@@ -366,5 +365,59 @@
     <plurals name="hours">
         <item quantity="one">%1$d hour</item>
         <item quantity="other">%1$d hours</item>
+    </plurals>
+    <string name="import_guide">Choose an export from your password manager. You can review every item before anything is saved.</string>
+    <string name="import_reading">Reading file…</string>
+    <string name="import_new">New</string>
+    <string name="import_changed">Changed</string>
+    <string name="import_up_to_date">Up to date</string>
+    <string name="import_action">Import</string>
+    <string name="restore_action">Restore</string>
+    <string name="import_search">Search %1$d items</string>
+    <string name="import_changed_summary">Changed: %1$s</string>
+    <string name="import_current">In vault</string>
+    <string name="import_incoming">In file</string>
+    <string name="import_empty_value">Empty</string>
+    <string name="import_kept">Kept from import</string>
+    <string name="import_passkeys">Passkeys</string>
+    <string name="import_password_history">Password history</string>
+    <string name="import_website_matching">Website match rules</string>
+    <string name="import_reprompt">Password re-prompt settings</string>
+    <string name="import_field_types">Custom field types</string>
+    <string name="import_other_data">Other source data</string>
+    <string name="import_changed_title">Title</string>
+    <string name="import_changed_kind">Item type</string>
+    <string name="import_changed_notes">Notes</string>
+    <string name="import_changed_folder">Folder</string>
+    <string name="import_changed_tags">Tags</string>
+    <string name="import_changed_favorite">Favorite</string>
+    <string name="import_changed_archived">Archived</string>
+    <string name="import_changed_source">Other data</string>
+    <string name="import_changed_other">Other fields</string>
+    <string name="import_empty">No items in this file</string>
+    <string name="import_all_current">Everything is up to date</string>
+    <string name="import_no_matches">No items match “%1$s”.</string>
+    <string name="import_choose_another">Choose another file</string>
+    <string name="import_complete">Import complete</string>
+    <string name="restore_complete">Restore complete</string>
+    <string name="import_added">Added</string>
+    <string name="import_replaced">Replaced</string>
+    <string name="import_skipped">Skipped</string>
+    <string name="import_show_items">Show items</string>
+    <string name="import_another">Import another file</string>
+    <string name="restore_another">Restore another backup</string>
+    <string name="import_saving">Importing</string>
+    <string name="restore_saving">Restoring</string>
+    <plurals name="import_items">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
+    <plurals name="import_selected">
+        <item quantity="one">Import %1$d item</item>
+        <item quantity="other">Import %1$d items</item>
+    </plurals>
+    <plurals name="restore_selected">
+        <item quantity="one">Restore %1$d item</item>
+        <item quantity="other">Restore %1$d items</item>
     </plurals>
 </resources>

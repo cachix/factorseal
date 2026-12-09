@@ -3,6 +3,7 @@ title: 'Introducing FactorSeal: give apps a secret, not your vault'
 description: A hardware-backed local vault that authorizes the exact operation an app asks for and returns only the requested value.
 date: 2026-09-03
 authors: domen
+draft: true
 ---
 
 :::note

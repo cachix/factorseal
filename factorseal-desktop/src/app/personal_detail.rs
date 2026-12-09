@@ -615,12 +615,16 @@ impl DesktopView {
                 fields = fields.child(item_editor::field_group(heading, rows, cx));
             }
         }
+        let retained = factorseal::transfer::unusable_data(item);
+        let mut trailing = Vec::new();
         if item.notes.as_deref().is_some_and(|notes| !notes.is_empty()) {
-            fields = fields.child(item_editor::field_group(
-                None,
-                [self.render_personal_value(index, "Notes", None, cx)],
-                cx,
-            ));
+            trailing.push(self.render_personal_value(index, "Notes", None, cx));
+        }
+        if !retained.is_empty() {
+            trailing.push(import_review::render_kept_data(&retained, cx));
+        }
+        if !trailing.is_empty() {
+            fields = fields.child(item_editor::field_group(None, trailing, cx));
         }
         panel = panel.child(
             v_flex()

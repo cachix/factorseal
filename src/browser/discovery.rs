@@ -27,8 +27,11 @@ impl Browser {
     pub fn install_url(self) -> &'static str {
         match self {
             Self::Firefox => "https://addons.mozilla.org/en-US/firefox/addon/factorseal/",
-            _ => {
-                "https://github.com/cachix/factorseal/tree/main/extensions/browser#chromium-chrome-and-edge"
+            Self::Chrome => {
+                "https://chromewebstore.google.com/detail/factorseal/dpfkfmddmpbpnkhbmdaaoleiackehgjb"
+            }
+            Self::Chromium | Self::Edge => {
+                "https://github.com/cachix/factorseal/tree/main/extensions/browser#chromium-and-edge"
             }
         }
     }
@@ -111,6 +114,16 @@ fn platform_paths(browser: Browser, home: Option<&Path>) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chrome_install_url_matches_native_host_registration() {
+        let id = crate::browser::registration::CHROME_STORE_ID;
+        assert_eq!(
+            Browser::Chrome.install_url(),
+            format!("https://chromewebstore.google.com/detail/factorseal/{id}")
+        );
+    }
+
     #[test]
     fn detects_executables_without_confusing_registration_with_installation() {
         let dir = tempfile::tempdir().unwrap();

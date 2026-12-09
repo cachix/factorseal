@@ -223,6 +223,9 @@ impl AssetSource for Assets {
             branding::KEYBOARD_ASSET => Ok(Some(Cow::Borrowed(include_bytes!(
                 "../../assets/logo/factorseal-keyboard.svg"
             )))),
+            branding::ARCHIVE_ASSET => Ok(Some(Cow::Borrowed(include_bytes!(
+                "../../assets/logo/factorseal-archive.svg"
+            )))),
             _ => match branding::Brand::ALL
                 .into_iter()
                 .find(|brand| brand.asset() == path)
@@ -260,6 +263,7 @@ impl AssetSource for Assets {
                 branding::PENCIL_ASSET.into(),
                 branding::GRIP_ASSET.into(),
                 branding::KEYBOARD_ASSET.into(),
+                branding::ARCHIVE_ASSET.into(),
             ]
             .into_iter()
             .chain(branding::Brand::ALL.map(|brand| brand.asset().into()))

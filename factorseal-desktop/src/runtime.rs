@@ -118,7 +118,7 @@ impl VaultContents {
 }
 
 pub(crate) use factorseal::transfer::import_plan::{
-    ImportSummary as TransferSummary, PreparedImport,
+    ImportChoice, ImportSummary as TransferSummary, PreparedImport, ReviewedImport,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -150,7 +150,7 @@ impl std::fmt::Display for PersonalWriteError {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum UnlockStep {
     #[default]
     Verifying,
@@ -351,14 +351,24 @@ impl DesktopRuntime {
         factorseal::transfer::cxf::export_json(&secrets).map_err(|error| error.to_string())
     }
 
-    pub(crate) fn commit_import(
+    pub(crate) fn review_import(
         &self,
         metadata: &VaultMetadata,
         prepared: PreparedImport,
-        replace_existing: bool,
+    ) -> Result<ReviewedImport, String> {
+        prepared
+            .review(&self.client(metadata))
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) fn commit_import(
+        &self,
+        metadata: &VaultMetadata,
+        prepared: ReviewedImport,
+        choices: &[ImportChoice],
     ) -> Result<(TransferSummary, VaultContents), String> {
         let summary = prepared
-            .commit(&self.client(metadata), replace_existing)
+            .commit(&self.client(metadata), choices)
             .map_err(|error| error.to_string())?;
         let contents = self.load_live_contents(metadata).map_err(|error| {
             format!(
