@@ -235,6 +235,8 @@ enum TransferOperation {
 
 impl Global for EventTask {}
 
+const DESKTOP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 fn brand_mark(size: f32, color: Hsla) -> impl IntoElement {
     svg()
         .path(if size < 32. {
@@ -244,6 +246,21 @@ fn brand_mark(size: f32, color: Hsla) -> impl IntoElement {
         })
         .size(rems(size / 16.))
         .text_color(color)
+}
+
+fn brand_wordmark(cx: &App) -> Div {
+    h_flex()
+        .min_w_0()
+        .flex_wrap()
+        .items_baseline()
+        .gap_x_1()
+        .child(div().font_semibold().child("FactorSeal"))
+        .child(
+            div()
+                .text_caption()
+                .text_color(cx.theme().muted_foreground)
+                .child(DESKTOP_VERSION),
+        )
 }
 
 fn vault_card(theme: &gpui_component::theme::Theme) -> Div {
@@ -4668,7 +4685,7 @@ fn quit(_: &Quit, cx: &mut App) {
 }
 
 fn tray_label() -> String {
-    let version = env!("CARGO_PKG_VERSION");
+    let version = DESKTOP_VERSION;
     let revision = env!("FACTORSEAL_GIT_REVISION");
     if cfg!(debug_assertions) {
         if revision.is_empty() {

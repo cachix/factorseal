@@ -135,14 +135,13 @@ impl DesktopView {
                 .px_0()
                 .items_center()
                 .gap_1()
-                .child(div().ml(rems(-0.325)).child(brand_mark(52., foreground)))
                 .child(
                     div()
-                        .text_size(rems(1.95))
-                        .line_height(rems(2.25))
-                        .font_semibold()
-                        .child("FactorSeal"),
+                        .flex_none()
+                        .ml(rems(-0.325))
+                        .child(brand_mark(52., foreground)),
                 )
+                .child(brand_wordmark(cx).text_heading())
                 .on_click(cx.listener(|view, _, _, cx| view.show_vault_browser(cx))),
         )
     }
