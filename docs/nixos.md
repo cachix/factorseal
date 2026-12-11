@@ -29,20 +29,17 @@ Add FactorSeal to your flake inputs and import the module:
 Then turn it on in `configuration.nix`:
 
 ```nix
-{ lib, ... }:
 {
   services.factorseal = {
     enable = true;
     mode = "desktop";
     users = [ "your-user" ];
   };
-
-  services.gnome.gnome-keyring.enable = lib.mkForce false;
 }
 ```
 
-Turn off GNOME Keyring, because FactorSeal replaces it. Rebuild, then log out
-and in again so your user joins the TPM group.
+The module turns off GNOME Keyring, because FactorSeal replaces it. Rebuild,
+then log out and in again so your user joins the TPM group.
 
 ## First run
 
