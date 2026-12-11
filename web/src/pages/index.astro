@@ -52,13 +52,13 @@ const reasons = [
   { icon: 'cloud-off', title: 'No account or cloud storage', body: 'Pair your devices to sync personal items with end-to-end encryption.' },
   { icon: 'fs:key', title: 'Apps get one login, not your vault', body: 'The browser extension and other apps never hold your vault. They ask FactorSeal for one login, and you choose what they get.' },
 ];
-const security = [
+const postQuantum = { anchor: 'post-quantum', title: 'Post-quantum ready' };
+const security: { icon: string; anchor: string; title: string; body: string; note?: string }[] = [
   { icon: 'fs:lock', anchor: 'security-chip', title: 'A copied vault stays sealed', body: 'A copy of your vault files does not open on another device, even with your password.' },
   { icon: 'hard-drive', anchor: 'disk', title: 'Nothing readable on disk', body: 'Names, websites and passwords live only inside encrypted documents.' },
   {
     icon: 'fs:key',
-    anchor: 'post-quantum',
-    title: 'Post-quantum ready',
+    ...postQuantum,
     body: 'FactorSeal uses NIST’s post-quantum standards for vault signatures and sync payload encryption.',
     note: 'We’re waiting for Iroh to add post-quantum device authentication for sync.',
   },
@@ -89,7 +89,9 @@ const everyday = [
       <div class="landing-container hero-inner">
         <div class="hero-copy">
           <h1>Your devices.<br /> <span>Your vault.</span></h1>
-          <p class="hero-lead">{lead}</p>
+          <p class="hero-lead">
+            {lead} {postQuantum.title}<sup><a class="csk-text-link" href={`#${postQuantum.anchor}-note`} aria-label={`Footnote for ${postQuantum.title}`}>*</a></sup>.
+          </p>
           <ButtonGroup class="hero-actions">
             <Button href="#download" arrow>Get FactorSeal</Button>
             <Button href={repository} variant="secondary" arrow>View on GitHub</Button>
