@@ -10,7 +10,7 @@ use gpui::{
     Focusable, KeyDownEvent, MouseButton, Pixels, Point, ShapedText, SharedString, TextRun,
     UTF16Selection, Window, canvas, div, prelude::*, px, rems,
 };
-use gpui_component::{ActiveTheme as _, input::InputEvent};
+use gpui_component::{ActiveTheme as _, input::InputEvent, tooltip::Tooltip};
 use std::ops::{Deref, Range};
 use zeroize::Zeroizing;
 
@@ -29,6 +29,14 @@ fn line_index_for_x(line: &gpui::ShapedLine, x: Pixels) -> usize {
         .caret_from_pixel_point(gpui::point(x, height / 2.), height)
         .unwrap_or_else(|caret| caret)
         .index
+}
+
+fn fitting_index(line: &gpui::ShapedLine, text: &str, width: Pixels) -> usize {
+    let mut index = line_index_for_x(line, width).min(text.len());
+    while index > 0 && (!text.is_char_boundary(index) || line_x_for_index(line, index) > width) {
+        index -= 1;
+    }
+    index
 }
 
 fn rendered_text(value: &str, masked: bool) -> String {
@@ -60,6 +68,7 @@ fn shaped_text(value: &str, masked: bool, wrap: bool) -> String {
 }
 
 const LINE_HEIGHT: gpui::Rems = rems(20. / 16.);
+const ELLIPSIS: &str = "…";
 
 fn wrapped_position(lines: &ShapedText, index: usize, line_height: Pixels) -> Point<Pixels> {
     lines
@@ -153,6 +162,7 @@ pub(crate) struct SecretInputState {
     last_layout: Option<(gpui::ShapedLine, Point<Pixels>)>,
     wrap: bool,
     last_wrapped: Option<(ShapedText, Point<Pixels>, Pixels)>,
+    truncated: bool,
 }
 pub(crate) struct CancelEdit;
 pub(crate) struct PasteItem(pub(crate) gpui::ClipboardItem);
@@ -177,6 +187,7 @@ impl SecretInputState {
         self.masked = masked;
         self.last_layout = None;
         self.last_wrapped = None;
+        self.truncated = false;
         self.marked = None;
         cx.notify();
     }
@@ -187,6 +198,10 @@ impl SecretInputState {
     }
     pub(crate) fn wrapped(mut self) -> Self {
         self.wrap = true;
+        self
+    }
+    pub(crate) fn single_line(mut self) -> Self {
+        self.wrap = false;
         self
     }
     pub(crate) fn newline_on_enter(mut self) -> Self {
@@ -214,6 +229,7 @@ impl SecretInputState {
             last_layout: None,
             wrap: false,
             last_wrapped: None,
+            truncated: false,
         }
     }
     pub(crate) fn from_value(value: &str, masked: bool, cx: &mut Context<Self>) -> Self {
@@ -265,6 +281,7 @@ impl SecretInputState {
         self.reversed = false;
         self.last_layout = None;
         self.last_wrapped = None;
+        self.truncated = false;
         self.marked = None;
         cx.notify();
     }
@@ -567,6 +584,7 @@ impl Render for SecretInputState {
                         }),
                     )
             });
+        let truncate = self.read_only;
         let input = if self.wraps() {
             input.min_h_8().child(
                 div()
@@ -580,10 +598,11 @@ impl Render for SecretInputState {
             input.h_8().child(
                 div().size_full().px_3().py_1().overflow_hidden().child(
                     canvas(
-                        move |_, window, _| {
+                        move |bounds, window, _| {
                             let style = window.text_style();
-                            let run = TextRun {
-                                len: text.len(),
+                            let font_size = style.font_size.to_pixels(window.rem_size());
+                            let run = |len| TextRun {
+                                len,
                                 font: style.font(),
                                 color,
                                 background_color: None,
@@ -591,13 +610,19 @@ impl Render for SecretInputState {
                                 strikethrough: None,
                                 letter_spacing: style.letter_spacing,
                             };
-                            window.text_system().shape_line(
-                                text,
-                                style.font_size.to_pixels(window.rem_size()),
-                                &[run],
-                            )
+                            let shape = |text: SharedString| {
+                                let runs = [run(text.len())];
+                                window.text_system().shape_line(text, font_size, &runs)
+                            };
+                            let line = shape(text.clone());
+                            if !truncate || line.width <= bounds.size.width {
+                                return (line, false);
+                            }
+                            let room = bounds.size.width - shape(ELLIPSIS.into()).width;
+                            let kept = &text[..fitting_index(&line, &text, room)];
+                            (shape(format!("{}{ELLIPSIS}", kept.trim_end()).into()), true)
                         },
-                        move |bounds, line, window, cx| {
+                        move |bounds, (line, truncated), window, cx| {
                             let input = entity.read(cx);
                             let focus = input.focus.clone();
                             let display_index =
@@ -652,7 +677,10 @@ impl Render for SecretInputState {
                                 window,
                                 cx,
                             );
-                            entity.update(cx, |input, _| input.last_layout = Some((line, origin)));
+                            entity.update(cx, |input, _| {
+                                input.last_layout = Some((line, origin));
+                                input.truncated = truncated;
+                            });
                         },
                     )
                     .w_full()
@@ -660,9 +688,15 @@ impl Render for SecretInputState {
                 ),
             )
         };
+        let tooltip = (self.truncated && !self.masked)
+            .then(|| SharedString::from(self.secret.text.to_string()));
         div()
+            .id("secret-input")
             .w_full()
             .child(input)
+            .when_some(tooltip, |this, tooltip| {
+                this.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            })
             .when(self.secret.allocation_failed, |this| {
                 this.child(div().text_caption().child("Unable to secure input memory"))
             })

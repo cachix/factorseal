@@ -675,11 +675,17 @@ impl DesktopView {
                 Some(text) => (text, false),
                 None => (saved_text(item, index), field.is_concealed() && !revealed),
             };
-            self.add_personal_input(index, &value, masked, cx);
+            self.add_personal_input(index, &value, masked, value.contains('\n'), cx);
             index += 1;
         }
         let masked = !self.personal_detail.revealed.contains(&index);
-        self.add_personal_input(index, item.notes.as_deref().unwrap_or_default(), masked, cx);
+        self.add_personal_input(
+            index,
+            item.notes.as_deref().unwrap_or_default(),
+            masked,
+            true,
+            cx,
+        );
     }
 
     fn add_personal_input(
@@ -687,10 +693,12 @@ impl DesktopView {
         index: usize,
         value: &str,
         masked: bool,
+        wrap: bool,
         cx: &mut Context<Self>,
     ) {
         let input = cx.new(|cx| {
-            let mut input = SecretInputState::read_only(cx).masked(masked);
+            let input = SecretInputState::read_only(cx).masked(masked);
+            let mut input = if wrap { input } else { input.single_line() };
             input.replace(value, cx);
             input
         });
