@@ -5,7 +5,7 @@ import {
 
 const githubMetadata = createGitHubMetadataHandler({ repository: 'cachix/factorseal' });
 const markdown = createMarkdownMiddleware();
-const desktopFile = /^\/desktop\/factorseal-desktop-[0-9a-f]+(?:_bg\.wasm|\.js)$/;
+const desktopFile = /^\/live\/factorseal-desktop-[0-9a-f]+(?:_bg\.wasm|\.js)$/;
 const immutable = 'public, max-age=31536000, immutable';
 
 async function desktop(request, env) {
