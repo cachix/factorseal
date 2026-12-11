@@ -2709,10 +2709,10 @@ impl DesktopView {
                     return;
                 }
             };
-            let review_path = file
-                .path()
-                .map(std::path::Path::to_path_buf)
-                .unwrap_or_else(|| std::path::PathBuf::from(file.name()));
+            let review_path = file.path().map_or_else(
+                || std::path::PathBuf::from(file.name()),
+                std::path::Path::to_path_buf,
+            );
             let destination = file.path().map(std::path::Path::to_path_buf);
             let input = if is_import {
                 file.read().await.map(Some)
