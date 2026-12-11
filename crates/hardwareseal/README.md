@@ -57,8 +57,11 @@ Both backends are enabled by default. Linux requires access to `/dev/tpmrm0`;
 Windows requires a TPM 2.0 device accessible through TPM Base Services.
 
 On Windows, `Biometric` additionally requires Windows Hello with PRF support
-and WebAuthn API version 6 or newer. Enrollment creates a platform credential;
-unsealing requires both the original TPM and Windows Hello verification.
+and WebAuthn API version 6 or newer. For a new platform credential, FactorSeal
+offers ML-DSA-65, ES384 (P-384), and ES256 (P-256) in order of preference. The
+authenticator's capabilities determine which algorithm it selects. FactorSeal
+reuses existing credentials when resealing. Unsealing requires both the
+original TPM and Windows Hello verification.
 Windows may offer the enrolled Hello PIN when biometrics are unavailable.
 External security keys are excluded, and each ceremony has a two-minute timeout.
 
