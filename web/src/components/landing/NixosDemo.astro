@@ -1,0 +1,27 @@
+---
+import TerminalFrame from '@cachix/site-kit/ui/TerminalFrame.astro';
+import snowflake from '../../assets/nixos.svg?raw';
+import { inlineSvg } from '../../lib/svg';
+import LiveFrame from './LiveFrame.astro';
+---
+
+<div class="nixos-demo" data-nixos>
+  <Fragment set:html={inlineSvg(snowflake, 'nixos-demo__snowflake')} />
+  <TerminalFrame class="fs-window nixos-demo__app" title="FactorSeal">
+    <LiveFrame title="FactorSeal" demo="desktop" />
+  </TerminalFrame>
+  <TerminalFrame class="terminal nixos-demo__config" title="configuration.nix">
+    <pre><code>services.factorseal = <span class="quiet">{'{'}</span>
+  enable = <strong>true</strong>;
+  mode = <span class="quiet">"desktop"</span>;
+  users = [ <span class="quiet">"your-user"</span> ];
+<span class="quiet">{'};'}</span></code></pre>
+  </TerminalFrame>
+</div>
+
+<script>
+  import { mountLive } from '../../scripts/live';
+  import { mountOnPageLoad } from '../../scripts/page';
+
+  mountOnPageLoad('[data-nixos]', mountLive);
+</script>

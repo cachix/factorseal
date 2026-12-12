@@ -24,6 +24,7 @@ let
       {
         security.polkit.enable = true;
         security.tpm2.enable = true;
+        services.gnome.gnome-keyring.enable = true;
         services.factorseal = {
           enable = true;
           mode = "desktop";
@@ -43,6 +44,7 @@ let
   desktopUnit = evaluated.systemd.user.services."dev.factorseal.Desktop";
 in
 assert !(builtins.hasAttr "factorseal" evaluated.systemd.user.services);
+assert !evaluated.services.gnome.gnome-keyring.enable;
 assert builtins.elem package evaluated.environment.systemPackages;
 assert builtins.elem configuredDesktop evaluated.environment.systemPackages;
 assert

@@ -550,6 +550,92 @@ a.platform-support__badge:is(:hover, :focus-visible) {
   }
 }
 
+.nixos-section {
+  overflow-x: clip;
+}
+
+.nixos-section h2 {
+  font-size: clamp(2.4rem, 5vw, 4rem);
+  letter-spacing: -0.05em;
+  line-height: 1;
+}
+
+.nixos-section h2 span {
+  color: var(--fs-quiet);
+}
+
+.nixos-demo {
+  isolation: isolate;
+  margin: 4rem auto 0;
+  max-width: 68rem;
+  position: relative;
+}
+
+.nixos-demo__snowflake {
+  color: var(--fs-ink);
+  height: 34rem;
+  left: -11rem;
+  opacity: 0.1;
+  pointer-events: none;
+  position: absolute;
+  rotate: -14deg;
+  top: -7rem;
+  width: 34rem;
+  z-index: -1;
+}
+
+.nixos-demo__app {
+  margin-left: 13rem;
+}
+
+.nixos-demo__app .csk-terminal__body {
+  aspect-ratio: 1080 / 640;
+}
+
+.nixos-demo__config {
+  bottom: -2.5rem;
+  box-shadow: 0 1.8rem 4.5rem -2rem color-mix(in srgb, var(--fs-ink) 45%, transparent);
+  left: -1rem;
+  position: absolute;
+  width: 24rem;
+  z-index: 2;
+}
+
+.nixos-demo__config pre {
+  font-size: 0.85rem;
+  line-height: 1.85;
+  padding: 0.6rem 0.75rem;
+}
+
+.nixos-demo__config .quiet {
+  color: var(--fs-quiet);
+}
+
+.nixos-demo__config strong {
+  font-weight: 600;
+}
+
+@media (max-width: 60rem) {
+  .nixos-demo__app {
+    margin-left: 0;
+  }
+
+  .nixos-demo__config {
+    bottom: auto;
+    left: auto;
+    margin: -2rem 0 0 1rem;
+    position: relative;
+    width: min(24rem, calc(100% - 2rem));
+  }
+
+  .nixos-demo__snowflake {
+    height: 20rem;
+    left: -8rem;
+    top: -6rem;
+    width: 20rem;
+  }
+}
+
 .browser-demo {
   --browser-pulse: color-mix(in srgb, var(--fs-ink) 45%, transparent);
   margin: 3.5rem auto 0;

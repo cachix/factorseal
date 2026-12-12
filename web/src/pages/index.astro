@@ -8,6 +8,7 @@ import AccessDemo from '../components/landing/AccessDemo.astro';
 import BrowserDemo from '../components/landing/BrowserDemo.astro';
 import HeroDesktop from '../components/landing/HeroDesktop.astro';
 import Icon from '../components/landing/Icon.astro';
+import NixosDemo from '../components/landing/NixosDemo.astro';
 import SyncDemo from '../components/landing/SyncDemo.astro';
 import { repository } from '../loaders/repo-docs';
 import chrome from '../../../assets/brands/chrome.svg?raw';
@@ -139,6 +140,17 @@ const everyday = [
             </li>
           ))}
         </ul>
+      </div>
+    </section>
+
+    <section class="nixos-section" aria-labelledby="nixos-title">
+      <div class="landing-container">
+        <div class="section-heading centered">
+          <h2 id="nixos-title">Declared in NixOS.<br /> <span>Sealed by your TPM.</span></h2>
+          <p>Add one module and rebuild. FactorSeal becomes the system keyring, so apps ask it for their passwords.</p>
+          <a class="arrow-link csk-text-link" href="/nixos/">Set up on NixOS <span aria-hidden="true">→</span></a>
+        </div>
+        <NixosDemo />
       </div>
     </section>
 

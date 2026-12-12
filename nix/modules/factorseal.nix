@@ -114,19 +114,11 @@ in
         assertion = tpmGroup != null || cfg.users == [ ];
         message = "services.factorseal.users requires security.tpm2.tssGroup to name a group";
       }
-      {
-        assertion = !config.services.gnome.gnome-keyring.enable;
-        message = ''
-          services.factorseal provides org.freedesktop.secrets in both agent
-          and desktop modes; disable services.gnome.gnome-keyring (use
-          lib.mkForce false when a desktop module enables it) so only one
-          Secret Service provider runs
-        '';
-      }
     ];
 
     security.tpm2.enable = lib.mkDefault true;
     security.polkit.enable = lib.mkDefault true;
+    services.gnome.gnome-keyring.enable = lib.mkForce false;
     environment.systemPackages = [ cfg.package ] ++ lib.optional (cfg.mode == "desktop") desktopPackage;
     services.dbus.packages = lib.optional (cfg.mode == "desktop") desktopPackage;
 
