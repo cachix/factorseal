@@ -3,7 +3,7 @@ use gpui::{
     Window, div, prelude::*, rems,
 };
 use gpui_component::{
-    ActiveTheme as _, Colorize as _, Disableable as _, Icon, IconName, IndexPath, Sizable as _,
+    ActiveTheme as _, Colorize as _, Disableable as _, IconName, IndexPath, Sizable as _,
     StyledExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
@@ -18,6 +18,7 @@ use crate::{
     branding::Glyph,
     controls::button,
     keymap::{self, Shortcut},
+    navigation_icon::NavigationIcon,
     settings::DesktopSettings,
 };
 
@@ -132,13 +133,13 @@ impl Section {
         }
     }
 
-    pub(crate) fn icon(self) -> Icon {
+    pub(crate) fn icon(self) -> NavigationIcon {
         match self {
-            Self::Appearance => IconName::Palette.into(),
-            Self::Security => Glyph::Lock.into(),
-            Self::Shortcuts => Glyph::Keyboard.into(),
-            Self::Browsers => IconName::Globe.into(),
-            Self::Diagnostics => Glyph::Bug.into(),
+            Self::Appearance => NavigationIcon::Palette,
+            Self::Security => NavigationIcon::Lock,
+            Self::Shortcuts => NavigationIcon::Keyboard,
+            Self::Browsers => NavigationIcon::Globe,
+            Self::Diagnostics => NavigationIcon::Bug,
         }
     }
 }
@@ -369,18 +370,22 @@ impl SettingsView {
             }))
     }
 
-    fn select(&self, label: &'static str, index: usize) -> Div {
+    fn select(&self, label: &'static str, index: usize, cx: &App) -> impl IntoElement {
+        let theme = cx.theme();
         div()
+            .id(("settings-select", index))
             .w(rems(18.))
             .max_w_full()
             .flex_none()
-            .child(crate::controls::hover_field(
-                ("settings-select", index),
+            .rounded(theme.radius)
+            .hover(|style| style.ring(gpui::px(1.)).ring_color(theme.muted_foreground))
+            .child(
                 Select::new(&self.controls[index])
                     .accessibility_label(label)
                     .search_placeholder(label)
+                    .border_color(theme.transparent)
                     .w_full(),
-            ))
+            )
     }
 
     fn switch(
@@ -404,13 +409,10 @@ impl SettingsView {
     }
 
     fn setting(label: &'static str, control: impl IntoElement, cx: &App) -> Div {
-        h_flex()
-            .w_full()
-            .min_h_12()
-            .items_center()
+        crate::controls::detail_row()
             .justify_between()
-            .gap_4()
-            .py_1()
+            .flex_wrap()
+            .gap_y_1()
             .child(
                 div()
                     .min_w_0()
@@ -439,10 +441,10 @@ impl SettingsView {
         let reduced_motion = appearance::current(cx).reduced_motion;
         let website_icons = appearance::current(cx).website_icons;
         [
-            Self::setting("Theme", self.select("Theme", 0), cx),
-            Self::setting("UI scale", self.select("UI scale", 1), cx),
-            Self::setting("Text size", self.select("Text size", 2), cx),
-            Self::setting("Font", self.select("Font", 3), cx),
+            Self::setting("Theme", self.select("Theme", 0, cx), cx),
+            Self::setting("UI scale", self.select("UI scale", 1, cx), cx),
+            Self::setting("Text size", self.select("Text size", 2, cx), cx),
+            Self::setting("Font", self.select("Font", 3, cx), cx),
             Self::setting(
                 "Reduced motion",
                 Self::switch(
@@ -476,12 +478,12 @@ impl SettingsView {
         vec![
             Self::setting(
                 "Seal after inactivity",
-                self.select("Seal after inactivity", 4),
+                self.select("Seal after inactivity", 4, cx),
                 cx,
             ),
             Self::setting(
                 "Maximum time unsealed",
-                self.select("Maximum time unsealed", 5),
+                self.select("Maximum time unsealed", 5, cx),
                 cx,
             ),
         ]
@@ -515,16 +517,15 @@ impl SettingsView {
     }
 
     fn export_button(&self, cx: &mut Context<Self>) -> Button {
-        button("export-diagnostics")
-            .icon(Glyph::Download)
-            .loading(self.export_busy)
-            .label(if self.export_busy {
-                "Exporting…"
-            } else {
-                "Export diagnostics…"
-            })
-            .disabled(self.export_busy)
-            .on_click(cx.listener(|view, _, _, cx| view.export_diagnostics(cx)))
+        crate::controls::status_button(
+            "export-diagnostics",
+            "Export diagnostics…",
+            "Exporting…",
+            self.export_busy,
+        )
+        .icon(Glyph::Download)
+        .disabled(self.export_busy)
+        .on_click(cx.listener(|view, _, _, cx| view.export_diagnostics(cx)))
     }
 
     fn report_button(cx: &mut Context<Self>) -> Button {
@@ -547,16 +548,12 @@ impl SettingsView {
         let muted = cx.theme().muted_foreground;
         rows.into_iter()
             .map(|row| {
-                h_flex()
-                    .w_full()
-                    .min_h_12()
-                    .items_center()
-                    .gap_4()
-                    .py_1()
+                crate::controls::detail_row()
+                    .flex_wrap()
+                    .gap_y_1()
                     .child(
-                        h_flex()
-                            .w(rems(140. / 16.))
-                            .flex_none()
+                        crate::controls::detail_label()
+                            .flex()
                             .items_center()
                             .gap_2()
                             .text_color(muted)
@@ -590,7 +587,7 @@ impl SettingsView {
         let export = self.export_button(cx);
         v_flex()
             .gap_3()
-            .child(Self::list([crash_reports], cx))
+            .child(crash_reports)
             .children(Self::diagnostics_text().map(|text| Self::note(text, cx)))
             .child(
                 h_flex()
@@ -629,7 +626,7 @@ impl SettingsView {
         let content = match self.section(browsers.is_some()) {
             Section::Appearance => v_flex()
                 .gap_3()
-                .child(Self::list(self.appearance_rows(cx), cx))
+                .child(v_flex().w_full().children(self.appearance_rows(cx)))
                 .when(cfg!(not(target_family = "wasm")), |panel| {
                     panel.child(Self::note(
                         "Icons are fetched from DuckDuckGo by website name and kept only while the vault is unsealed.",
@@ -639,7 +636,7 @@ impl SettingsView {
                 .child(h_flex().child(Self::reset_button(cx))),
             Section::Security => v_flex()
                 .gap_3()
-                .child(Self::list(self.security_rows(cx), cx))
+                .child(v_flex().w_full().children(self.security_rows(cx)))
                 .child(Self::note(
                     "Applies the next time you unseal the vault.",
                     cx,
@@ -743,8 +740,8 @@ impl SettingsView {
             .items_center()
             .rounded_md()
             .border_1()
-            .border_color(theme.input)
-            .bg(theme.background)
+            .border_color(theme.transparent)
+            .bg(crate::theming::input_background(cx))
             .text_body()
             .text_color(theme.muted_foreground);
         let field = if let Some(recording) = recording {
@@ -770,7 +767,7 @@ impl SettingsView {
         } else {
             field
                 .cursor_pointer()
-                .hover(|field| field.bg(theme.secondary))
+                .hover(|field| field.border_color(theme.muted_foreground))
                 .map(|field| {
                     if keys.is_empty() {
                         field.child("None")
@@ -807,17 +804,20 @@ impl SettingsView {
             .into_iter()
             .map(|shortcut| self.shortcut_row(shortcut, cx))
             .collect();
-        v_flex().gap_3().child(Self::list(rows, cx)).child(
-            h_flex().child(
-                button("reset-shortcuts")
-                    .icon(IconName::Undo2)
-                    .label("Reset to defaults")
-                    .disabled(unchanged)
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.reset_shortcut(None, window, cx);
-                    })),
-            ),
-        )
+        v_flex()
+            .gap_3()
+            .child(v_flex().w_full().children(rows))
+            .child(
+                h_flex().child(
+                    button("reset-shortcuts")
+                        .icon(IconName::Undo2)
+                        .label("Reset to defaults")
+                        .disabled(unchanged)
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.reset_shortcut(None, window, cx);
+                        })),
+                ),
+            )
     }
 
     fn export_diagnostics(&mut self, cx: &mut Context<Self>) {

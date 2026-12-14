@@ -1,4 +1,3 @@
-warning = 0xa15c22
 overlay = 0x151515
 overlay_opacity = 0.56
 scrollbar_opacity = 0.0
@@ -20,6 +19,7 @@ secondary_hover = 0x34322e
 selection = 0x3c3933
 success = 0x81c995
 danger = 0xf28b82
+warning = 0xd6b6e7
 primary_hover = 0xe8e3da
 primary_active = 0xd8d2c8
 
@@ -35,5 +35,6 @@ secondary_hover = 0xddd6ca
 selection = 0xd7d0c5
 success = 0x2f6b4f
 danger = 0xa33d32
+warning = 0x714681
 primary_hover = 0x2b2b29
 primary_active = 0x000000

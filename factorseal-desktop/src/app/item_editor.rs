@@ -30,13 +30,12 @@ const CUSTOM_LABEL: &str = "Custom field";
 const WEBSITE_LABEL: &str = "Website";
 const NOTES_ID: &str = "notes";
 const NOTES_LABEL: &str = "Notes";
-const TITLE_INSET: Pixels = px(13.);
+const TITLE_INSET: Pixels = px(9.);
 const LABEL_WIDTH: gpui::Rems = rems(11.);
 const LABEL_BLEED: Pixels = px(6.);
 const VALUE_BASIS: gpui::Rems = rems(22.);
-pub(super) const TITLE_BASIS: gpui::Rems = rems(10.);
 const KIND_INSET: Pixels = px(6.);
-const TITLE_LINE: gpui::Rems = rems(1.5 * std::f32::consts::GOLDEN_RATIO);
+pub(super) const TITLE_LINE: gpui::Rems = rems(2.5);
 const TITLE_SPREAD: gpui::Rems = rems(5. / 16.);
 const CHANGED_TINT: f32 = 0.08;
 const SLIDE_DURATION: Duration = Duration::from_millis(180);
@@ -1019,7 +1018,6 @@ pub(super) struct Editor {
     active: bool,
     touched: Instant,
     guard: Option<Task<()>>,
-    arrived: HashSet<usize>,
     focused_value: Option<usize>,
     focused_name: Option<usize>,
     title_focused: bool,
@@ -1043,7 +1041,6 @@ impl Editor {
             active: false,
             touched: Instant::now(),
             guard: None,
-            arrived: HashSet::new(),
             focused_value: None,
             focused_name: None,
             title_focused: false,
@@ -1167,6 +1164,27 @@ pub(super) fn field_group(
         .children(rows)
 }
 
+pub(super) fn item_header() -> Div {
+    h_flex().flex_wrap().items_center().gap_x_4().gap_y_3()
+}
+
+pub(super) fn item_title() -> Div {
+    v_flex()
+        .flex_grow(1.)
+        .flex_basis(rems(8.))
+        .min_w_0()
+        .gap_1()
+}
+
+pub(super) fn item_actions() -> Div {
+    h_flex()
+        .flex_none()
+        .min_w(rems(11.5))
+        .ml_auto()
+        .justify_end()
+        .gap_2()
+}
+
 pub(super) fn field_row(
     id: impl Into<gpui::ElementId>,
     editing: bool,
@@ -1274,38 +1292,35 @@ fn value_fill(
 ) -> impl IntoElement {
     let theme = cx.theme();
     let hover = theme.muted_foreground.opacity(0.4);
-    crate::motion::fade(
-        SharedString::from(format!("{name}-fill")),
-        div()
-            .id(SharedString::from(format!("{name}-frame")))
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .right_0()
-            .left(-bleed)
-            .rounded(theme.radius)
-            .border_1()
-            .bg(theming::input_background(cx))
-            .transitions(|transitions| transitions.border_color(crate::motion::hover()))
-            .border_color(if focused {
-                theme.muted_foreground
-            } else {
-                theme.input.opacity(0.)
-            })
-            .when(!focused, |fill| {
-                fill.group_hover(group, move |style| style.border_color(hover))
-            })
-            .child(
-                div()
-                    .id(SharedString::from(format!("{name}-tint")))
-                    .size_full()
-                    .rounded(theme.radius)
-                    .transitions(|transitions| transitions.bg(crate::motion::change()))
-                    .bg(theme
-                        .warning
-                        .opacity(if changed { CHANGED_TINT } else { 0. })),
-            ),
-    )
+    div()
+        .id(SharedString::from(format!("{name}-frame")))
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .left(-bleed)
+        .rounded(theme.radius)
+        .border_1()
+        .bg(theming::input_background(cx))
+        .transitions(|transitions| transitions.border_color(crate::motion::hover()))
+        .border_color(if focused {
+            theme.muted_foreground
+        } else {
+            theme.input.opacity(0.)
+        })
+        .when(!focused, |fill| {
+            fill.group_hover(group, move |style| style.border_color(hover))
+        })
+        .child(
+            div()
+                .id(SharedString::from(format!("{name}-tint")))
+                .size_full()
+                .rounded(theme.radius)
+                .transitions(|transitions| transitions.bg(crate::motion::change()))
+                .bg(theme
+                    .foreground
+                    .opacity(if changed { CHANGED_TINT } else { 0. })),
+        )
 }
 
 fn placeholder(field_type: &PersonalFieldType) -> &'static str {
@@ -1859,7 +1874,7 @@ impl DesktopView {
         let view = cx.weak_entity();
         let overlay = Rc::clone(&self.shortcuts.overlay);
         overlay.set(true);
-        window.open_dialog(cx, move |dialog, _, _| {
+        window.open_dialog(cx, move |dialog, window, _| {
             let closing = view.clone();
             let discarding = view.clone();
             let saving = view.clone();
@@ -1873,11 +1888,13 @@ impl DesktopView {
                     });
                 })
                 .title(title.clone())
-                .width(px(440.))
+                .width(window.rem_size() * 28.)
                 .close_button(false)
                 .child(div().text_body().child("Your changes are not saved yet."))
                 .footer(
                     DialogFooter::new()
+                        .flex_wrap()
+                        .items_center()
                         .child(
                             button("discard-changes")
                                 .icon(Glyph::Trash)
@@ -1941,7 +1958,6 @@ impl DesktopView {
         };
         if let Addable::Row { key, .. } = addable {
             if editor.draft.show(key) {
-                editor.arrived.insert(key);
                 self.focus_editor_row(Some(key), window, cx);
             }
             return;
@@ -1969,10 +1985,9 @@ impl DesktopView {
     }
 
     fn watch_new_row(&mut self, key: usize, cx: &mut Context<Self>) {
-        let Some(editor) = &mut self.item_editor else {
+        let Some(editor) = &self.item_editor else {
             return;
         };
-        editor.arrived.insert(key);
         let inputs = editor.draft.row(key).map(|row| Inputs {
             value: row.inputs.value.clone(),
             label: row.inputs.label.clone(),
@@ -2116,9 +2131,6 @@ impl DesktopView {
             if hidden {
                 editor.draft.show(key);
             }
-            if removed || hidden {
-                editor.arrived.insert(key);
-            }
             return Some(key);
         }
         let revealed = HashSet::new();
@@ -2191,7 +2203,6 @@ impl DesktopView {
     fn editor_restore(&mut self, key: usize, cx: &mut Context<Self>) {
         if let Some(editor) = &mut self.item_editor {
             editor.draft.restore(key);
-            editor.arrived.insert(key);
         }
         self.update_personal_ticker(cx);
         cx.notify();
@@ -2275,6 +2286,10 @@ impl DesktopView {
             .map(|row| row.key);
         if !cx.has_active_drag() {
             editor.dragging = None;
+        }
+        if cx.reduce_motion() {
+            editor.slides.clear();
+            return;
         }
         let now = Instant::now();
         editor
@@ -2476,26 +2491,32 @@ impl DesktopView {
                 div()
                     .id("editor-title")
                     .group("editor-title")
+                    .h(TITLE_LINE)
                     .relative()
                     .ml(-TITLE_INSET)
-                    .my(-TITLE_SPREAD)
-                    .child(value_fill(
-                        "editor-title",
-                        "editor-title".into(),
-                        focused,
-                        false,
-                        px(0.),
-                        cx,
-                    ))
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .my(-TITLE_SPREAD)
+                            .child(value_fill(
+                                "editor-title",
+                                "editor-title".into(),
+                                focused,
+                                false,
+                                px(0.),
+                                cx,
+                            )),
+                    )
                     .child(Styled::h(
                         Input::new(&self.item_name)
                             .appearance(false)
                             .text_title()
                             .font_semibold()
-                            .line_height(gpui::phi())
+                            .line_height(TITLE_LINE)
                             .px(TITLE_INSET)
                             .py_0(),
-                        TITLE_LINE + TITLE_SPREAD * 2.,
+                        gpui::relative(1.),
                     )),
             )
             .when_some(problem, |column, problem| {
@@ -2504,10 +2525,7 @@ impl DesktopView {
     }
 
     pub(super) fn render_editor_buttons(cx: &mut Context<Self>) -> Div {
-        h_flex()
-            .flex_none()
-            .ml_auto()
-            .gap_2()
+        item_actions()
             .child(
                 button("cancel-item-edit")
                     .icon(IconName::Close)
@@ -2538,18 +2556,10 @@ impl DesktopView {
             .gap_6()
             .p_6()
             .child(
-                h_flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_x_5()
-                    .gap_y_3()
+                item_header()
                     .child(personal_icon_tile(kind, 56. / 16., &theme))
                     .child(
-                        v_flex()
-                            .flex_grow(1.)
-                            .flex_basis(TITLE_BASIS)
-                            .min_w_0()
-                            .gap_1()
+                        item_title()
                             .child(
                                 h_flex()
                                     .min_w_0()
@@ -2584,7 +2594,7 @@ impl DesktopView {
                         let view = view.clone();
                         menu = menu.item(
                             PopupMenuItem::new(option.label())
-                                .icon(personal_kind_icon(option))
+                                .icon(personal_kind_icon(option).outline())
                                 .checked(option == kind)
                                 .on_click(move |_, window, cx| {
                                     let _ = view.update(cx, |view, cx| {
@@ -2660,7 +2670,7 @@ impl DesktopView {
             .capture_key_down(cx.listener(|view, _, _, _| view.mark_editor_active()))
             .capture_any_mouse_down(cx.listener(|view, _, _, _| view.mark_editor_active()))
             .child(groups)
-            .child(h_flex().child(Self::render_editor_add_field(editor.draft.addable(), cx)))
+            .child(Self::render_editor_add_field(editor.draft.addable(), cx))
             .when_some(editor.problem(Target::Item), |panel, message| {
                 panel.child(error_banner(message.to_owned(), theme.danger))
             })
@@ -2671,8 +2681,9 @@ impl DesktopView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let view = cx.entity().downgrade();
-        button("editor-add-field")
+        let menu = button("editor-add-field")
             .ghost()
+            .px(controls::LEADING_ACTION_INSET)
             .icon(IconName::Plus)
             .label("Add field")
             .dropdown_menu(move |mut menu, window, cx| {
@@ -2695,7 +2706,8 @@ impl DesktopView {
                         view.add_field(Addable::Custom(field_type), window, cx);
                     });
                 })
-            })
+            });
+        h_flex().ml(-controls::LEADING_ACTION_INSET).child(menu)
     }
 
     fn editor_row_label(row: &Row<Inputs>, cx: &App) -> String {
@@ -2731,31 +2743,28 @@ impl DesktopView {
         let label_text = Self::editor_row_label(row, cx);
         let scroll_to = (editor.scroll_to == Some(key)).then(|| self.scroll_to_editor_row(cx));
         if row.removed {
-            let content = crate::motion::enter(
-                ("editor-removed-enter", key),
-                field_row(("editor-removed", key), true, cx)
-                    .children(scroll_to)
-                    .child(
-                        field_label(
-                            icon,
-                            div().min_w_0().truncate().line_through().child(label_text),
-                            theme.muted_foreground,
-                        )
-                        .flex_1()
-                        .opacity(0.55),
+            let content = field_row(("editor-removed", key), true, cx)
+                .children(scroll_to)
+                .child(
+                    field_label(
+                        icon,
+                        div().min_w_0().truncate().line_through().child(label_text),
+                        theme.muted_foreground,
                     )
-                    .child(
-                        field_actions().child(
-                            button(("restore-field", key))
-                                .ghost()
-                                .icon(IconName::Undo2)
-                                .label("Restore")
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.editor_restore(key, cx);
-                                })),
-                        ),
+                    .flex_1()
+                    .opacity(0.55),
+                )
+                .child(
+                    field_actions().child(
+                        button(("restore-field", key))
+                            .ghost()
+                            .icon(IconName::Undo2)
+                            .label("Restore")
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.editor_restore(key, cx);
+                            })),
                     ),
-            );
+                );
             return Self::editor_slot(editor, key, draggable, content, cx);
         }
         let value = row.inputs.value.read(cx).value();
@@ -2955,7 +2964,7 @@ impl DesktopView {
                 }),
             );
         let label_color = if changed {
-            theme.warning
+            theme.foreground
         } else {
             theme.muted_foreground
         };
@@ -3011,14 +3020,9 @@ impl DesktopView {
                                 )
                             }),
                     )
-                    .child(crate::motion::fade(("editor-actions", key), actions)),
+                    .child(actions),
             );
-        let content = if editor.arrived.contains(&key) {
-            crate::motion::enter(("editor-row-enter", key), line).into_any_element()
-        } else {
-            line.into_any_element()
-        };
-        Self::editor_slot(editor, key, draggable, content, cx)
+        Self::editor_slot(editor, key, draggable, line, cx)
     }
 
     fn editor_slot(

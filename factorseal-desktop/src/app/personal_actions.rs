@@ -152,8 +152,9 @@ impl DesktopView {
             .map(|copied| (copied, copy_status(copied.at.elapsed(), copied.cleared)))
     }
 
-    pub(super) fn personal_copy_confirmed(&self, field: CopiedField) -> bool {
-        matches!(self.personal_copy_on(field), Some((_, CopyStatus::Copied)))
+    pub(super) fn confirmed_copy(&self, field: CopiedField) -> Option<u64> {
+        let (copied, status) = self.personal_copy_on(field)?;
+        (status == CopyStatus::Copied).then_some(copied.copy)
     }
 
     pub(super) fn render_copy_status(
@@ -168,16 +169,13 @@ impl DesktopView {
             .relative()
             .items_center()
             .gap_1()
-            .mr_1p5()
             .text_caption()
             .whitespace_nowrap()
             .text_color(theme.muted_foreground);
         Some(match status {
             CopyStatus::Copied => crate::motion::enter(
                 ("copy-status-copied", copy),
-                text.text_color(theme.success)
-                    .child(Icon::new(IconName::Check).small())
-                    .child("Copied"),
+                text.text_color(theme.success).child("Copied"),
             )
             .into_any_element(),
             CopyStatus::Clears(seconds) => crate::motion::enter(
@@ -216,6 +214,11 @@ impl DesktopView {
         else {
             return;
         };
+        if cx.reduce_motion() {
+            self.change_toast = None;
+            cx.notify();
+            return;
+        }
         toast.leaving = true;
         cx.notify();
         cx.spawn(async move |view, cx| {

@@ -139,6 +139,7 @@ struct Palette {
     selection: u32,
     success: u32,
     danger: u32,
+    warning: u32,
     primary_hover: u32,
     primary_active: u32,
 }
@@ -148,7 +149,6 @@ struct Palette {
 struct Definition {
     dark: Palette,
     light: Palette,
-    warning: u32,
     overlay: u32,
     overlay_opacity: f32,
     scrollbar_opacity: f32,
@@ -192,6 +192,7 @@ pub(crate) fn apply(theme: &mut Theme) {
         selection,
         success,
         danger,
+        warning,
         primary_hover,
         primary_active,
     } = palette;
@@ -250,7 +251,7 @@ pub(crate) fn apply(theme: &mut Theme) {
     theme.danger_foreground = color(canvas);
     theme.danger_hover = color(danger);
     theme.danger_active = color(danger);
-    theme.warning = color(definition.warning);
+    theme.warning = color(warning);
     theme.warning_foreground = color(canvas);
     theme.info = color(ink);
     theme.info_foreground = color(canvas);

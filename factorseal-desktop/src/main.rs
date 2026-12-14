@@ -15,6 +15,7 @@ mod files;
 mod instance;
 mod keymap;
 mod motion;
+mod navigation_icon;
 mod platform;
 mod runtime;
 mod secret_input;
@@ -153,6 +154,12 @@ struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if let Some(icon) = navigation_icon::NavigationIcon::ALL
+            .iter()
+            .find(|icon| icon.asset() == path)
+        {
+            return Ok(Some(Cow::Borrowed(icon.svg())));
+        }
         match path {
             branding::MARK_ASSET => Ok(Some(Cow::Borrowed(include_bytes!(
                 "../../assets/logo/factorseal-mark.svg"
@@ -266,6 +273,11 @@ impl AssetSource for Assets {
                 branding::ARCHIVE_ASSET.into(),
             ]
             .into_iter()
+            .chain(
+                navigation_icon::NavigationIcon::ALL
+                    .iter()
+                    .map(|icon| icon.asset().into()),
+            )
             .chain(branding::Brand::ALL.map(|brand| brand.asset().into()))
             .filter(|asset: &SharedString| asset.starts_with(path)),
         );

@@ -26,11 +26,9 @@ impl DesktopView {
             let theme = cx.theme();
             let mut content = v_flex().gap_3()
                 .child("Move saved passwords from NetworkManager and your current keyring into FactorSeal. Use this when FactorSeal is your only Wi-Fi secret agent. Your connections keep working, and one-time passwords are not touched.")
-                .child(button("migrate-wifi-passwords")
+                .child(controls::status_button("migrate-wifi-passwords", "Move existing Wi-Fi passwords", "Moving Wi-Fi passwords…", self.wifi_migration.busy)
                     .primary()
                     .icon(Glyph::Transfer)
-                    .loading(self.wifi_migration.busy)
-                    .label(if self.wifi_migration.busy { "Moving Wi-Fi passwords…" } else { "Move existing Wi-Fi passwords" })
                     .disabled(self.wifi_migration.busy)
                     .on_click(cx.listener(|view, _, _, cx| view.start_wifi_migration(cx))));
             if let Some(error) = &self.wifi_migration.error {

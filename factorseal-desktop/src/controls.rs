@@ -3,10 +3,65 @@ use gpui::{
     ParentElement, RenderOnce, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder, px,
 };
-use gpui_component::{ActiveTheme as _, ThemeStyled as _, button::Button};
+use gpui_component::{
+    ActiveTheme as _, ThemeStyled as _,
+    button::{Button, ButtonVariants as _},
+};
 
 pub(crate) fn button(id: impl Into<ElementId>) -> Button {
-    Button::new(id).transitions(button_motion)
+    Button::new(id).secondary().transitions(button_motion)
+}
+
+pub(crate) const LEADING_ACTION_INSET: gpui::Rems = gpui::rems(10. / 16.);
+
+pub(crate) fn back_button(id: impl Into<ElementId>, cx: &App) -> Button {
+    button(id)
+        .ghost()
+        .px(LEADING_ACTION_INSET)
+        .ml(-LEADING_ACTION_INSET)
+        .flex_none()
+        .icon(gpui_component::IconName::ArrowLeft)
+        .label("Back")
+        .text_color(cx.theme().muted_foreground)
+}
+
+pub(crate) fn status_button(
+    id: impl Into<ElementId>,
+    idle: impl Into<gpui::SharedString>,
+    pending: &'static str,
+    busy: bool,
+) -> Button {
+    let idle = idle.into();
+    let pending = gpui::SharedString::from(pending);
+    let (label, reserve) = if busy {
+        (pending, idle)
+    } else {
+        (idle, pending)
+    };
+    let cell = || div().col_start(1).row_start(1).text_center();
+    button(id)
+        .accessibility_label(label.clone())
+        .loading(busy)
+        .child(
+            div()
+                .grid()
+                .grid_cols_max_content(1)
+                .child(cell().invisible().child(reserve))
+                .child(cell().child(label)),
+        )
+}
+
+pub(crate) fn detail_row() -> gpui::Div {
+    gpui_component::h_flex()
+        .w_full()
+        .min_h_12()
+        .items_center()
+        .gap_4()
+        .py_1()
+}
+
+pub(crate) fn detail_label() -> gpui::Div {
+    div().w(gpui::rems(9.)).flex_none()
 }
 
 pub(crate) fn button_motion(transitions: gpui::StyleTransitions) -> gpui::StyleTransitions {
@@ -39,9 +94,13 @@ pub(crate) trait ClickStyle:
         let theme = cx.theme();
         let (hover, active) = (theme.secondary_hover, theme.secondary_active);
         let (ring, inner) = (theme.ring, theme.primary_foreground);
-        self.transitions(|transitions| transitions.bg(crate::motion::hover()))
-            .when(!selected, |this| this.bg(hover.opacity(0.)))
-            .cursor_pointer()
+        self.cursor_pointer()
+            .opacity(1.)
+            .transitions(|style| style.opacity(crate::motion::hover()))
+            .active(|style| {
+                let style = style.opacity(0.9);
+                if selected { style } else { style.bg(active) }
+            })
             .tab_index(0)
             .focus_visible(move |style| {
                 if selected {
@@ -54,10 +113,7 @@ pub(crate) trait ClickStyle:
                     style.inset_ring(FOCUS_RING).inset_ring_color(ring)
                 }
             })
-            .when(!selected, |this| {
-                this.hover(|style| style.bg(hover))
-                    .active(|style| style.bg(active))
-            })
+            .when(!selected, |this| this.hover(|style| style.bg(hover)))
     }
 
     fn keyboard_cursor(self, selected: bool, cx: &App) -> Self {

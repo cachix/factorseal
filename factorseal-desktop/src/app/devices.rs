@@ -458,19 +458,18 @@ impl DesktopView {
         let panel = v_flex().gap_3().w_full().items_center();
         let Some(invitation) = &self.devices.state.invitation else {
             return panel.child(
-                button("retry-pairing-code")
-                    .icon(Glyph::Refresh)
-                    .loading(busy)
-                    .label(if busy {
-                        "Creating code…"
-                    } else {
-                        "Create pairing code"
-                    })
-                    .disabled(busy)
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        let name = view.pairing_name(cx);
-                        view.device_action(Action::Invite(name), cx);
-                    })),
+                crate::controls::status_button(
+                    "retry-pairing-code",
+                    "Create pairing code",
+                    "Creating code…",
+                    busy,
+                )
+                .icon(Glyph::Refresh)
+                .disabled(busy)
+                .on_click(cx.listener(|view, _, _, cx| {
+                    let name = view.pairing_name(cx);
+                    view.device_action(Action::Invite(name), cx);
+                })),
             );
         };
         if countdown(invitation.expires(), unix_now()).is_none() {
@@ -629,6 +628,8 @@ impl DesktopView {
                         h_flex()
                             .justify_between()
                             .items_center()
+                            .flex_wrap()
+                            .gap_x_3()
                             .child(div().text_heading().font_semibold().child(title))
                             .when_some(left.clone(), |row, left| {
                                 row.child(
@@ -650,10 +651,7 @@ impl DesktopView {
                             .gap_2()
                             .when(self.can_go_back_in_pairing(screen), |row| {
                                 row.child(
-                                    button("pairing-back")
-                                        .ghost()
-                                        .icon(IconName::ChevronLeft)
-                                        .label("Back")
+                                    crate::controls::back_button("pairing-back", cx)
                                         .disabled(self.devices_busy)
                                         .on_click(cx.listener(|view, _, _, cx| {
                                             view.back_to_pairing_choice(cx);
@@ -663,6 +661,7 @@ impl DesktopView {
                             .child(div().flex_1())
                             .child(
                                 button("cancel-device-pairing")
+                                    .min_w(gpui::rems(6.))
                                     .icon(IconName::Close)
                                     .label(if approved_here { "Close" } else { "Cancel" })
                                     .disabled(!self.can_cancel_pairing())
@@ -841,18 +840,17 @@ impl DesktopView {
             .when(!alone, |panel| {
                 panel.child(
                     h_flex().child(
-                        button("refresh-devices")
-                            .icon(Glyph::Refresh)
-                            .label(if self.devices_syncing {
-                                "Syncing…"
-                            } else {
-                                "Sync now"
-                            })
-                            .loading(self.devices_syncing)
-                            .disabled(self.devices_busy)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.device_action(Action::Refresh, cx);
-                            })),
+                        crate::controls::status_button(
+                            "refresh-devices",
+                            "Sync now",
+                            "Syncing…",
+                            self.devices_syncing,
+                        )
+                        .icon(Glyph::Refresh)
+                        .disabled(self.devices_busy)
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.device_action(Action::Refresh, cx);
+                        })),
                     ),
                 )
             })
@@ -890,18 +888,11 @@ fn detail_row(
     value: impl Into<gpui::SharedString>,
     theme: &gpui_component::theme::Theme,
 ) -> Div {
-    h_flex()
-        .w_full()
-        .min_h_12()
-        .items_center()
-        .gap_4()
-        .py_1()
+    crate::controls::detail_row()
         .border_b_1()
         .border_color(theme.border)
         .child(
-            div()
-                .w(gpui::rems(140. / 16.))
-                .flex_none()
+            crate::controls::detail_label()
                 .text_color(theme.muted_foreground)
                 .child(label),
         )

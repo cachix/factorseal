@@ -3,35 +3,6 @@ use gpui_component::{IndexPath, command::Command, popover::Popover};
 
 use super::*;
 
-#[derive(Default)]
-pub(super) struct Navigation {
-    page: String,
-    depth: u8,
-    direction: i8,
-}
-
-impl Navigation {
-    pub(super) fn visit(&mut self, page: String, depth: u8) {
-        if self.page != page {
-            self.direction = match depth.cmp(&self.depth) {
-                std::cmp::Ordering::Less => -1,
-                std::cmp::Ordering::Equal => 0,
-                std::cmp::Ordering::Greater => 1,
-            };
-            self.page = page;
-            self.depth = depth;
-        }
-    }
-
-    fn animate<E: IntoElement + Styled + 'static>(&self, element: E) -> impl IntoElement {
-        crate::motion::navigate(
-            gpui::ElementId::Name(self.page.clone().into()),
-            self.direction,
-            element,
-        )
-    }
-}
-
 impl DesktopView {
     pub(super) fn current_list(&self) -> Option<VaultSelection> {
         if self.settings_open {
@@ -39,28 +10,6 @@ impl DesktopView {
         } else {
             list_selection(self.selected_vault_item.as_ref())
         }
-    }
-
-    pub(super) fn navigation_page(
-        &self,
-        compact: bool,
-        single_pane: bool,
-        cx: &App,
-    ) -> (String, u8) {
-        let searching = self.showing_search_results(cx);
-        let opened = self.settings_open || self.selected_vault_item.is_some() || searching;
-        let drilled = compact && self.shows_single_item();
-        let section = self
-            .on_section_page()
-            .then(|| self.selected_section(cx))
-            .flatten()
-            .filter(|_| drilled);
-        let page = format!(
-            "page-{:?}-{}-{searching}-{drilled}-{section:?}",
-            vault_page(self.selected_vault_item.as_ref(), self.personal_panel),
-            self.settings_open,
-        );
-        (page, u8::from(single_pane && opened) + u8::from(drilled))
     }
 
     pub(super) fn shown_list(&self, compact: bool) -> Option<VaultSelection> {
@@ -84,8 +33,8 @@ impl DesktopView {
         h_flex()
             .flex_none()
             .w_full()
-            .pt_6()
-            .pb_4()
+            .pt_7()
+            .pb_3()
             .items_center()
             .justify_between()
             .gap_3()
@@ -152,7 +101,7 @@ impl DesktopView {
             !self.settings_open && self.selected_vault_item.as_ref() == Some(selection)
         };
         let page = |id: &'static str,
-                    icon: gpui_component::Icon,
+                    icon: NavigationIcon,
                     name: &'static str,
                     selection: VaultSelection| {
             let disabled = self.transfer_busy
@@ -160,9 +109,10 @@ impl DesktopView {
                     selection,
                     VaultSelection::TransferCredentials | VaultSelection::BackupVault
                 );
-            sidebar_item(id, selected(&selection), cx)
+            let current = selected(&selection);
+            sidebar_item(id, current, cx)
                 .when(disabled, |item| item.text_color(muted))
-                .child(sidebar_label(icon, name))
+                .child(sidebar_label(icon, name, current))
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.select_vault_item(selection.clone(), cx);
                 }))
@@ -173,31 +123,35 @@ impl DesktopView {
             .px_3()
             .child(page(
                 "vault-devices",
-                IconName::Network.into(),
+                NavigationIcon::Network,
                 "Devices",
                 VaultSelection::Devices,
             ))
             .child(page(
                 "vault-activity",
-                Glyph::Clock.into(),
+                NavigationIcon::Clock,
                 "Activity",
                 VaultSelection::Activity,
             ))
             .child(page(
                 "transfer-credentials",
-                Glyph::Transfer.into(),
+                NavigationIcon::Transfer,
                 "Transfer credentials",
                 VaultSelection::TransferCredentials,
             ))
             .child(page(
                 "backup-vault",
-                IconName::HardDrive.into(),
+                NavigationIcon::Drive,
                 "Back up vault",
                 VaultSelection::BackupVault,
             ))
             .child(
                 sidebar_item("open-settings", self.settings_open, cx)
-                    .child(sidebar_label(IconName::Settings, "Settings"))
+                    .child(sidebar_label(
+                        NavigationIcon::Settings,
+                        "Settings",
+                        self.settings_open,
+                    ))
                     .on_click(cx.listener(|view, _, _, cx| view.open_settings(cx))),
             )
     }
@@ -308,7 +262,7 @@ impl DesktopView {
                         let shortcut = (kind == PersonalSecretKind::Login)
                             .then(|| Box::new(shortcuts::NewLogin) as Box<dyn gpui::Action>);
                         shortcuts::palette_row(
-                            personal_kind_icon(kind),
+                            personal_kind_icon(kind).outline(),
                             kind.label(),
                             None,
                             shortcut,
@@ -369,7 +323,6 @@ impl DesktopView {
 
     fn render_search_results(&self, contents: &VaultContents, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
-        let highlight = theme.warning.opacity(0.35);
         let query = self.search_query(cx);
         let results = search_results(&contents.entries, &query);
         let result_count: usize = results.iter().map(|(_, entries)| entries.len()).sum();
@@ -402,11 +355,7 @@ impl DesktopView {
                                     .text_caption()
                                     .font_semibold()
                                     .text_color(theme.muted_foreground)
-                                    .child(highlighted_text(
-                                        (*title).to_owned(),
-                                        &query,
-                                        highlight,
-                                    )),
+                                    .child(highlighted_text((*title).to_owned(), &query, &theme)),
                             )
                         })
                         .child(row),
@@ -420,39 +369,20 @@ impl DesktopView {
         v_flex()
             .size_full()
             .child(
-                h_flex()
-                    .flex_none()
-                    .w_full()
-                    .pt_6()
-                    .pb_4()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .px_4()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_heading()
-                            .font_semibold()
-                            .child("Search results"),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .px_2()
-                            .py(rems(2. / 16.))
-                            .rounded_full()
-                            .bg(theme.muted)
-                            .text_body()
-                            .text_color(theme.muted_foreground)
-                            .child(format!(
-                                "{result_count} {}",
-                                if result_count == 1 { "item" } else { "items" }
-                            )),
-                    ),
+                Self::list_header("Search results", cx).child(
+                    div()
+                        .flex_none()
+                        .px_2()
+                        .py(rems(2. / 16.))
+                        .rounded_full()
+                        .bg(theme.muted)
+                        .text_body()
+                        .text_color(theme.muted_foreground)
+                        .child(format!(
+                            "{result_count} {}",
+                            if result_count == 1 { "item" } else { "items" }
+                        )),
+                ),
             )
             .child(
                 div()
@@ -464,32 +394,13 @@ impl DesktopView {
             )
     }
 
-    fn render_vault_page_content(
-        &self,
-        contents: &VaultContents,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let detail = self.render_vault_detail(contents, cx);
-        if self.shortcuts.compact {
-            return detail.into_any_element();
-        }
-        crate::motion::enter(
-            format!(
-                "vault-page-{:?}",
-                vault_page(self.selected_vault_item.as_ref(), self.personal_panel)
-            ),
-            detail,
-        )
-        .into_any_element()
-    }
-
     fn render_detail_pane(&self, contents: &VaultContents, cx: &mut Context<Self>) -> Div {
         let scrolls_itself = match &self.selected_vault_item {
             Some(VaultSelection::PersonalSecrets) => self.personal_panel == PersonalPanel::NewItem,
             Some(VaultSelection::Entry(entry)) => is_personal_secret(entry),
             _ => false,
         };
-        let detail = self.render_vault_page_content(contents, cx);
+        let detail = self.render_vault_detail(contents, cx);
         div().flex_1().min_w_0().min_h_0().h_full().map(|pane| {
             if scrolls_itself {
                 pane.child(
@@ -537,10 +448,7 @@ impl DesktopView {
                             .h_full()
                             .border_r_1()
                             .border_color(theme.border)
-                            .child(crate::motion::fade(
-                                "search-results",
-                                self.render_search_results(contents, cx),
-                            )),
+                            .child(self.render_search_results(contents, cx)),
                     )
                     .child(self.render_detail_pane(contents, cx))
             };
@@ -553,7 +461,7 @@ impl DesktopView {
                         .w_full()
                         .child(self.render_list_header(&list, contents, cx))
                         .child(self.render_list_rows(&list, contents, cx))
-                        .child(self.render_vault_page_content(contents, cx)),
+                        .child(self.render_vault_detail(contents, cx)),
                 ),
             ),
             Some(list) => h_flex()
@@ -567,15 +475,14 @@ impl DesktopView {
                         .h_full()
                         .border_r_1()
                         .border_color(theme.border)
-                        .child(crate::motion::enter(
-                            format!("vault-list-{list:?}"),
+                        .child(
                             v_flex()
                                 .size_full()
                                 .child(self.render_list_header(&list, contents, cx))
                                 .child(div().flex_1().min_h_0().child(
                                     self.scroll_list(self.render_list_rows(&list, contents, cx)),
                                 )),
-                        )),
+                        ),
                 )
                 .child(self.render_detail_pane(contents, cx)),
         }
@@ -586,24 +493,19 @@ impl DesktopView {
             .w_full()
             .flex_none()
             .items_center()
-            .px_4()
-            .py_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
+            .when_else(search, gpui::Styled::px_4, gpui::Styled::px_6)
+            .pt_2()
+            .gap_2()
             .child(
-                button("vault-back")
-                    .ghost()
-                    .small()
-                    .flex_none()
-                    .icon(IconName::ChevronLeft)
-                    .label("Back")
-                    .on_click(cx.listener(|view, _, window, cx| {
+                controls::back_button("vault-back", cx).on_click(cx.listener(
+                    |view, _, window, cx| {
                         if view.showing_search_results(cx) && !view.shows_single_item() {
                             view.clear_vault_search(window, cx);
                         } else {
                             view.show_vault_parent(cx);
                         }
-                    })),
+                    },
+                )),
             )
             .when(search, |row| {
                 row.child(div().flex_1().min_w_0().child(self.render_vault_search(cx)))
@@ -672,44 +574,11 @@ impl DesktopView {
                         .h_full()
                         .overflow_hidden()
                         .bg(theme.popover)
-                        .map(|main| {
-                            if compact && !single_pane {
-                                main.child(self.navigation.animate(page))
-                            } else {
-                                main.child(page)
-                            }
-                        }),
+                        .child(page),
                 )
             });
-        let vault = if single_pane {
-            div()
-                .size_full()
-                .overflow_hidden()
-                .child(self.navigation.animate(vault))
-        } else {
-            vault
-        };
         vault.relative().when(self.qr_target().is_some(), |vault| {
             vault.child(Self::qr_drop_zone(cx))
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pages_slide_forward_into_items_and_back_out_of_them() {
-        let mut navigation = Navigation::default();
-        navigation.visit("list".into(), 0);
-        navigation.visit("item".into(), 1);
-        assert_eq!(navigation.direction, 1);
-        navigation.visit("item".into(), 1);
-        assert_eq!(navigation.direction, 1);
-        navigation.visit("list".into(), 0);
-        assert_eq!(navigation.direction, -1);
-        navigation.visit("other list".into(), 0);
-        assert_eq!(navigation.direction, 0);
     }
 }

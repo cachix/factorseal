@@ -432,6 +432,7 @@ mod tests {
                 );
                 assert!(contrast(theme.border, surface) >= 1.4, "{choice:?}");
                 assert!(contrast(theme.link, surface) >= 4.5, "{choice:?}");
+                assert!(contrast(theme.warning, surface) >= 4.5, "{choice:?}");
                 assert!(contrast(theme.danger, surface) >= 4.5, "{choice:?}");
             }
             assert!(
@@ -446,6 +447,7 @@ mod tests {
                 assert!(contrast(text, theme.list_active) >= 4.5, "{choice:?}");
             }
             for (text, fill) in [
+                (theme.warning_foreground, theme.warning),
                 (theme.danger_foreground, theme.danger),
                 (theme.accent_foreground, theme.accent),
                 (theme.sidebar_accent_foreground, theme.sidebar_accent),

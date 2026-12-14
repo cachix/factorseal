@@ -755,6 +755,8 @@ pub(crate) fn map_app_tokens(theme: &mut gpui_component::theme::Theme) {
     theme.link = lift(theme.link, pole, &surfaces, TEXT_CONTRAST);
     theme.link_hover = lift(theme.link_hover, pole, &surfaces, TEXT_CONTRAST);
     theme.link_active = lift(theme.link_active, pole, &surfaces, TEXT_CONTRAST);
+    theme.warning = lift(theme.warning, pole, &surfaces, TEXT_CONTRAST);
+    theme.warning_foreground = readable_on(theme.warning_foreground, &[theme.warning]);
     theme.danger = lift(theme.danger, pole, &surfaces, TEXT_CONTRAST);
     theme.danger_hover = lift(theme.danger_hover, pole, &surfaces, TEXT_CONTRAST);
     theme.danger_active = lift(theme.danger_active, pole, &surfaces, TEXT_CONTRAST);

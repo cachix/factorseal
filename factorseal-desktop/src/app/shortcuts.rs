@@ -100,12 +100,12 @@ impl PalettePage {
     fn icon(&self) -> gpui_component::Icon {
         match self {
             Self::PersonalSecrets => IconName::User.into(),
-            Self::Select(VaultSelection::Category(kind)) => sidebar_category_icon(*kind),
+            Self::Select(VaultSelection::Category(kind)) => sidebar_category_icon(*kind).outline(),
             Self::Select(VaultSelection::Devices) => IconName::Network.into(),
             Self::Select(VaultSelection::TransferCredentials) => Glyph::Transfer.into(),
             Self::Select(VaultSelection::BackupVault) => IconName::HardDrive.into(),
             Self::Select(_) => IconName::Inbox.into(),
-            Self::Settings(section) => section.icon(),
+            Self::Settings(section) => section.icon().outline(),
         }
     }
 
@@ -580,9 +580,9 @@ fn palette_items(entries: &[factorseal::VaultEntryMetadata]) -> CommandGroup {
             let (label, detail) = vault_entry_label(entry);
             let row_label = label.clone();
             let icon = if is_personal_secret(entry) {
-                personal_kind_icon(personal_entry_kind(entry))
+                personal_kind_icon(personal_entry_kind(entry)).outline()
             } else {
-                sidebar_category_icon(entry.document_kind)
+                sidebar_category_icon(entry.document_kind).outline()
             };
             CommandItem::new()
                 .label(label)
@@ -1150,7 +1150,7 @@ impl DesktopView {
             dialog
                 .on_close(move |_, _, _| overlay.set(false))
                 .py(SHEET_PADDING)
-                .width(px(440.))
+                .width(window.rem_size() * 28.)
                 .when_some(height.get(), |dialog, height| {
                     dialog.margin_top(centered_top(view_height, height))
                 })

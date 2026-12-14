@@ -1058,7 +1058,7 @@ private fun EditRow(
     }
     Column(Modifier.fillMaxWidth().entering(row.key)) {
         Column(Modifier.padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val labelColor = if (row.changed && !editor.isNew) colors.warning else colors.mutedForeground
+            val labelColor = if (row.changed && !editor.isNew) colors.foreground else colors.mutedForeground
             if (row.custom) {
                 var picking by remember { mutableStateOf(false) }
                 val focus = remember { FocusRequester() }
