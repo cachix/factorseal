@@ -1,3 +1,5 @@
+mod card;
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -169,7 +171,10 @@ struct TemplateField {
 }
 
 fn template_fields(kind: PersonalSecretKind) -> Vec<TemplateField> {
-    let template = factorseal::personal::templates::new_item(kind);
+    fields_of(&factorseal::personal::templates::new_item(kind))
+}
+
+fn fields_of(template: &PersonalSecret) -> Vec<TemplateField> {
     template
         .sections
         .iter()
@@ -322,9 +327,10 @@ impl<V> Draft<V> {
                     index: Some(index),
                     value: &value,
                     label: &field.label,
-                    concealed: field.is_concealed(),
+                    concealed: personal_detail::field_is_secret(item, field),
                     custom,
-                    multiline: is_multiline(&field.field_type) || structured(&field.value),
+                    multiline: is_multiline(&field.field_type)
+                        || (structured(&field.value) && !card::numeric_expiry(item.kind, field)),
                     placeholder: placeholder(&field.field_type),
                 });
                 let mut row = draft.new_row(
@@ -491,7 +497,12 @@ impl<V> Draft<V> {
         if self.field_rows().any(|row| row.id == id) {
             return None;
         }
-        let template = template_fields(self.kind);
+        let template =
+            if self.kind == PersonalSecretKind::Card && matches!(id, "expMonth" | "expYear") {
+                fields_of(&PersonalSecret::template(self.kind, String::new()))
+            } else {
+                template_fields(self.kind)
+            };
         let rank = |id: &str| template.iter().position(|field| field.id == id);
         let section_rank = |id: &str| template.iter().position(|field| field.section == id);
         let target = rank(id)?;
@@ -885,8 +896,17 @@ impl<V> Draft<V> {
                     (None, _) => return Err(unreadable(row)),
                 };
                 filled |= !entry.value.is_empty();
-                let value = stored_value(&row.field_type, original, &entry.value, salvage)
-                    .map_err(|error| Problem::new(Target::Row(row.key), error))?;
+                let value = match original {
+                    Some(source)
+                        if self.kind == PersonalSecretKind::Card
+                            && row.field_type == PersonalFieldType::MonthYear
+                            && card::is_expiry(&row.id, &row.label) =>
+                    {
+                        card::stored_month_year(source, &entry.value, salvage)
+                    }
+                    _ => stored_value(&row.field_type, original, &entry.value, salvage),
+                }
+                .map_err(|error| Problem::new(Target::Row(row.key), error))?;
                 let label = match entry.label.as_deref().map(|label| label.trim()) {
                     Some(label) if row.custom && !label.is_empty() => label.to_owned(),
                     _ if row.custom && row.label.trim().is_empty() => CUSTOM_LABEL.to_owned(),
@@ -1018,6 +1038,7 @@ pub(super) struct Editor {
     active: bool,
     touched: Instant,
     guard: Option<Task<()>>,
+    card_input: Option<usize>,
     focused_value: Option<usize>,
     focused_name: Option<usize>,
     title_focused: bool,
@@ -1041,6 +1062,7 @@ impl Editor {
             active: false,
             touched: Instant::now(),
             guard: None,
+            card_input: None,
             focused_value: None,
             focused_name: None,
             title_focused: false,
@@ -1114,6 +1136,7 @@ pub(super) enum EditStart {
     Top,
     Field(usize),
     Add(Addable),
+    Card(card::Part),
 }
 
 #[derive(Clone)]
@@ -1494,6 +1517,10 @@ impl DesktopView {
                 .item_editor
                 .as_ref()
                 .and_then(|editor| editor.draft.key_at(index)),
+            EditStart::Card(part) => {
+                self.focus_card_part(part, window, cx);
+                return;
+            }
             EditStart::Add(addable) => {
                 self.editor_add(addable, window, cx);
                 return;
@@ -1583,6 +1610,7 @@ impl DesktopView {
         let Some(editor) = &mut self.item_editor else {
             return;
         };
+        editor.card_input = None;
         editor.scroll_to = key;
         let row = key.and_then(|key| editor.draft.row(key));
         match row {
@@ -2187,6 +2215,9 @@ impl DesktopView {
             .draft
             .row(key)
             .is_some_and(|row| row.inputs.value.read(cx).value().is_empty());
+        if editor.card_input == Some(key) {
+            editor.card_input = None;
+        }
         editor.draft.remove(key, empty);
         editor.strengths.remove(&key);
         editor.ratings.remove(&key);
@@ -2274,6 +2305,9 @@ impl DesktopView {
             .rows()
             .find(|row| row.inputs.value.focus_handle(cx).is_focused(window))
             .map(|row| row.key);
+        if editor.card_input != editor.focused_value {
+            editor.card_input = None;
+        }
         editor.focused_name = editor
             .draft
             .rows()
@@ -2438,6 +2472,7 @@ impl DesktopView {
                 let masked = input.is_masked();
                 input.set_masked(!masked, cx);
             });
+            cx.notify();
         }
     }
 
@@ -2669,6 +2704,16 @@ impl DesktopView {
             .gap_4()
             .capture_key_down(cx.listener(|view, _, _, _| view.mark_editor_active()))
             .capture_any_mouse_down(cx.listener(|view, _, _, _| view.mark_editor_active()))
+            .when(
+                !editor.is_new() && editor.draft.kind == PersonalSecretKind::Card,
+                |panel| {
+                    panel.child(
+                        div()
+                            .pb_2()
+                            .child(self.render_payment_card(&editor.draft, cx)),
+                    )
+                },
+            )
             .child(groups)
             .child(Self::render_editor_add_field(editor.draft.addable(), cx))
             .when_some(editor.problem(Target::Item), |panel, message| {
@@ -2770,7 +2815,9 @@ impl DesktopView {
         let value = row.inputs.value.read(cx).value();
         let empty = value.is_empty();
         let masked = row.inputs.value.read(cx).is_masked();
-        let secret = row.concealed || row.field_type.concealed();
+        let secret = row.concealed
+            || row.field_type.concealed()
+            || personal_detail::is_card_number(editor.draft.kind, &row.id);
         let code = (row.field_type == PersonalFieldType::Totp)
             .then(|| Totp::parse(&value))
             .flatten()
@@ -2788,7 +2835,9 @@ impl DesktopView {
         let can_generate = (!row.custom || editor.draft.kind == PersonalSecretKind::Generic)
             && personal_actions::can_generate_value(editor.draft.kind, &row.field_type, &row.id);
         let removable = draggable || !empty;
-        let focused = editor.focused_value == Some(key) || editor.focused_name == Some(key);
+        let on_card = editor.card_input == Some(key);
+        let value_focused = !on_card && editor.focused_value == Some(key);
+        let focused = value_focused || editor.focused_name == Some(key);
         let row_group: SharedString = format!("editor-row-{key}").into();
         let label: gpui::AnyElement = match &row.inputs.label {
             Some(label) => {
@@ -2977,13 +3026,13 @@ impl DesktopView {
             .child(value_fill(
                 &format!("editor-value-{key}"),
                 value_group,
-                editor.focused_value == Some(key),
+                value_focused,
                 changed,
                 px(0.),
                 cx,
             ))
             .map(|value_box| {
-                if code_only {
+                if code_only || on_card {
                     value_box
                         .cursor_text()
                         .on_mouse_down(
@@ -2993,6 +3042,21 @@ impl DesktopView {
                             }),
                         )
                         .children(boxed_code)
+                        .when(on_card, |cell| {
+                            let text = if masked {
+                                "••••••••".to_owned()
+                            } else {
+                                value.to_string()
+                            };
+                            cell.child(
+                                div()
+                                    .h_8()
+                                    .px_3()
+                                    .line_height(rems(2.))
+                                    .truncate()
+                                    .child(text),
+                            )
+                        })
                 } else {
                     value_box.child(row.inputs.value.clone())
                 }

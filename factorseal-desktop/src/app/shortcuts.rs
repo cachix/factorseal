@@ -17,6 +17,8 @@ use crate::{keymap::Shortcut, settings_view::Section};
 pub(super) const CONTEXT: &str = "FactorsealDesktop";
 pub(super) const LIST_CONTEXT: &str = "FactorsealList";
 pub(super) const SIDEBAR_CONTEXT: &str = "FactorsealSidebar";
+pub(super) const EXPIRY_MONTH: &str = "FactorsealExpiryMonth";
+pub(super) const EXPIRY_YEAR: &str = "FactorsealExpiryYear";
 const SIDEBAR_INPUT_CONTEXT: &str = "FactorsealSidebar > Input";
 const OUTSIDE_DIALOG_CONTEXT: &str = "FactorsealDesktop && !Dialog";
 const OUTSIDE_TEXT_CONTEXT: &str = "FactorsealDesktop && !Dialog && !Input && !FactorsealSecret";
@@ -30,6 +32,7 @@ actions!(
         SelectNext,
         SelectPrevious,
         OpenSelected,
+        SwitchExpiryPart,
         CopyPassword,
         CopyUsername,
         GoBack,
@@ -273,6 +276,9 @@ pub(super) fn bind_keys(cx: &mut App) {
         KeyBinding::new("up", SelectPrevious, Some(OUTSIDE_DIALOG_CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(SIDEBAR_INPUT_CONTEXT)),
         KeyBinding::new("enter", OpenSelected, Some(LIST_CONTEXT)),
+        KeyBinding::new("tab", SwitchExpiryPart, Some(EXPIRY_MONTH)),
+        KeyBinding::new("/", SwitchExpiryPart, Some(EXPIRY_MONTH)),
+        KeyBinding::new("shift-tab", SwitchExpiryPart, Some(EXPIRY_YEAR)),
     ]);
     apply_shortcuts(cx);
 }

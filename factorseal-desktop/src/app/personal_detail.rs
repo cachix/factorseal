@@ -105,6 +105,14 @@ pub(super) fn field_is_empty(field: &PersonalField) -> bool {
     field.value.is_null() || field.text().is_some_and(str::is_empty)
 }
 
+pub(super) fn is_card_number(kind: PersonalSecretKind, id: &str) -> bool {
+    kind == PersonalSecretKind::Card && id == "number"
+}
+
+pub(super) fn field_is_secret(item: &PersonalSecret, field: &PersonalField) -> bool {
+    field.is_concealed() || is_card_number(item.kind, &field.id)
+}
+
 fn item_fields(item: &PersonalSecret) -> impl Iterator<Item = &PersonalField> {
     item.sections.iter().flat_map(|section| &section.fields)
 }
@@ -124,7 +132,7 @@ fn masked_card_number(ending: &str) -> String {
     format!("•••• •••• •••• {ending}")
 }
 
-fn card_number_text(field: &PersonalField, revealed: bool) -> Option<Zeroizing<String>> {
+pub(super) fn card_number_text(field: &PersonalField, revealed: bool) -> Option<Zeroizing<String>> {
     let ending = field.card_ending()?;
     Some(if revealed {
         grouped_card_number(field.text()?)
@@ -146,14 +154,17 @@ struct JoinedExpiry {
     text: String,
 }
 
-fn expiry_text(month: &str, year: &str) -> String {
-    let (month, year) = (month.trim(), year.trim());
-    let year = if year.len() == 4 && year.bytes().all(|byte| byte.is_ascii_digit()) {
+pub(super) fn short_year(year: &str) -> &str {
+    let year = year.trim();
+    if year.len() == 4 && year.bytes().all(|byte| byte.is_ascii_digit()) {
         &year[2..]
     } else {
         year
-    };
-    format!("{month:0>2}/{year}")
+    }
+}
+
+fn expiry_text(month: &str, year: &str) -> String {
+    format!("{:0>2}/{}", month.trim(), short_year(year))
 }
 
 fn joined_expiry(item: &PersonalSecret) -> Option<JoinedExpiry> {
@@ -188,6 +199,21 @@ fn saved_text(item: &PersonalSecret, index: usize) -> Zeroizing<String> {
         Some(field) => field_text(field, true),
         None => item.notes.clone().unwrap_or_default(),
     })
+}
+
+fn saved_input(
+    item: &PersonalSecret,
+    index: usize,
+    field: &PersonalField,
+    revealed: bool,
+) -> (Zeroizing<String>, bool) {
+    match card_number_text(field, revealed) {
+        Some(text) => (text, false),
+        None => (
+            saved_text(item, index),
+            field_is_secret(item, field) && !revealed,
+        ),
+    }
 }
 
 fn has_section_groups(item: &PersonalSecret) -> bool {
@@ -574,6 +600,10 @@ impl DesktopView {
         if editing {
             return panel.child(self.render_item_editor(cx));
         }
+        let saved = Draft::from_item(item, |_| ());
+        if item.kind == PersonalSecretKind::Card {
+            panel = panel.child(self.render_payment_card(&saved, cx));
+        }
         let grouped = has_section_groups(item);
         let expiry = joined_expiry(item);
         let mut fields = v_flex().w_full().gap_4();
@@ -609,10 +639,7 @@ impl DesktopView {
         if !trailing.is_empty() {
             fields = fields.child(item_editor::field_group(None, trailing, cx));
         }
-        panel = panel.child(fields.child(Self::render_editor_add_field(
-            Draft::from_item(item, |_| ()).addable(),
-            cx,
-        )));
+        panel = panel.child(fields.child(Self::render_editor_add_field(saved.addable(), cx)));
         if let Some(recent) = self.render_recent_access(entry, cx) {
             panel = panel.child(recent);
         }
@@ -634,10 +661,7 @@ impl DesktopView {
         let mut index = 0;
         for field in item_fields(item) {
             let revealed = self.personal_detail.revealed.contains(&index);
-            let (value, masked) = match card_number_text(field, revealed) {
-                Some(text) => (text, false),
-                None => (saved_text(item, index), field.is_concealed() && !revealed),
-            };
+            let (value, masked) = saved_input(item, index, field, revealed);
             self.add_personal_input(index, &value, masked, value.contains('\n'), cx);
             index += 1;
         }
@@ -1109,7 +1133,11 @@ impl DesktopView {
         let copy_public_key =
             (public_key && !value.is_empty()).then(|| self.render_copy_public_key(index, cx));
         let actions = PersonalActions {
-            secret: field.is_none_or(PersonalField::is_concealed),
+            secret: self
+                .personal_detail
+                .item()
+                .zip(field)
+                .is_none_or(|(item, field)| field_is_secret(item, field)),
             empty: value.is_empty(),
             has_code: totp.is_some(),
             public_key,
@@ -1364,6 +1392,28 @@ mod tests {
         );
         number.value = "not a number".into();
         assert!(card_number_text(&number, false).is_none());
+    }
+
+    #[test]
+    fn saved_text_card_numbers_stay_masked_until_revealed() {
+        let mut card = PersonalSecret::template(PersonalSecretKind::Card, "Imported".into());
+        let number = &mut card.sections[0].fields[1];
+        number.field_type = PersonalFieldType::Text;
+        number.concealed = false;
+        number.value = "4111-1111-1111-4242".into();
+        let number = &card.sections[0].fields[1];
+        assert!(number.card_ending().is_none());
+        assert!(field_is_secret(&card, number));
+        assert!(saved_input(&card, 1, number, false).1);
+        let (value, masked) = saved_input(&card, 1, number, true);
+        assert!(!masked);
+        assert_eq!(*value, "4111-1111-1111-4242");
+        let draft = Draft::from_item(&card, |seed| seed.concealed);
+        assert!(draft.row(1).unwrap().inputs);
+        assert!(!number.concealed);
+
+        card.kind = PersonalSecretKind::Generic;
+        assert!(!saved_input(&card, 1, &card.sections[0].fields[1], false).1);
     }
 
     #[test]
