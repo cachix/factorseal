@@ -127,6 +127,13 @@ impl Session {
     }
 
     fn open_dh(input: &[u8]) -> Result<(Self, SessionOutput), ProtocolError> {
+        // Some libsecret clients encode the positive integer with a leading
+        // sign byte when its most significant bit is set. Accept that exact
+        // encoding without widening the group or the numeric bounds below.
+        let input = match input {
+            [0, value @ ..] if value.len() == DH_BYTES && value[0] & 0x80 != 0 => value,
+            _ => input,
+        };
         if input.is_empty() || input.len() > DH_BYTES {
             return Err(ProtocolError::InvalidDhPublicKey);
         }
@@ -169,12 +176,22 @@ mod tests {
 
     #[test]
     fn dh_session_round_trips_and_interoperates_with_client_derivation() {
+        check_client(42, false);
+        check_client(1023, false);
+        check_client(1023, true);
+    }
+
+    fn check_client(exponent: u16, sign_byte: bool) {
         let prime = BigUint::from_bytes_be(&DH_PRIME_BYTES);
         let generator = BigUint::from(2_u8);
-        let private = BigUint::from(42_u8);
-        let public = generator.modpow(&private, &prime);
+        let private = BigUint::from(exponent);
+        let mut public = pad_dh_value(&generator.modpow(&private, &prime)).unwrap();
+        if sign_byte {
+            assert_ne!(public[0] & 0x80, 0);
+            public.insert(0, 0);
+        }
         let (session, SessionOutput::DhPublicKey(server_public)) =
-            Session::open(ALGORITHM_DH, &pad_dh_value(&public).unwrap()).unwrap()
+            Session::open(ALGORITHM_DH, &public).unwrap()
         else {
             panic!("expected DH output");
         };
@@ -198,6 +215,32 @@ mod tests {
                 .as_slice(),
             b"secret"
         );
+    }
+
+    #[test]
+    fn dh_session_rejects_invalid_sign_padding_and_out_of_range_values() {
+        let mut value = vec![0];
+        value.extend(DH_PRIME_BYTES);
+        for _ in 0..2 {
+            assert!(matches!(
+                Session::open(ALGORITHM_DH, &value),
+                Err(ProtocolError::InvalidDhPublicKey)
+            ));
+            value[DH_BYTES] -= 1;
+        }
+        // The largest permitted number is valid with the same sign byte.
+        Session::open(ALGORITHM_DH, &value).unwrap();
+        value.insert(0, 0);
+        assert!(matches!(
+            Session::open(ALGORITHM_DH, &value),
+            Err(ProtocolError::InvalidDhPublicKey)
+        ));
+        value.remove(0);
+        value[1] = 0x7f;
+        assert!(matches!(
+            Session::open(ALGORITHM_DH, &value),
+            Err(ProtocolError::InvalidDhPublicKey)
+        ));
     }
 
     #[test]
