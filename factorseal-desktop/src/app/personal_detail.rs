@@ -639,7 +639,17 @@ impl DesktopView {
         if !trailing.is_empty() {
             fields = fields.child(item_editor::field_group(None, trailing, cx));
         }
-        panel = panel.child(fields.child(Self::render_editor_add_field(saved.addable(), cx)));
+        panel = panel.child(
+            fields.child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(Self::render_editor_add_field(saved.addable(), cx))
+                    .children(self.render_copy_status(cx)),
+            ),
+        );
         if let Some(recent) = self.render_recent_access(entry, cx) {
             panel = panel.child(recent);
         }
@@ -1148,7 +1158,6 @@ impl DesktopView {
             || IconName::File.into(),
             |field| personal_field_icon(&field.id, &field.field_type),
         );
-        let group: gpui::SharedString = format!("personal-field-{index}").into();
         let edit_on_double_click =
             cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
                 if event.click_count == 2 {
@@ -1158,7 +1167,6 @@ impl DesktopView {
                 }
             });
         item_editor::field_row(("personal-field", index), false, cx)
-            .group(group.clone())
             .on_mouse_down(gpui::MouseButton::Left, edit_on_double_click)
             .child(item_editor::field_label(
                 icon.size(rems(1.)).text_color(muted),
@@ -1175,7 +1183,7 @@ impl DesktopView {
                                 value.child(h_flex().px_3().pb_1().child(copy))
                             }),
                     )
-                    .child(self.render_personal_actions(index, actions, &group, cx)),
+                    .child(self.render_personal_actions(index, label, actions, cx)),
             )
             .children(self.render_copy_countdown(personal_actions::CopiedField::Saved(index), cx))
             .into_any_element()
@@ -1216,26 +1224,12 @@ impl DesktopView {
     fn render_personal_actions(
         &self,
         index: usize,
+        label: &str,
         actions: PersonalActions,
-        group: &gpui::SharedString,
         cx: &mut Context<Self>,
     ) -> Div {
         let copied = self.confirmed_copy(personal_actions::CopiedField::Saved(index));
         let revealed = self.personal_detail.revealed.contains(&index);
-        let shown = copied.is_some() || revealed;
-        let on_hover = |button: Button| {
-            let button = button.transitions(|transitions| {
-                controls::button_motion(transitions).opacity(crate::motion::hover())
-            });
-            if shown {
-                button.opacity(1.)
-            } else {
-                button
-                    .opacity(0.)
-                    .group_hover(group.clone(), |style| style.opacity(1.))
-                    .focus(|style| style.opacity(1.))
-            }
-        };
         let PersonalActions {
             secret,
             empty,
@@ -1243,77 +1237,57 @@ impl DesktopView {
             public_key,
             website,
         } = actions;
-        let labeled = |button: Button, label: &'static str| button.tooltip(label);
+        let action = |id: &'static str, title: String| {
+            button((id, index))
+                .ghost()
+                .size_8()
+                .p_0()
+                .text_color(cx.theme().muted_foreground)
+                .accessibility_label(title.clone())
+                .tooltip(title)
+        };
         item_editor::field_actions()
-            .relative()
-            .when_some(
-                self.render_copy_status(personal_actions::CopiedField::Saved(index), cx),
-                |row, status| {
-                    row.child(
-                        div()
-                            .absolute()
-                            .right(gpui::relative(1.))
-                            .mr_1()
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(cx.theme().popover)
-                            .shadow_sm()
-                            .child(status),
-                    )
-                },
-            )
-            .when(!empty && !public_key, |row| {
-                row.child(on_hover(
-                    labeled(
-                        button(("copy-personal-field", index))
-                            .ghost()
-                            .accessibility_label("Copy")
-                            .map(|button| match copied {
-                                Some(copy) => button
-                                    .size_8()
-                                    .p_0()
-                                    .child(crate::motion::copy_check(copy, cx.theme().success)),
-                                None => button.icon(IconName::Copy),
-                            }),
-                        if copied.is_some() { "Copied" } else { "Copy" },
-                    )
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        if has_code {
-                            view.copy_personal_code(index, cx);
-                        } else {
-                            view.copy_saved_personal_field(index, cx);
-                        }
-                    })),
-                ))
-            })
             .when_some(website, |row, url| {
-                row.child(on_hover(
-                    labeled(
-                        button(("open-personal-link", index))
-                            .ghost()
-                            .icon(IconName::ExternalLink),
-                        "Open",
-                    )
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
-                ))
+                row.child(
+                    action("open-personal-link", "Open website".into())
+                        .icon(IconName::ExternalLink)
+                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                )
             })
             .when(secret && !empty && !has_code, |row| {
-                row.child(on_hover(
-                    labeled(
-                        button(("reveal-personal-field", index))
-                            .ghost()
-                            .icon(if revealed {
-                                IconName::EyeOff
-                            } else {
-                                IconName::Eye
-                            }),
-                        if revealed { "Hide" } else { "Reveal" },
-                    )
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.toggle_personal_reveal(index, cx);
-                    })),
-                ))
+                let (icon, verb) = if revealed {
+                    (IconName::EyeOff, "Hide")
+                } else {
+                    (IconName::Eye, "Reveal")
+                };
+                row.child(
+                    action("reveal-personal-field", format!("{verb} {label}"))
+                        .icon(icon)
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.toggle_personal_reveal(index, cx);
+                        })),
+                )
+            })
+            .when(!empty && !public_key, |row| {
+                let title = if copied.is_some() {
+                    format!("Copied {label}")
+                } else {
+                    format!("Copy {label}")
+                };
+                let copy = action("copy-personal-field", title.clone());
+                let copy = match copied {
+                    Some(copy_id) => {
+                        copy.child(crate::motion::copy_check(copy_id, cx.theme().success))
+                    }
+                    None => self.copy_button_hint(copy.icon(IconName::Copy), index, title),
+                };
+                row.child(copy.on_click(cx.listener(move |view, _, _, cx| {
+                    if has_code {
+                        view.copy_personal_code(index, cx);
+                    } else {
+                        view.copy_saved_personal_field(index, cx);
+                    }
+                })))
             })
     }
 }

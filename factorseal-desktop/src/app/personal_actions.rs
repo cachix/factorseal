@@ -143,30 +143,27 @@ impl DesktopView {
         .detach();
     }
 
-    fn personal_copy_on(&self, field: CopiedField) -> Option<(&PersonalCopy, CopyStatus)> {
+    fn current_copy(&self) -> Option<(&PersonalCopy, CopyStatus)> {
         self.personal_copy
             .as_ref()
-            .filter(|copied| {
-                copied.field == field && copied.generation == self.personal_detail.generation()
-            })
+            .filter(|copied| copied.generation == self.personal_detail.generation())
             .map(|copied| (copied, copy_status(copied.at.elapsed(), copied.cleared)))
     }
 
     pub(super) fn confirmed_copy(&self, field: CopiedField) -> Option<u64> {
-        let (copied, status) = self.personal_copy_on(field)?;
+        let (copied, status) = self
+            .current_copy()
+            .filter(|(copied, _)| copied.field == field)?;
         (status == CopyStatus::Copied).then_some(copied.copy)
     }
 
-    pub(super) fn render_copy_status(
-        &self,
-        field: CopiedField,
-        cx: &App,
-    ) -> Option<gpui::AnyElement> {
-        let (copied, status) = self.personal_copy_on(field)?;
+    pub(super) fn render_copy_status(&self, cx: &App) -> Option<gpui::AnyElement> {
+        let (copied, status) = self.current_copy()?;
         let theme = cx.theme();
         let copy = copied.copy;
         let text = h_flex()
-            .relative()
+            .min_w_0()
+            .truncate()
             .items_center()
             .gap_1()
             .text_caption()
@@ -192,7 +189,9 @@ impl DesktopView {
     }
 
     pub(super) fn render_copy_countdown(&self, field: CopiedField, cx: &App) -> Option<Div> {
-        let (copied, status) = self.personal_copy_on(field)?;
+        let (copied, status) = self
+            .current_copy()
+            .filter(|(copied, _)| copied.field == field)?;
         if cfg!(target_family = "wasm") || cx.reduce_motion() || status == CopyStatus::Cleared {
             return None;
         }

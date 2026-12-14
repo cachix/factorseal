@@ -28,8 +28,7 @@ impl DesktopView {
         }
     }
 
-    pub(super) fn list_header(title: &'static str, cx: &App) -> Div {
-        let theme = cx.theme();
+    pub(super) fn list_header(title: &'static str) -> Div {
         h_flex()
             .flex_none()
             .w_full()
@@ -39,8 +38,6 @@ impl DesktopView {
             .justify_between()
             .gap_3()
             .px_4()
-            .border_b_1()
-            .border_color(theme.border)
             .child(
                 div()
                     .min_w_0()
@@ -62,14 +59,18 @@ impl DesktopView {
         h_flex()
             .id(id)
             .relative()
-            .w_full()
+            .flex_none()
+            .mx_2()
+            .my_0p5()
             .items_center()
-            .gap_2()
-            .px_4()
-            .py_2p5()
-            .border_b_1()
-            .border_color(theme.border)
+            .gap_2p5()
+            .px_2()
+            .py_2()
+            .rounded_lg()
             .fill_control(selected, cx)
+            .when(!selected, |row| {
+                row.hover(|style| style.bg(theme.list_hover))
+            })
             .tab_stop(false)
             .when(selected, |row| row.bg(theme.list_active))
     }
@@ -214,10 +215,10 @@ impl DesktopView {
         cx: &mut Context<Self>,
     ) -> Div {
         if let VaultSelection::Category(kind) = list {
-            Self::list_header(category_guidance(*kind).title, cx)
+            Self::list_header(category_guidance(*kind).title)
         } else {
             let has_items = contents.entries.iter().any(is_personal_secret);
-            Self::list_header("Personal secrets", cx).when(has_items, |header| {
+            Self::list_header("Personal secrets").when(has_items, |header| {
                 header.child(self.render_new_item_menu(cx))
             })
         }
@@ -350,8 +351,6 @@ impl DesktopView {
                                     .pb_2()
                                     .when(group_index > 0, gpui::Styled::pt_4)
                                     .when(group_index == 0, gpui::Styled::pt_3)
-                                    .border_b_1()
-                                    .border_color(theme.border)
                                     .text_caption()
                                     .font_semibold()
                                     .text_color(theme.muted_foreground)
@@ -369,7 +368,7 @@ impl DesktopView {
         v_flex()
             .size_full()
             .child(
-                Self::list_header("Search results", cx).child(
+                Self::list_header("Search results").child(
                     div()
                         .flex_none()
                         .px_2()

@@ -163,7 +163,7 @@ impl DesktopView {
     }
 
     pub(super) fn render_section_list(&self, cx: &mut Context<Self>) -> Div {
-        let header = Self::list_header(self.section_list_title(), cx).when(
+        let header = Self::list_header(self.section_list_title()).when(
             self.selected_vault_item == Some(VaultSelection::Devices)
                 && !self.settings_open
                 && !self.device_list(cx).is_empty(),
@@ -202,7 +202,7 @@ impl DesktopView {
                 item
             } else {
                 let (title, detail) = self.section_row_text(row, cx);
-                item.child(icon_tile(2., &theme).child(row.icon().render(current)))
+                item.child(list_icon(row.icon(), current, &theme))
                     .child(list_row_text(title, detail, &theme))
             };
             list = list.child(

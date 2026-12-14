@@ -89,6 +89,46 @@ pub(super) fn numeric_expiry(kind: PersonalSecretKind, field: &PersonalField) ->
         && is_expiry(&field.id, &field.label)
 }
 
+impl<V> Draft<V> {
+    pub(super) fn expiry_pair(&self) -> Option<(usize, usize)> {
+        if self.kind != PersonalSecretKind::Card {
+            return None;
+        }
+        let month = Part::Month.row(self)?;
+        let year = Part::Year.row(self)?;
+        if month.hidden
+            || year.hidden
+            || month.removed != year.removed
+            || month.concealed
+            || year.concealed
+        {
+            return None;
+        }
+        Some((month.key, year.key))
+    }
+
+    pub(super) fn set_expiry_removed(&mut self, key: usize, removed: bool) -> bool {
+        let Some((month, year)) = self.expiry_pair() else {
+            return false;
+        };
+        if key != month && key != year {
+            return false;
+        }
+        for key in [month, year] {
+            if let Some(row) = self.row_mut(key) {
+                row.removed = removed;
+            }
+        }
+        true
+    }
+
+    pub(super) fn expiry_year(&self, key: usize) -> Option<usize> {
+        self.expiry_pair()
+            .filter(|(month, _)| *month == key)
+            .map(|(_, year)| year)
+    }
+}
+
 fn split_expiry<V>(draft: &Draft<V>) -> bool {
     let active = |row: &Row<V>| !row.hidden && !row.removed;
     let combined = Part::Expiry.row(draft);
@@ -417,6 +457,27 @@ mod tests {
                 "•••• •••• •••• ••••"
             );
         }
+    }
+
+    #[test]
+    fn the_expiry_moves_and_restores_as_one_row_without_changing_storage() {
+        let mut item = PersonalSecret::template(PersonalSecretKind::Card, "Card".into());
+        let fields = &mut item.sections[0].fields;
+        fields[2].value = "08".into();
+        fields[3].value = "2029".into();
+        fields[4].value = "123".into();
+        let mut draft = draft(&item);
+        assert_eq!(draft.expiry_pair(), Some((2, 3)));
+        assert_eq!(draft.section_keys(2), [2, 4]);
+        assert!(draft.move_row(2, 4));
+        assert_eq!(draft.section_keys(2), [4, 2]);
+        assert!(draft.move_row(2, 4));
+        draft.remove(2, false);
+        assert!(draft.row(3).unwrap().removed);
+        draft.restore(2);
+        assert_eq!(save(&item, &draft), item);
+        draft.row_mut(3).unwrap().hidden = true;
+        assert_eq!(draft.expiry_pair(), None);
     }
 
     #[test]

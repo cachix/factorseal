@@ -412,24 +412,14 @@ fn revealed_offset(
 }
 
 fn copy_field_index(item: &PersonalSecret, target: CopyTarget) -> Option<usize> {
-    let fields: Vec<_> = item
-        .sections
-        .iter()
-        .flat_map(|section| &section.fields)
-        .collect();
-    let by_id = |id: &str| fields.iter().position(|field| field.id == id);
-    match target {
-        CopyTarget::Password => by_id("password").or_else(|| {
-            fields
-                .iter()
-                .position(|field| field.field_type == PersonalFieldType::Concealed)
-        }),
-        CopyTarget::Username => by_id("username").or_else(|| {
-            fields
-                .iter()
-                .position(|field| field.field_type == PersonalFieldType::Email)
-        }),
-    }
+    let (id, fallback) = match target {
+        CopyTarget::Password => ("password", PersonalFieldType::Concealed),
+        CopyTarget::Username => ("username", PersonalFieldType::Email),
+    };
+    let fields = || item.sections.iter().flat_map(|section| &section.fields);
+    fields()
+        .position(|field| field.id == id)
+        .or_else(|| fields().position(|field| field.field_type == fallback))
 }
 
 fn list_entries<'a>(
@@ -977,6 +967,16 @@ impl DesktopView {
                 .and_then(|item| copy_field_index(item, target))
                 .filter(|index| self.personal_detail.has_value(*index)),
             _ => None,
+        }
+    }
+
+    pub(super) fn copy_button_hint(&self, button: Button, index: usize, title: String) -> Button {
+        if self.copy_index(CopyTarget::Password) == Some(index) {
+            button.tooltip_with_action(title, &CopyPassword, Some(CONTEXT))
+        } else if self.copy_index(CopyTarget::Username) == Some(index) {
+            button.tooltip_with_action(title, &CopyUsername, Some(CONTEXT))
+        } else {
+            button
         }
     }
 

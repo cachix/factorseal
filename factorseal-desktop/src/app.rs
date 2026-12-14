@@ -305,7 +305,6 @@ fn sidebar_item(id: impl Into<gpui::ElementId>, selected: bool, cx: &App) -> gpu
             element
                 .bg(theme.primary)
                 .text_color(theme.primary_foreground)
-                .font_semibold()
         })
 }
 
@@ -710,6 +709,15 @@ fn icon_tile(size: f32, theme: &gpui_component::theme::Theme) -> Div {
         })
 }
 
+fn list_icon(icon: NavigationIcon, selected: bool, theme: &gpui_component::theme::Theme) -> Div {
+    icon_tile(2., theme)
+        .text_color(theme.foreground)
+        .when(selected, |tile| {
+            tile.bg(theme.primary).text_color(theme.primary_foreground)
+        })
+        .child(icon.render(selected))
+}
+
 fn personal_icon_tile(
     kind: PersonalSecretKind,
     size: f32,
@@ -796,9 +804,11 @@ fn personal_entry_icon(
                 tile.bg(theme.foreground.opacity(0.9))
             })
             .child(gpui::img(icon).size(rems(size / 2.))),
-        (None, Some(selected)) => icon_tile(size, theme)
-            .text_color(theme.foreground)
-            .child(personal_kind_icon(personal_entry_kind(entry)).render(selected)),
+        (None, Some(selected)) => list_icon(
+            personal_kind_icon(personal_entry_kind(entry)),
+            selected,
+            theme,
+        ),
         (None, None) => personal_icon_tile(personal_entry_kind(entry), size, theme),
     }
 }
