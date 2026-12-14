@@ -42,8 +42,22 @@ impl Target {
         }
     }
 
-    pub(crate) const fn learns(&self) -> bool {
-        matches!(self, Self::App(_))
+    // A parent or child hostname is a hint for the picker, never a grant.
+    // Only expose unconcealed, canonical HTTPS origins on the same port.
+    pub(crate) fn related_origin(&self, item: &PersonalSecret) -> Option<String> {
+        let Self::Origin(requested) = self else {
+            return None;
+        };
+        let requested = requested.strip_prefix("https://")?;
+        fields(item)
+            .filter(|field| field.field_type == PersonalFieldType::Url && !field.concealed)
+            .filter_map(PersonalField::text)
+            .filter_map(website::origin)
+            .find(|origin| {
+                origin.strip_prefix("https://").is_some_and(|saved| {
+                    is_subdomain(requested, saved) || is_subdomain(saved, requested)
+                })
+            })
     }
 
     pub(crate) fn requester(&self) -> AccessRequester {
@@ -62,6 +76,14 @@ impl Target {
             Self::Origin(address) | Self::App(address) => address,
         }
     }
+}
+
+fn is_subdomain(child: &str, parent: &str) -> bool {
+    child.strip_suffix(parent).is_some_and(|prefix| {
+        prefix.ends_with('.')
+            && website::is_public_host(parent.split(':').next().unwrap_or_default())
+            && website::is_public_host(child.split(':').next().unwrap_or_default())
+    })
 }
 
 pub(crate) fn access(record: AccessRecord) -> Access {
@@ -91,11 +113,12 @@ pub(crate) fn access(record: AccessRecord) -> Access {
     }
 }
 
-pub(crate) fn login(item: &PersonalSecret) -> Login {
+pub(crate) fn login(item: &PersonalSecret, related_origin: Option<String>) -> Login {
     Login {
         id: item.id.clone(),
         title: item.title.clone(),
         username: item.username().unwrap_or_default().to_owned(),
+        related_origin,
     }
 }
 

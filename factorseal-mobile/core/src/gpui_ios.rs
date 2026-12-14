@@ -1,0 +1,103 @@
+#![allow(unsafe_code)]
+
+use crate::api::{Platform, Scan};
+use crate::{qr, ui};
+use factorseal::transfer::MAX_TRANSFER_FILE_BYTES;
+use std::ffi::{CStr, c_char};
+use std::sync::OnceLock;
+
+// Swift owns the UIKit callbacks in iosApp/GPUI/Bridge.h for the entire process.
+#[repr(C)]
+pub struct Host {
+    copy: extern "C" fn(*const u8, usize) -> bool,
+    clear_clipboard: extern "C" fn(),
+    open_website: extern "C" fn(*const u8, usize) -> bool,
+    scan: extern "C" fn(),
+    pick_file: extern "C" fn(),
+    save_file: extern "C" fn(*const u8, usize, *const u8, usize) -> bool,
+}
+
+static HOST: OnceLock<Host> = OnceLock::new();
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn factorseal_gpui_run(directory: *const c_char, host: Host) {
+    // Swift's withCString supplies a non-null UTF-8 path until this call returns.
+    let Ok(directory) = unsafe { CStr::from_ptr(directory) }.to_str() else {
+        return;
+    };
+    let directory = directory.to_owned();
+    if HOST.set(host).is_ok() {
+        gpui_platform::application().run(move |cx| ui::launch(cx, directory, Platform::Ios, None));
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn factorseal_gpui_foreground() {
+    ui::foreground();
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn factorseal_gpui_lock() {
+    ui::lock();
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn factorseal_gpui_locked_frame_ready() -> bool {
+    ui::locked_frame_ready()
+}
+
+pub(crate) fn copy(text: &str) -> bool {
+    HOST.get()
+        .is_some_and(|host| (host.copy)(text.as_ptr(), text.len()))
+}
+
+pub(crate) fn clear_clipboard() {
+    if let Some(host) = HOST.get() {
+        (host.clear_clipboard)();
+    }
+}
+
+pub(crate) fn open_website(text: &str) -> bool {
+    HOST.get()
+        .is_some_and(|host| (host.open_website)(text.as_ptr(), text.len()))
+}
+
+pub(crate) fn scan() {
+    if let Some(host) = HOST.get() {
+        (host.scan)();
+    }
+}
+
+pub(crate) fn pick_file() {
+    if let Some(host) = HOST.get() {
+        (host.pick_file)();
+    }
+}
+
+pub(crate) fn save_file(name: &str, data: &[u8]) -> bool {
+    HOST.get()
+        .is_some_and(|host| (host.save_file)(name.as_ptr(), name.len(), data.as_ptr(), data.len()))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn factorseal_gpui_scanned(text: *const u8, length: usize) {
+    let result = if text.is_null() || length > isize::MAX as usize {
+        Scan::Unsupported
+    } else {
+        // The camera holds its UTF-8 buffer through the synchronous callback.
+        let bytes = unsafe { std::slice::from_raw_parts(text, length) };
+        std::str::from_utf8(bytes).map_or(Scan::Unsupported, qr::classify)
+    };
+    ui::scanned(result);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn factorseal_gpui_file_picked(bytes: *const u8, length: usize) {
+    let data = if bytes.is_null() || length as u64 > MAX_TRANSFER_FILE_BYTES {
+        Vec::new()
+    } else {
+        // The document picker releases its Data after this call returns.
+        unsafe { std::slice::from_raw_parts(bytes, length) }.to_vec()
+    };
+    ui::file_picked(data);
+}

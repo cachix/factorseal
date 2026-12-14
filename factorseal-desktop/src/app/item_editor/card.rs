@@ -9,7 +9,7 @@ use personal_detail::{card_number_text, short_year};
 static PATTERN: LazyLock<Arc<Image>> = LazyLock::new(|| {
     Arc::new(Image::from_bytes(
         ImageFormat::Svg,
-        include_bytes!("card.svg").to_vec(),
+        include_bytes!("../../../../platform/gpui/card.svg").to_vec(),
     ))
 });
 

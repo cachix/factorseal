@@ -1,7 +1,7 @@
 use crate::api::{
-    Code, Draft, ErrorCode, Factor, Format, GeneratorOptions, GeneratorStyle, Kind, Lease,
-    LoginChange, Platform, Request, Response, Revealed, Secret, Site, Status, Strength, Summary,
-    TransferKey, VaultState,
+    Code, Draft, ErrorCode, Factor, FillConsent, Format, GeneratorOptions, GeneratorStyle, Kind,
+    Lease, LoginChange, Platform, Request, Response, Revealed, Secret, Site, Status, Strength,
+    Summary, TransferKey, VaultState,
 };
 use crate::autofill::{self, Target};
 use crate::items;
@@ -210,7 +210,7 @@ impl Core {
                 self.status().map(Response::Status)
             }
             Request::Logins { site } => self.logins(&site),
-            Request::Fill { id, site } => self.fill(&id, &site),
+            Request::Fill { id, site, consent } => self.fill(&id, &site, consent),
             Request::Activity => self.activity(),
             Request::SaveLogin {
                 site,
@@ -258,25 +258,25 @@ impl Core {
 
     fn logins(&self, site: &Site) -> Outcome<Response> {
         let target = Target::of(site)?;
-        let (linked, others): (Vec<_>, Vec<_>) = self
-            .login_items()?
-            .into_iter()
-            .map(|(item, _)| item)
-            .filter(PersonalSecret::is_fillable_login)
-            .partition(|item| target.links(item));
-        Ok(Response::Logins {
-            linked: linked.iter().map(autofill::login).collect(),
-            others: if target.learns() {
-                others.iter().map(autofill::login).collect()
+        let mut linked = Vec::new();
+        let mut others = Vec::new();
+        for (item, _) in self.login_items()? {
+            if !item.is_fillable_login() {
+                continue;
+            }
+            if target.links(&item) {
+                linked.push(autofill::login(&item, None));
             } else {
-                Vec::new()
-            },
-        })
+                others.push(autofill::login(&item, target.related_origin(&item)));
+            }
+        }
+        others.sort_by_key(|login| login.related_origin.is_none());
+        Ok(Response::Logins { linked, others })
     }
 
-    fn fill(&self, id: &str, site: &Site) -> Outcome<Response> {
+    fn fill(&self, id: &str, site: &Site, consent: FillConsent) -> Outcome<Response> {
         let target = Target::of(site)?;
-        let filled = self.fill_target(id, &target);
+        let filled = self.fill_target(id, &target, consent);
         let outcome = match &filled {
             Ok(_) => Some(AccessOutcome::Allowed),
             Err(failure) if failure.code == ErrorCode::Denied => Some(AccessOutcome::Denied),
@@ -294,7 +294,7 @@ impl Core {
         filled
     }
 
-    fn fill_target(&self, id: &str, target: &Target) -> Outcome<Response> {
+    fn fill_target(&self, id: &str, target: &Target, consent: FillConsent) -> Outcome<Response> {
         let (mut item, version) = self.read(id)?;
         if !item.is_fillable_login() {
             return Err(Failure::new(
@@ -303,14 +303,19 @@ impl Core {
             ));
         }
         if !target.links(&item) {
-            if !target.learns() {
-                return Err(Failure::new(
-                    ErrorCode::Denied,
-                    "this login is not saved for this website",
-                ));
+            match consent {
+                FillConsent::Linked => {
+                    return Err(Failure::new(
+                        ErrorCode::Denied,
+                        "this login is not linked to that website or app",
+                    ));
+                }
+                FillConsent::Once => {}
+                FillConsent::Remember => {
+                    autofill::link(&mut item, target);
+                    self.write(&item, Some(&version))?;
+                }
             }
-            autofill::link(&mut item, target);
-            self.write(&item, Some(&version))?;
         }
         let (username, password) = item.login_credentials().ok_or_else(unexpected)?;
         Ok(Response::Credentials {
@@ -697,6 +702,7 @@ impl Core {
         self.clear_restore();
         self.clear_import();
         self.clear_codes();
+        self.sync.stop();
     }
 
     fn clear_restore(&self) {

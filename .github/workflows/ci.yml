@@ -279,10 +279,12 @@ jobs:
         run: nix profile add nixpkgs#devenv
       - name: Run Clippy on the Android bridge
         run: devenv shell -- cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 clippy -p factorseal-mobile -- -D warnings
-      - name: Check Kotlin formatting
-        run: devenv shell -- ./gradlew --no-daemon spotlessCheck
-      - name: Test the shared app
-        run: devenv shell -- ./gradlew --no-daemon :shared:testAndroidHostTest
+      - name: Run Clippy on the Android GPUI host
+        run: devenv shell -- cargo ndk -t arm64-v8a --platform 29 clippy -p factorseal-mobile --features gpui --locked --no-deps -- -D warnings
+      - name: Test the Android system adapters
+        run: devenv shell -- ./gradlew --no-daemon :androidApp:testDebugUnitTest
+      - name: Lint and build the Android GPUI app
+        run: devenv shell -- ./gradlew --no-daemon :androidApp:lintDebug :androidApp:assembleDebug -Pfactorseal.abis=arm64-v8a
       - name: Lint and build the release app
         run: devenv shell -- ./gradlew --no-daemon lint :androidApp:assembleRelease -Pfactorseal.abis=arm64-v8a
       - uses: actions/upload-artifact@v4
@@ -301,10 +303,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Test, build and launch the app in a simulator

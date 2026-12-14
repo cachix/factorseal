@@ -28,7 +28,6 @@
 
   packages = with pkgs; [
     cargo-ndk
-    ktlint
     librsvg
     python3
   ];
@@ -45,5 +44,4 @@
   '';
 
   env.GRADLE_USER_HOME = "${config.devenv.state}/gradle";
-  env.KONAN_DATA_DIR = "${config.devenv.state}/konan";
 }
