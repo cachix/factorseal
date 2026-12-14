@@ -8,6 +8,41 @@
 let
   cfg = config.services.factorseal;
   tpmGroup = config.security.tpm2.tssGroup;
+  sudoEnrollment = cfg.sudo.enrollment.enable;
+  sudoApprovalEnabled = sudoEnrollment || cfg.sudo.publicKeys != { };
+  sudoRsEnabled = config.security.sudo-rs.enable or false;
+  hasSudo = config.security.sudo.enable || sudoRsEnabled;
+  validUid = uid: builtins.match "[1-9][0-9]{0,9}" uid != null && builtins.fromJSON uid < 4294967295;
+  sudoPamOrder =
+    service:
+    let
+      auth = config.security.pam.services.${service}.rules.auth;
+      # Some NixOS options add an optional password prompt before pam_unix.
+      # Only move ahead of optional modules. In particular, success=done must
+      # never skip a required second factor or a custom policy check.
+      early = lib.filter (rule: rule.enable or false) [
+        (auth.systemd_home-early or { })
+        (auth.unix-early or { })
+      ];
+      first = lib.foldl' lib.min auth.unix.order (map (rule: rule.order) early);
+      protected = lib.any (
+        rule:
+        rule.enable && rule.order >= first && rule.order < auth.unix.order && rule.control != "optional"
+      ) (builtins.attrValues (removeAttrs auth [ "factorseal" ]));
+    in
+    (if first < auth.unix.order && !protected then first else auth.unix.order) - 1;
+  sudoPamRule = service: {
+    order = lib.mkDefault (sudoPamOrder service);
+    control = "[success=done ignore=ignore default=die]";
+    modulePath = "${cfg.package}/lib/security/pam_factorseal.so";
+    settings.allow_enrollment = sudoEnrollment;
+  };
+  sudoEnrollmentPolicy = pkgs.runCommand "factorseal-sudo-enrollment-policy" { } ''
+    install -Dm0644 ${../../packaging/linux/dev.factorseal.SudoEnrollment.conf} \
+      "$out/share/dbus-1/system.d/dev.factorseal.SudoEnrollment.conf"
+    install -Dm0644 ${../../packaging/linux/dev.factorseal.sudo.policy} \
+      "$out/share/polkit-1/actions/dev.factorseal.sudo.policy"
+  '';
   # D-Bus activation need not inherit environment.variables from a login shell.
   # Keep the CLI identity and lease policy on every desktop launch path.
   desktopPackage = pkgs.symlinkJoin {
@@ -56,7 +91,11 @@ in
       type = lib.types.package;
       default = pkgs.callPackage ../package.nix { };
       defaultText = lib.literalExpression "pkgs.callPackage ./nix/package.nix { }";
-      description = "Factorseal package providing the vault and interactive starter.";
+      description = ''
+        Factorseal package providing the vault and interactive starter. Sudo
+        approval requires the PAM module and interactive enrollment also
+        requires the enrollment service executable.
+      '';
     };
 
     desktopPackage = lib.mkOption {
@@ -70,6 +109,36 @@ in
       type = lib.types.bool;
       default = true;
       description = "Start Factorseal Desktop in the tray with each graphical session.";
+    };
+
+    sudo.enrollment.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = cfg.mode == "desktop" && hasSudo;
+      defaultText = lib.literalExpression ''
+        config.services.factorseal.mode == "desktop"
+        && (config.security.sudo.enable || (config.security.sudo-rs.enable or false))
+      '';
+      description = ''
+        Allow vaults to enroll for FactorSeal sudo approval from Desktop.
+        Each enrollment requires administrator authorization. Keys are stored
+        in {file}`/var/lib/factorseal/sudo`.
+        Accounts with declaratively configured sudo keys are managed through NixOS.
+      '';
+    };
+
+    sudo.publicKeys = lib.mkOption {
+      type = lib.types.addCheck (lib.types.attrsOf (lib.types.strMatching "[a-fA-F0-9]{3904}")) (
+        keys: lib.all validUid (builtins.attrNames keys)
+      );
+      default = { };
+      example = lib.literalExpression ''{ "1000" = "<public_signing_key>"; }'';
+      description = ''
+        Opt-in sudo approval using Factorseal Desktop. Map each enrolled non-root
+        numeric UID to its hex-encoded vault public signing key from
+        {command}`factorseal status`. When this set is nonempty, the module
+        installs the public keys and adds the Factorseal rule to sudo's PAM
+        authentication stack. Sudoers controls which accounts can run commands.
+      '';
     };
 
     users = lib.mkOption {
@@ -114,13 +183,87 @@ in
         assertion = tpmGroup != null || cfg.users == [ ];
         message = "services.factorseal.users requires security.tpm2.tssGroup to name a group";
       }
+      {
+        assertion = !sudoApprovalEnabled || cfg.mode == "desktop";
+        message = "FactorSeal sudo approval requires services.factorseal.mode = \"desktop\"";
+      }
+      {
+        assertion = !sudoApprovalEnabled || hasSudo;
+        message = "FactorSeal sudo approval requires sudo or sudo-rs";
+      }
     ];
 
     security.tpm2.enable = lib.mkDefault true;
     security.polkit.enable = lib.mkDefault true;
     services.gnome.gnome-keyring.enable = lib.mkForce false;
-    environment.systemPackages = [ cfg.package ] ++ lib.optional (cfg.mode == "desktop") desktopPackage;
-    services.dbus.packages = lib.optional (cfg.mode == "desktop") desktopPackage;
+    environment.systemPackages = [
+      cfg.package
+    ]
+    ++ lib.optional (cfg.mode == "desktop") desktopPackage
+    ++ lib.optional sudoEnrollment sudoEnrollmentPolicy;
+    services.dbus.packages =
+      lib.optional (cfg.mode == "desktop") desktopPackage
+      ++ lib.optional sudoEnrollment sudoEnrollmentPolicy;
+
+    environment.etc = lib.mkIf sudoApprovalEnabled (
+      lib.mapAttrs' (
+        uid: key:
+        lib.nameValuePair "factorseal/sudo/${uid}.pub" {
+          text = "${key}\n";
+          mode = "0444";
+          user = "root";
+          group = "root";
+        }
+      ) cfg.sudo.publicKeys
+    );
+
+    # A missing module triggers default=die even for unenrolled accounts.
+    # Reject incompatible package overrides before activating the PAM stack.
+    system.checks = lib.optional sudoApprovalEnabled (
+      pkgs.runCommand "factorseal-sudo-package-check" { } ''
+        module=${cfg.package}/lib/security/pam_factorseal.so
+        if ! [ -f "$module" ] || ! [ -s "$module" ]; then
+          echo "services.factorseal.package is missing $module" >&2
+          exit 1
+        fi
+        ${lib.optionalString sudoEnrollment ''
+          helper=${cfg.package}/libexec/factorseal-sudo-enrollment
+          if ! [ -f "$helper" ] || ! [ -x "$helper" ]; then
+            echo "services.factorseal.package must provide executable $helper" >&2
+            exit 1
+          fi
+        ''}
+        touch "$out"
+      ''
+    );
+
+    security.pam.services = lib.mkIf sudoApprovalEnabled (
+      lib.mkMerge [
+        { sudo.rules.auth.factorseal = sudoPamRule "sudo"; }
+        (lib.mkIf sudoRsEnabled { sudo-i.rules.auth.factorseal = sudoPamRule "sudo-i"; })
+      ]
+    );
+
+    systemd.services.factorseal-sudo-enrollment = lib.mkIf sudoEnrollment {
+      description = "FactorSeal sudo key enrollment";
+      wantedBy = [ "multi-user.target" ];
+      requires = [ "dbus.service" ];
+      after = [ "dbus.service" ];
+      serviceConfig = {
+        Type = "dbus";
+        BusName = "dev.factorseal.SudoEnrollment";
+        ExecStart = "${cfg.package}/libexec/factorseal-sudo-enrollment";
+        StateDirectory = "factorseal/sudo";
+        StateDirectoryMode = "0700";
+        UMask = "0077";
+        NoNewPrivileges = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        RestrictAddressFamilies = [ "AF_UNIX" ];
+        Restart = "on-failure";
+      };
+    };
 
     environment.variables = lib.mkIf (cfg.mode == "desktop") {
       FACTORSEAL_DESKTOP_EXECUTABLE = "${desktopPackage}/bin/factorseal-desktop";

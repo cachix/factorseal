@@ -26,6 +26,10 @@ impl PublicGroup {
 #[derive(Serialize, Deserialize)]
 pub enum Command {
     State,
+    #[cfg(target_os = "linux")]
+    ApproveSudo(crate::sudo::Request),
+    #[cfg(target_os = "linux")]
+    EnrollSudo(crate::sudo::EnrollmentRequest),
     Initialize {
         endpoint: [u8; 32],
         name: String,
@@ -68,6 +72,8 @@ pub struct State {
 #[derive(Serialize, Deserialize)]
 pub enum Reply {
     State(Box<State>),
+    #[cfg(target_os = "linux")]
+    SudoSignature(Vec<u8>),
     Group(PublicGroup),
     Packet(Option<Vec<u8>>),
     Done,
@@ -75,6 +81,21 @@ pub enum Reply {
 impl Command {
     pub fn execute(self, service: &VaultService) -> VaultResult<Reply> {
         let group = match self {
+            #[cfg(target_os = "linux")]
+            Self::ApproveSudo(request) => {
+                let payload = request
+                    .payload()
+                    .map_err(|error| VaultError::Protocol(error.to_string()))?;
+                return Ok(Reply::SudoSignature(
+                    service.sign_sudo_request(request.uid, payload)?,
+                ));
+            }
+            #[cfg(target_os = "linux")]
+            Self::EnrollSudo(request) => {
+                return Ok(Reply::SudoSignature(
+                    service.sign_sudo_request(request.uid, request.payload())?,
+                ));
+            }
             Self::State => {
                 let status = service.personal_sync_status()?;
                 let pairing = service.personal_sync_pairing_status()?;

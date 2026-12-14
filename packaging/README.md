@@ -2,7 +2,7 @@
 
 | Command | Builds |
 | --- | --- |
-| `build-unix.sh linux` | Tarball with the binaries and a systemd user unit |
+| `build-unix.sh linux` | Tarball with binaries, systemd units, the sudo PAM module and enrollment policies |
 | `build-unix.sh macos` | The app, signed when `FACTORSEAL_MACOS_DEVELOPMENT_TEAM` is set, and an unsigned `.pkg` |
 | `build-windows.ps1` | ZIP, signed with `-SigningCertificateThumbprint` and `-TimestampUrl` |
 | `build-windows-msix.ps1` | MSIX for the Microsoft Store |
@@ -23,6 +23,41 @@ terminal. On Linux, `factorseal-start` starts the service and asks for the
 password.
 
 The Linux tarball's systemd unit expects the binaries in `/usr/local/bin`.
+
+## Linux sudo approvals
+
+On NixOS use the [module](../docs/nixos.md#sudo-approvals). For other systemd
+distributions, install a matching FactorSeal Desktop build separately.
+Keep an independent administrator session available while changing PAM.
+
+1. Install `lib/security/pam_factorseal.so` and `libexec/factorseal-sudo-enrollment`
+   from the Linux archive under `/usr/local`. Only root should be able to
+   modify these files or their parent directories.
+2. Install the system unit from `share/systemd/system` in `/etc/systemd/system`,
+   the system bus policy from `share/dbus-1/system.d` in `/etc/dbus-1/system.d`,
+   and the action from `share/polkit-1/actions` in the system polkit action
+   directory. Reload systemd and the system D-Bus configuration, then enable
+   and start `factorseal-sudo-enrollment.service`.
+3. Add the following auth rule to the sudo PAM stack before the password
+   prompt. Preserve required policy checks and additional factors before this
+   rule, as success ends the auth stack. Keep account and session rules intact.
+   Apply the same change to `sudo-i` if it has a separate stack.
+
+```pam
+auth [success=done ignore=ignore default=die] /usr/local/lib/security/pam_factorseal.so allow_enrollment
+```
+
+Follow the [Desktop enrollment steps](../docs/usage.md#approve-sudo-on-linux).
+Accounts without a key continue through the existing PAM stack. Enrolled
+accounts require approval from the unlocked vault for fresh authentication.
+
+For administrator-managed keys only, omit step 2 and the `allow_enrollment`
+argument. Verify the vault's `public_signing_key` from `factorseal status`
+and install its hex value on one line in `/etc/factorseal/sudo/<UID>.pub`.
+The key file and its parent directories must be root-owned and unwritable
+by group or other users. To revoke access, remove the managed key and any
+interactive key at `/var/lib/factorseal/sudo/<UID>.pub` and clear cached
+sudo credentials for the account.
 
 ## Microsoft Store
 

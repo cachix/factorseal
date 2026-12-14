@@ -40,6 +40,18 @@ FactorSeal also works as a [SecretSpec](https://secretspec.dev) provider,
 `factorseal://default`. On Linux, Desktop is the system keyring and can keep
 your [Wi-Fi passwords](network-manager.md).
 
+## Approve sudo on Linux
+
+On [NixOS](nixos.md#sudo-approvals), Desktop mode includes sudo enrollment.
+On other distributions, ask an administrator to [install the PAM module and
+enrollment service](../packaging/README.md#linux-sudo-approvals).
+
+Unlock the vault and choose **Settings → Security → Enable sudo approvals**.
+Compare the fingerprint in Settings with the administrator prompt before
+authenticating. After enrollment, check each sudo request in Desktop and
+choose **Approve** or **Deny**. The account password cannot override a denial
+or a locked vault. Only enroll on a desktop session you trust.
+
 ## Troubleshooting
 
 ### "no supported hardware security backend is available"

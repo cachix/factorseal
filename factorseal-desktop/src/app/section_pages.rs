@@ -319,7 +319,20 @@ impl DesktopView {
                 )
                 .into_any_element();
                 self.settings.update(cx, |settings, cx| {
-                    settings.content(browsers, protection, cx)
+                    let content = settings.content(browsers, protection, cx);
+                    #[cfg(target_os = "linux")]
+                    let content = if row == SectionRow::Settings(Section::Security) {
+                        let unlocked =
+                            matches!(self.snapshot, Snapshot::Unsealed { owned: true, .. });
+                        content.children(settings.sudo_enrollment_view(
+                            self.snapshot.metadata(),
+                            unlocked,
+                            cx,
+                        ))
+                    } else {
+                        content
+                    };
+                    content
                 })
             }
             SectionRow::Transfer { .. } => self.render_transfer_detail(false, cx),

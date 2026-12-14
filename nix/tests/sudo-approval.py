@@ -1,0 +1,86 @@
+"""Simulate Desktop as the unprivileged user in the FactorSeal NixOS VM."""
+
+import hashlib
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+
+import dbus
+
+
+NAME = "dev.factorseal.SudoEnrollment"
+service = dbus.Interface(
+    dbus.SystemBus().get_object(NAME, "/dev/factorseal/SudoEnrollment"), NAME
+)
+uid = os.getuid().to_bytes(4, "big")
+sudo = ["sudo", "-k", "-S", "-p", "PASSWORD", "id", "-u"]
+
+
+def sign(key, message):
+    payload = key.with_suffix(".payload")
+    payload.write_bytes(message)
+    return subprocess.check_output(
+        ["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", key, "-in", payload]
+    )
+
+
+def enroll(key, *, listen=True):
+    subprocess.check_call(["openssl", "genpkey", "-algorithm", "ML-DSA-65", "-out", key])
+    public = subprocess.check_output(
+        ["openssl", "pkey", "-in", key, "-pubout", "-outform", "DER"]
+    )[-1952:]
+    fingerprint = hashlib.sha256(public).digest()
+    listener = socket.socket(socket.AF_UNIX)
+    if listen:
+        listener.bind(b"\0factorseal-sudo-v1/1000/" + fingerprint)
+        listener.listen()
+        listener.settimeout(10)
+    challenge = service.BeginEnrollment(dbus.ByteArray(public))
+    proof = sign(key, b"factorseal/sudo-enrollment/v1\0" + uid + bytes(challenge) + fingerprint)
+    service.FinishEnrollment(challenge, dbus.ByteArray(proof))
+    # The privileged service checks the listener before committing the key.
+    with listener.accept()[0] as probe:
+        assert probe.recv(1) == b""
+    return listener
+
+
+def approve(listener, key, *, replace=False):
+    with subprocess.Popen(
+        sudo, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    ) as command:
+        with listener.accept()[0] as client:
+            client.settimeout(10)
+            domain = b"factorseal/sudo-approval/v1\0"
+            header = client.recv(len(domain) + 4 + 32 + 2, socket.MSG_WAITALL)
+            assert header.startswith(domain + uid)
+            size = int.from_bytes(header[-2:], "big")
+            invocation = client.recv(size, socket.MSG_WAITALL)
+            assert b'"id" "-u"' in invocation
+            if replace:
+                enroll(key.with_name("replacement")).close()
+            client.sendall(sign(key, header + invocation))
+        output, error = command.communicate(timeout=15)
+        assert b"PASSWORD" not in error, error
+        if replace:
+            assert command.returncode != 0, "accepted an approval from the replaced key"
+        else:
+            assert command.returncode == 0 and output.strip() == b"0", (output, error)
+
+
+with tempfile.TemporaryDirectory() as work:
+    key = Path(work) / "vault"
+    try:
+        enroll(key, listen=False)
+    except dbus.DBusException as error:
+        assert "unavailable" in str(error), error
+    else:
+        raise AssertionError("enrolled without a listener")
+    assert bytes(service.GetEnrollment()[1]) == b""
+    assert subprocess.check_output(sudo, input=b"vm-password\n").strip() == b"0"
+    with enroll(key) as listener:
+        approve(listener, key)
+        approve(listener, key, replace=True)
+    # Once enrolled, an unavailable listener must never fall back to a password.
+    assert subprocess.run(sudo, input=b"vm-password\n", timeout=15).returncode != 0

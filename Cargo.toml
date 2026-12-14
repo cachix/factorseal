@@ -10,6 +10,7 @@ repository = "https://github.com/cachix/factorseal"
 [workspace]
 members = [
     "crates/hardwareseal",
+    "crates/factorseal-sudo",
     "crates/network-manager-protocol",
     "crates/paste-compat",
     "crates/secret-service-protocol",
@@ -76,7 +77,7 @@ personal-tools = ["personal", "key-protection", "dep:bip39", "dep:data-encoding"
 personal-sync-iroh = ["personal-sync", "dep:iroh", "dep:qrcode", "tokio/net", "tokio/rt-multi-thread", "tokio/io-util"]
 personal-sync-network = ["personal-sync-iroh", "helper-isolation", "dep:image", "dep:reqwest", "dep:rustls", "dep:webpki-roots"]
 helper-isolation = ["vault-client", "dep:ciborium", "dep:seccompiler", "dep:landlock"]
-personal-sync = ["vault-store", "key-protection", "dep:hpke", "dep:aes-gcm-hpke", "dep:tempfile"]
+personal-sync = ["vault-store", "key-protection", "dep:hpke", "dep:aes-gcm-hpke", "dep:tempfile", "dep:factorseal-sudo"]
 transfer = ["personal", "dep:age", "dep:age-core", "dep:credential-exchange-format", "dep:csv", "dep:percent-encoding", "dep:tempfile", "dep:nt-token", "dep:zip"]
 secretspec-provider = [
     "dep:async-trait",
@@ -195,6 +196,7 @@ qrcode = { version = "0.14.1", default-features = false }
 tempfile = "3.20.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+factorseal-sudo = { path = "crates/factorseal-sudo", optional = true }
 seccompiler = { version = "0.5.0", default-features = false, optional = true }
 landlock = { version = "0.4.7", optional = true }
 zbus = { version = "6.2.1", default-features = false, features = ["tokio", "proxy", "service", "object-manager", "tracing"], optional = true }
