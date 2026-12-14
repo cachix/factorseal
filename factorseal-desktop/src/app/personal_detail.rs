@@ -500,16 +500,29 @@ impl DesktopView {
             Self::render_editor_buttons(cx)
         } else {
             item_editor::item_actions().when(self.personal_detail.item.is_some(), |actions| {
-                actions
-                    .child(
-                        button("edit-personal-item")
-                            .icon(Glyph::Pencil)
-                            .label("Edit")
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.begin_edit(EditStart::Top, window, cx);
-                            })),
-                    )
-                    .child(Self::render_personal_more(cx))
+                actions.child(
+                    h_flex()
+                        .items_center()
+                        .rounded_md()
+                        .bg(cx.theme().secondary)
+                        .child(
+                            button("edit-personal-item")
+                                .ghost()
+                                .icon(Glyph::Pencil)
+                                .label("Edit")
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    view.begin_edit(EditStart::Top, window, cx);
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .w_px()
+                                .h_4()
+                                .bg(cx.theme().foreground.opacity(0.16)),
+                        )
+                        .child(Self::render_personal_more(cx)),
+                )
             })
         };
         let mut panel = v_flex()
@@ -1209,6 +1222,7 @@ impl DesktopView {
         button("personal-item-more")
             .ghost()
             .icon(IconName::Ellipsis)
+            .tooltip("More actions")
             .dropdown_menu(move |menu, _, _| {
                 let view = view.clone();
                 menu.item(PopupMenuItem::new("Delete").icon(Glyph::Trash).on_click(

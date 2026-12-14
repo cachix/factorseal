@@ -203,14 +203,14 @@ impl DesktopView {
             } else {
                 let (title, detail) = self.section_row_text(row, cx);
                 item.child(list_icon(row.icon(), current, &theme))
-                    .child(list_row_text(title, detail, &theme))
+                    .child(list_row_text(current, title, detail, &theme))
             };
             list = list.child(
                 item.when(self.shortcuts.compact, |row| {
                     row.child(
                         gpui_component::Icon::new(IconName::ChevronRight)
                             .flex_none()
-                            .text_color(theme.muted_foreground),
+                            .text_color(row_secondary(current, &theme)),
                     )
                 })
                 .when(highlighted == Some(index), |row| {

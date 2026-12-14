@@ -669,7 +669,16 @@ fn personal_item_id(entry: &factorseal::VaultEntryMetadata) -> Option<&str> {
     }
 }
 
+fn row_secondary(selected: bool, theme: &gpui_component::theme::Theme) -> gpui::Hsla {
+    if selected {
+        theme.primary_foreground.opacity(0.82)
+    } else {
+        theme.muted_foreground
+    }
+}
+
 fn list_row_text(
+    selected: bool,
     title: impl Into<gpui::SharedString>,
     detail: Option<&'static str>,
     theme: &gpui_component::theme::Theme,
@@ -688,7 +697,7 @@ fn list_row_text(
             text.child(
                 div()
                     .text_caption()
-                    .text_color(theme.muted_foreground)
+                    .text_color(row_secondary(selected, theme))
                     .truncate()
                     .child(detail),
             )
@@ -713,7 +722,8 @@ fn list_icon(icon: NavigationIcon, selected: bool, theme: &gpui_component::theme
     icon_tile(2., theme)
         .text_color(theme.foreground)
         .when(selected, |tile| {
-            tile.bg(theme.primary).text_color(theme.primary_foreground)
+            tile.bg(theme.primary_foreground.opacity(0.14))
+                .text_color(theme.primary_foreground)
         })
         .child(icon.render(selected))
 }
@@ -1006,13 +1016,26 @@ fn search_result_entries<'a>(
         .collect()
 }
 
-fn highlighted_text(text: String, query: &str, theme: &gpui_component::theme::Theme) -> StyledText {
+fn highlighted_text(
+    text: String,
+    query: &str,
+    selected: bool,
+    theme: &gpui_component::theme::Theme,
+) -> StyledText {
     let highlights = search_match_range(&text, query).map(|range| {
         (
             range,
             HighlightStyle {
-                color: Some(theme.background),
-                background_color: Some(theme.foreground),
+                color: Some(if selected {
+                    theme.primary
+                } else {
+                    theme.background
+                }),
+                background_color: Some(if selected {
+                    theme.primary_foreground
+                } else {
+                    theme.foreground
+                }),
                 ..HighlightStyle::default()
             },
         )
@@ -3538,7 +3561,7 @@ impl DesktopView {
                                 title.child(
                                     gpui_component::Icon::new(IconName::StarFill)
                                         .flex_none()
-                                        .text_color(theme.muted_foreground),
+                                        .text_color(row_secondary(selected, &theme)),
                                 )
                             })
                             .child(
@@ -3546,15 +3569,15 @@ impl DesktopView {
                                     .min_w_0()
                                     .font_semibold()
                                     .truncate()
-                                    .child(highlighted_text(label, query, &theme)),
+                                    .child(highlighted_text(label, query, selected, &theme)),
                             ),
                     )
                     .child(
                         div()
                             .text_caption()
-                            .text_color(theme.muted_foreground)
+                            .text_color(row_secondary(selected, &theme))
                             .truncate()
-                            .child(highlighted_text(detail, query, &theme)),
+                            .child(highlighted_text(detail, query, selected, &theme)),
                     ),
             )
             .on_click(cx.listener(move |view, _, _, cx| {

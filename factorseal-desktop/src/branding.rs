@@ -284,7 +284,7 @@ mod tests {
     use gpui_component::theme::ThemeMode;
 
     #[test]
-    fn default_surfaces_and_controls_are_neutral() {
+    fn default_controls_stay_neutral_with_a_cool_panel_tint() {
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             let mut theme = Theme {
                 mode,
@@ -295,9 +295,7 @@ mod tests {
                 theme.background,
                 theme.foreground,
                 theme.popover,
-                theme.sidebar,
                 theme.border,
-                theme.muted,
                 theme.muted_foreground,
                 theme.secondary,
                 theme.secondary_hover,
@@ -314,6 +312,11 @@ mod tests {
                 let rgb = gpui::hsla_to_rgba(color).color;
                 assert_eq!(rgb.red, rgb.green);
                 assert_eq!(rgb.green, rgb.blue);
+            }
+            for panel in [theme.sidebar, theme.muted] {
+                let rgb = gpui::hsla_to_rgba(panel).color;
+                assert!(rgb.blue >= rgb.green && rgb.green >= rgb.red);
+                assert!(rgb.blue - rgb.red <= 7. / 255.);
             }
             for text in [theme.foreground, theme.muted_foreground] {
                 for surface in [

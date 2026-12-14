@@ -72,7 +72,20 @@ impl DesktopView {
                 row.hover(|style| style.bg(theme.list_hover))
             })
             .tab_stop(false)
-            .when(selected, |row| row.bg(theme.list_active))
+            .when(selected, |row| {
+                let fill = if crate::appearance::current(cx).theme
+                    == crate::appearance::Choice::FactorSeal
+                {
+                    if theme.is_dark() {
+                        gpui::white()
+                    } else {
+                        gpui::black()
+                    }
+                } else {
+                    theme.primary
+                };
+                row.bg(fill).text_color(theme.primary_foreground)
+            })
     }
 
     pub(super) fn render_sidebar_brand(cx: &mut Context<Self>) -> impl IntoElement {
@@ -247,7 +260,7 @@ impl DesktopView {
             .trigger(
                 button("new-personal-secret")
                     .flex_none()
-                    .primary()
+                    .ghost()
                     .icon(IconName::Plus)
                     .tooltip("New item"),
             )
@@ -354,7 +367,12 @@ impl DesktopView {
                                     .text_caption()
                                     .font_semibold()
                                     .text_color(theme.muted_foreground)
-                                    .child(highlighted_text((*title).to_owned(), &query, &theme)),
+                                    .child(highlighted_text(
+                                        (*title).to_owned(),
+                                        &query,
+                                        false,
+                                        &theme,
+                                    )),
                             )
                         })
                         .child(row),

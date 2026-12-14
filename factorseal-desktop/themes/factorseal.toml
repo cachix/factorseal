@@ -10,7 +10,7 @@ shadow = false
 [dark]
 canvas = 0x151515
 surface = 0x1c1c1c
-raised = 0x202020
+raised = 0x202125
 ink = 0xfafafa
 quiet = 0xbcbcbc
 border = 0x373737
@@ -26,7 +26,7 @@ primary_active = 0xcccccc
 [light]
 canvas = 0xfafafa
 surface = 0xffffff
-raised = 0xf3f3f3
+raised = 0xf1f3f7
 ink = 0x151515
 quiet = 0x606060
 border = 0xdedede
