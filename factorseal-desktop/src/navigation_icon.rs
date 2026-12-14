@@ -39,6 +39,7 @@ navigation_icons! {
     Folder => IconName::Folder, "folder";
     Memory => IconName::MemoryStick, "memory";
     Globe => IconName::Globe, "globe";
+    Wifi => Glyph::Wifi, "wifi";
     Key => Glyph::Key, "key";
     Dashboard => IconName::LayoutDashboard, "dashboard";
     Inbox => IconName::Inbox, "inbox";

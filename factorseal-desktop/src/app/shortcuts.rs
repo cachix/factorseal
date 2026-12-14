@@ -29,6 +29,7 @@ actions!(
     factorseal_desktop,
     [
         OpenPalette,
+        ToggleSidebar,
         SelectNext,
         SelectPrevious,
         OpenSelected,
@@ -49,7 +50,7 @@ const ACTIONS_SECTION: usize = 0;
 const PAGES_SECTION: usize = 1;
 const ITEMS_SECTION: usize = 2;
 
-const PALETTE_ACTIONS: [Shortcut; 12] = [
+const PALETTE_ACTIONS: [Shortcut; 13] = [
     Shortcut::NewLogin,
     Shortcut::EditItem,
     Shortcut::SaveItem,
@@ -59,6 +60,7 @@ const PALETTE_ACTIONS: [Shortcut; 12] = [
     Shortcut::Undo,
     Shortcut::Redo,
     Shortcut::FocusSearch,
+    Shortcut::ToggleSidebar,
     Shortcut::OpenSettings,
     Shortcut::ShowShortcuts,
     Shortcut::SealVault,
@@ -67,6 +69,7 @@ const PALETTE_ACTIONS: [Shortcut; 12] = [
 fn shortcut_icon(shortcut: Shortcut) -> gpui_component::Icon {
     match shortcut {
         Shortcut::NewLogin => IconName::Plus.into(),
+        Shortcut::ToggleSidebar => IconName::PanelLeft.into(),
         Shortcut::EditItem => Glyph::Pencil.into(),
         Shortcut::SaveItem => IconName::Check.into(),
         Shortcut::CopyPassword | Shortcut::CopyUsername => IconName::Copy.into(),
@@ -194,6 +197,7 @@ fn shortcut_action(shortcut: Shortcut) -> Box<dyn gpui::Action> {
     match shortcut {
         Shortcut::OpenPalette => Box::new(OpenPalette),
         Shortcut::FocusSearch => Box::new(FocusSearch),
+        Shortcut::ToggleSidebar => Box::new(ToggleSidebar),
         Shortcut::NewLogin => Box::new(NewLogin),
         Shortcut::EditItem => Box::new(EditItem),
         Shortcut::SaveItem => Box::new(SaveItem),
@@ -211,6 +215,11 @@ fn shortcut_action(shortcut: Shortcut) -> Box<dyn gpui::Action> {
 fn shortcut_bindings(shortcut: Shortcut, keys: &str) -> Vec<KeyBinding> {
     match shortcut {
         Shortcut::OpenPalette => vec![KeyBinding::new(keys, OpenPalette, Some(CONTEXT))],
+        Shortcut::ToggleSidebar => vec![KeyBinding::new(
+            keys,
+            ToggleSidebar,
+            Some(OUTSIDE_TEXT_CONTEXT),
+        )],
         Shortcut::FocusSearch => vec![
             KeyBinding::new(keys, FocusSearch, None),
             KeyBinding::new(keys, FocusSearch, Some("Input")),
@@ -616,6 +625,9 @@ impl DesktopView {
             .capture_action(cx.listener(Self::paste_qr_action))
             .on_action(cx.listener(Self::paste_qr_code))
             .on_action(cx.listener(Self::open_palette))
+            .on_action(
+                cx.listener(|view, _: &ToggleSidebar, window, cx| view.toggle_sidebar(window, cx)),
+            )
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::open_selected))
@@ -825,6 +837,7 @@ impl DesktopView {
                 if is_personal_secret(entry));
         match shortcut {
             Shortcut::EditItem => viewing,
+            Shortcut::ToggleSidebar => !self.panes.single(),
             Shortcut::CopyPassword => viewing && self.copy_index(CopyTarget::Password).is_some(),
             Shortcut::CopyUsername => viewing && self.copy_index(CopyTarget::Username).is_some(),
             Shortcut::SaveItem => self.item_editor.is_some(),

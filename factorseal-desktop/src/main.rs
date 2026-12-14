@@ -185,6 +185,9 @@ impl AssetSource for Assets {
             branding::UPLOAD_ASSET => Ok(Some(Cow::Borrowed(include_bytes!(
                 "../../assets/logo/factorseal-upload.svg"
             )))),
+            branding::WIFI_ASSET => Ok(Some(Cow::Borrowed(include_bytes!(
+                "../../assets/logo/factorseal-wifi.svg"
+            )))),
             branding::KEY_ASSET => Ok(Some(Cow::Borrowed(include_bytes!(
                 "../../assets/logo/factorseal-key.svg"
             )))),
@@ -255,6 +258,7 @@ impl AssetSource for Assets {
                 branding::LOCK_ASSET.into(),
                 branding::DOWNLOAD_ASSET.into(),
                 branding::UPLOAD_ASSET.into(),
+                branding::WIFI_ASSET.into(),
                 branding::KEY_ASSET.into(),
                 branding::CARD_ASSET.into(),
                 branding::REFRESH_ASSET.into(),

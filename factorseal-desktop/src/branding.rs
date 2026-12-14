@@ -11,6 +11,7 @@ pub(crate) const BUG_ASSET: &str = "factorseal-bug.svg";
 pub(crate) const LOCK_ASSET: &str = "factorseal-lock.svg";
 pub(crate) const DOWNLOAD_ASSET: &str = "factorseal-download.svg";
 pub(crate) const UPLOAD_ASSET: &str = "factorseal-upload.svg";
+pub(crate) const WIFI_ASSET: &str = "factorseal-wifi.svg";
 pub(crate) const KEY_ASSET: &str = "factorseal-key.svg";
 pub(crate) const CARD_ASSET: &str = "factorseal-card.svg";
 pub(crate) const REFRESH_ASSET: &str = "factorseal-refresh.svg";
@@ -80,6 +81,7 @@ pub(crate) enum Glyph {
     Download,
     Upload,
     Key,
+    Wifi,
     Card,
     Refresh,
     Transfer,
@@ -105,6 +107,7 @@ impl IconNamed for Glyph {
             Self::Download => DOWNLOAD_ASSET,
             Self::Upload => UPLOAD_ASSET,
             Self::Key => KEY_ASSET,
+            Self::Wifi => WIFI_ASSET,
             Self::Card => CARD_ASSET,
             Self::Refresh => REFRESH_ASSET,
             Self::Transfer => TRANSFER_ASSET,
@@ -284,7 +287,7 @@ mod tests {
     use gpui_component::theme::ThemeMode;
 
     #[test]
-    fn default_controls_stay_neutral_with_a_cool_panel_tint() {
+    fn paper_surfaces_stay_subtle_and_text_stays_readable() {
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             let mut theme = Theme {
                 mode,
@@ -310,13 +313,15 @@ mod tests {
                 theme.ring,
             ] {
                 let rgb = gpui::hsla_to_rgba(color).color;
-                assert_eq!(rgb.red, rgb.green);
-                assert_eq!(rgb.green, rgb.blue);
+                assert!((rgb.red - rgb.blue).abs() <= 14. / 255.);
+                assert!(
+                    rgb.red + f32::EPSILON >= rgb.green && rgb.green + f32::EPSILON >= rgb.blue
+                );
             }
             for panel in [theme.sidebar, theme.muted] {
                 let rgb = gpui::hsla_to_rgba(panel).color;
-                assert!(rgb.blue >= rgb.green && rgb.green >= rgb.red);
-                assert!(rgb.blue - rgb.red <= 7. / 255.);
+                assert!(rgb.red >= rgb.green && rgb.green >= rgb.blue);
+                assert!(rgb.red - rgb.blue <= 11. / 255.);
             }
             for text in [theme.foreground, theme.muted_foreground] {
                 for surface in [
@@ -334,8 +339,8 @@ mod tests {
     #[test]
     fn embedded_palette_preserves_brand_colors_and_system_typography() {
         for (mode, background, foreground, hover) in [
-            (ThemeMode::Light, 0x00fa_fafa, 0x0015_1515, 0x0030_3030),
-            (ThemeMode::Dark, 0x0015_1515, 0x00fa_fafa, 0x00e6_e6e6),
+            (ThemeMode::Light, 0x00f8_f5ee, 0x0015_1515, 0x0030_3030),
+            (ThemeMode::Dark, 0x0015_1515, 0x00fa_f8f4, 0x00e6_e6e6),
         ] {
             let mut theme = Theme {
                 mode,

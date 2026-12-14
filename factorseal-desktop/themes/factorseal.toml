@@ -9,14 +9,14 @@ shadow = false
 
 [dark]
 canvas = 0x151515
-surface = 0x1c1c1c
-raised = 0x202125
-ink = 0xfafafa
-quiet = 0xbcbcbc
-border = 0x373737
-secondary = 0x2a2a2a
-secondary_hover = 0x333333
-selection = 0x393939
+surface = 0x1d1d1c
+raised = 0x242422
+ink = 0xfaf8f4
+quiet = 0xbcbab5
+border = 0x3b3a37
+secondary = 0x2b2b29
+secondary_hover = 0x343432
+selection = 0x3a3937
 success = 0x81c995
 danger = 0xf28b82
 warning = 0xd8d8d8
@@ -24,15 +24,15 @@ primary_hover = 0xe6e6e6
 primary_active = 0xcccccc
 
 [light]
-canvas = 0xfafafa
-surface = 0xffffff
-raised = 0xf1f3f7
+canvas = 0xf8f5ee
+surface = 0xfffefa
+raised = 0xf1eee7
 ink = 0x151515
-quiet = 0x606060
-border = 0xdedede
-secondary = 0xededed
-secondary_hover = 0xe4e4e4
-selection = 0xe5e5e5
+quiet = 0x635f59
+border = 0xe0dcd3
+secondary = 0xefede7
+secondary_hover = 0xe7e4dd
+selection = 0xe6e4df
 success = 0x2f6b4f
 danger = 0xa33d32
 warning = 0x494949

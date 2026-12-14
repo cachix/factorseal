@@ -1213,7 +1213,7 @@ pub(super) fn item_header() -> Div {
 pub(super) fn item_title() -> Div {
     v_flex()
         .flex_grow(1.)
-        .flex_basis(rems(8.))
+        .flex_basis(rems(6.5))
         .min_w_0()
         .gap_1()
 }
@@ -1221,7 +1221,7 @@ pub(super) fn item_title() -> Div {
 pub(super) fn item_actions() -> Div {
     h_flex()
         .flex_none()
-        .min_w(rems(11.5))
+        .min_w(rems(7.5))
         .ml_auto()
         .justify_end()
         .gap_2()

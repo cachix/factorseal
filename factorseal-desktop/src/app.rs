@@ -15,6 +15,7 @@ mod import_review;
 mod item_editor;
 #[cfg(target_os = "linux")]
 mod niri;
+mod panes;
 mod personal_actions;
 mod personal_detail;
 mod personal_history;
@@ -894,7 +895,7 @@ fn sidebar_category_icon(kind: factorseal::DocumentKind) -> NavigationIcon {
     match kind {
         factorseal::DocumentKind::SecretSpecProject => NavigationIcon::Folder,
         factorseal::DocumentKind::SecretSpecProviderCache => NavigationIcon::Memory,
-        factorseal::DocumentKind::NetworkManagerWifi => NavigationIcon::Globe,
+        factorseal::DocumentKind::NetworkManagerWifi => NavigationIcon::Wifi,
         factorseal::DocumentKind::LinuxSecretService => NavigationIcon::Key,
         factorseal::DocumentKind::LocalKeyring => NavigationIcon::Dashboard,
         _ => NavigationIcon::Inbox,
@@ -1508,6 +1509,7 @@ struct DesktopView {
     unseal_motion: Option<UnsealMotion>,
     selected_vault_item: Option<VaultSelection>,
     open_item_before_seal: Option<String>,
+    panes: panes::Layout,
     vault_sidebar_scroll: ScrollHandle,
     personal_panel: PersonalPanel,
     personal_detail: personal_detail::PersonalDetail,
@@ -1929,6 +1931,7 @@ impl DesktopView {
             unseal_motion: None,
             selected_vault_item: None,
             open_item_before_seal,
+            panes: panes::Layout::default(),
             vault_sidebar_scroll: ScrollHandle::new(),
             personal_panel: PersonalPanel::Overview,
             personal_detail: personal_detail::PersonalDetail::default(),
@@ -2279,7 +2282,12 @@ impl DesktopView {
         self.settings_open = false;
         let search = match &self.import_review {
             Some(review) if review.has_search() => &self.import_search,
-            _ => &self.vault_search,
+            _ => {
+                if self.panes.collapsed() {
+                    self.toggle_sidebar(window, cx);
+                }
+                &self.vault_search
+            }
         };
         search.update(cx, |search, cx| {
             search.focus(window, cx);
@@ -3122,14 +3130,19 @@ impl DesktopView {
             && self.current_list().as_ref() == Some(&category_selection);
         let integration_error = kind == factorseal::DocumentKind::LinuxSecretService
             && contents.secret_service_error.is_some();
-        sidebar_item(("vault-category", category_index), category_selected, cx)
-            .child(
-                sidebar_label(sidebar_category_icon(kind), title, category_selected)
-                    .when(integration_error && !category_selected, |element| {
-                        element.text_color(theme.danger)
-                    }),
-            )
-            .child(
+        let rail = self.panes.collapsed();
+        Self::navigation_label(
+            sidebar_item(("vault-category", category_index), category_selected, cx),
+            rail,
+            sidebar_category_icon(kind),
+            title,
+            category_selected,
+        )
+        .when(integration_error && !category_selected, |row| {
+            row.text_color(theme.danger)
+        })
+        .when(!rail, |row| {
+            row.child(
                 div()
                     .min_w(rems(24. / 16.))
                     .px_2()
@@ -3151,10 +3164,11 @@ impl DesktopView {
                     })
                     .child(category_badge(integration_error, entry_count)),
             )
-            .on_click(cx.listener(move |view, _, window, cx| {
-                view.select_vault_item(category_selection.clone(), cx);
-                view.clear_vault_search(window, cx);
-            }))
+        })
+        .on_click(cx.listener(move |view, _, window, cx| {
+            view.select_vault_item(category_selection.clone(), cx);
+            view.clear_vault_search(window, cx);
+        }))
     }
 
     fn render_personal_secrets_sidebar(
@@ -3170,40 +3184,40 @@ impl DesktopView {
         let theme = cx.theme().clone();
         let selected = !self.showing_search_results(cx)
             && self.current_list() == Some(VaultSelection::PersonalSecrets);
-        v_flex()
-            .gap_1()
-            .child(
-                sidebar_item("personal-secrets-category", selected, cx)
-                    .child(sidebar_label(
-                        NavigationIcon::User,
-                        "Personal secrets",
-                        selected,
-                    ))
-                    .child(
-                        div()
-                            .min_w(rems(24. / 16.))
-                            .px_2()
-                            .py(rems(2. / 16.))
-                            .rounded_full()
-                            .bg(if selected {
-                                theme.primary_foreground.opacity(0.16)
-                            } else {
-                                theme.background.opacity(0.65)
-                            })
-                            .text_body()
-                            .text_color(if selected {
-                                theme.primary_foreground
-                            } else {
-                                theme.muted_foreground
-                            })
-                            .child(entry_count.to_string()),
-                    )
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.show_personal_panel(PersonalPanel::Overview, cx);
-                        view.clear_vault_search(window, cx);
-                    })),
+        let rail = self.panes.collapsed();
+        Self::navigation_label(
+            sidebar_item("personal-secrets-category", selected, cx),
+            rail,
+            NavigationIcon::User,
+            "Personal secrets",
+            selected,
+        )
+        .when(!rail, |row| {
+            row.child(
+                div()
+                    .min_w(rems(24. / 16.))
+                    .px_2()
+                    .py(rems(2. / 16.))
+                    .rounded_full()
+                    .bg(if selected {
+                        theme.primary_foreground.opacity(0.16)
+                    } else {
+                        theme.background.opacity(0.65)
+                    })
+                    .text_body()
+                    .text_color(if selected {
+                        theme.primary_foreground
+                    } else {
+                        theme.muted_foreground
+                    })
+                    .child(entry_count.to_string()),
             )
-            .into_any_element()
+        })
+        .on_click(cx.listener(|view, _, window, cx| {
+            view.show_personal_panel(PersonalPanel::Overview, cx);
+            view.clear_vault_search(window, cx);
+        }))
+        .into_any_element()
     }
 
     fn render_system_integrations(&self, contents: &VaultContents, cx: &mut Context<Self>) -> Div {
@@ -3215,17 +3229,19 @@ impl DesktopView {
                     .id("system-integrations-toggle")
                     .w_full()
                     .items_center()
-                    .justify_between()
+                    .gap_2()
+                    .h_8()
+                    .flex_none()
                     .px_3()
-                    .mt_2()
-                    .mb_1()
+                    .rounded_lg()
                     .quiet_text_control(cx)
                     .text_caption()
                     .font_semibold()
                     .text_color(theme.muted_foreground)
-                    .child("System integrations")
                     .child(gpui::AnimationExt::with_animation(
-                        gpui_component::Icon::new(IconName::ChevronRight).small(),
+                        gpui_component::Icon::new(IconName::ChevronRight)
+                            .size_4()
+                            .flex_none(),
                         ("system-integrations-chevron", u64::from(expanded)),
                         gpui::Animation::new(std::time::Duration::from_millis(160))
                             .with_easing(gpui_component::animation::ease_out_cubic),
@@ -3234,6 +3250,16 @@ impl DesktopView {
                             icon.rotate(gpui::radians(std::f32::consts::FRAC_PI_2 * turn))
                         },
                     ))
+                    .role(gpui::Role::Button)
+                    .aria_label("System integrations")
+                    .when(!self.panes.collapsed(), |row| {
+                        row.child(div().truncate().child("System integrations"))
+                    })
+                    .when(self.panes.collapsed(), |row| {
+                        row.tooltip(|window, cx| {
+                            Tooltip::new("System integrations").build(window, cx)
+                        })
+                    })
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.toggle_system_integrations(cx);
                     })),
@@ -3305,7 +3331,7 @@ impl DesktopView {
                 "vault-search-field",
                 Input::new(&self.vault_search)
                     .bg(theming::input_background(cx))
-                    .prefix(search_icon(theme.muted_foreground))
+                    .prefix(div().ml_0p5().child(search_icon(theme.muted_foreground)))
                     .when(has_query, |input| {
                         input.suffix(
                             div()
@@ -3333,32 +3359,45 @@ impl DesktopView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let group_label = |label: &'static str| {
-            div()
-                .px_3()
-                .mt_2()
-                .mb_1()
-                .text_caption()
-                .font_semibold()
-                .text_color(theme.muted_foreground)
-                .child(label)
-        };
+        let rail = self.panes.collapsed();
+        let group_label = h_flex()
+            .items_center()
+            .h_4()
+            .flex_none()
+            .when(rail, |row| {
+                row.child(
+                    div()
+                        .ml_2()
+                        .w_6()
+                        .h(px(1.))
+                        .bg(theme.muted_foreground.opacity(0.35)),
+                )
+            })
+            .when(!rail, |row| {
+                row.px_3()
+                    .text_caption()
+                    .font_semibold()
+                    .text_color(theme.muted_foreground)
+                    .child("SecretSpec")
+            });
         v_flex()
             .id("vault-sidebar")
             .key_context(shortcuts::SIDEBAR_CONTEXT)
-            .map(|sidebar| {
-                if full_width {
-                    sidebar.flex_1().min_w_0()
-                } else {
-                    sidebar.w(rems(232. / 16.)).flex_none().border_r_1()
-                }
-            })
+            .w_full()
             .h_full()
-            .gap_3()
+            .gap_2()
             .bg(theme.sidebar)
             .border_color(theme.sidebar_border)
-            .child(Self::render_sidebar_brand(cx))
-            .child(self.render_vault_search(cx).px_3())
+            .when(rail, |sidebar| {
+                sidebar
+                    .child(div().px_3().pt_5().flex_none().child(Self::rail_logo(cx)))
+                    .child(Self::rail_search(cx))
+            })
+            .when(!rail, |sidebar| {
+                sidebar
+                    .child(Self::render_sidebar_brand(full_width, cx))
+                    .child(self.render_vault_search(cx).px_3())
+            })
             .child(
                 div()
                     .flex_1()
@@ -3372,13 +3411,13 @@ impl DesktopView {
                             .overflow_y_scroll()
                             .child(
                                 v_flex()
-                                    .gap_3()
+                                    .gap_2()
                                     .px_3()
                                     .child(self.render_personal_secrets_sidebar(contents, cx))
                                     .child(
                                         v_flex()
                                             .gap_1()
-                                            .child(group_label("SecretSpec"))
+                                            .child(group_label)
                                             .child(self.render_sidebar_section(
                                                 contents,
                                                 factorseal::DocumentKind::SecretSpecProject,
@@ -3399,7 +3438,7 @@ impl DesktopView {
                     )
                     .vertical_scrollbar(&self.vault_sidebar_scroll),
             )
-            .child(self.render_sidebar_nav(cx))
+            .child(self.render_sidebar_nav(rail, cx))
             .child(self.render_sidebar_footer(cx))
     }
 
@@ -4385,8 +4424,9 @@ impl Render for DesktopView {
         }
         let theme = cx.theme().clone();
         let scale = crate::appearance::scale(cx);
-        let compact = window.viewport_size().width < px(960.) * scale;
-        let single_pane = window.viewport_size().width < px(720.) * scale;
+        self.panes.fit(window, cx);
+        let compact = self.panes.compact();
+        let single_pane = self.panes.single();
         self.shortcuts.compact = compact;
         self.shortcuts.narrow = window.viewport_size().width < px(1200.) * scale;
         self.shortcuts.list_focused = self.shortcuts.list.is_focused(window);

@@ -88,28 +88,39 @@ impl DesktopView {
             })
     }
 
-    pub(super) fn render_sidebar_brand(cx: &mut Context<Self>) -> impl IntoElement {
-        let foreground = cx.theme().foreground;
-        div().flex_none().px_3().pt_5().child(
-            breadcrumb::crumb_link("vault-home", "Back to your vault", cx)
-                .h_flex()
-                .w_full()
-                .mx_0()
-                .px_0()
-                .items_center()
-                .gap_1()
-                .child(
-                    div()
-                        .flex_none()
-                        .ml(rems(-0.325))
-                        .child(brand_mark(52., foreground)),
-                )
-                .child(brand_wordmark(cx).text_heading())
-                .on_click(cx.listener(|view, _, _, cx| view.show_vault_browser(cx))),
-        )
+    pub(super) fn render_sidebar_brand(
+        full_width: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        h_flex()
+            .flex_none()
+            .px_3()
+            .pt_5()
+            .items_center()
+            .child(
+                breadcrumb::crumb_link("vault-home", "Back to your vault", cx)
+                    .h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .mx_0()
+                    .px_0()
+                    .items_center()
+                    .gap_1()
+                    .child(Self::sidebar_mark(cx))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_heading()
+                            .font_semibold()
+                            .child("FactorSeal"),
+                    )
+                    .on_click(cx.listener(|view, _, _, cx| view.show_vault_browser(cx))),
+            )
+            .when(!full_width, |row| row.child(Self::sidebar_toggle(cx)))
     }
 
-    pub(super) fn render_sidebar_nav(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_sidebar_nav(&self, rail: bool, cx: &mut Context<Self>) -> Div {
         let muted = cx.theme().muted_foreground;
         let selected = |selection: &VaultSelection| {
             !self.settings_open && self.selected_vault_item.as_ref() == Some(selection)
@@ -126,7 +137,7 @@ impl DesktopView {
             let current = selected(&selection);
             sidebar_item(id, current, cx)
                 .when(disabled, |item| item.text_color(muted))
-                .child(sidebar_label(icon, name, current))
+                .map(|row| Self::navigation_label(row, rail, icon, name, current))
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.select_vault_item(selection.clone(), cx);
                 }))
@@ -161,11 +172,15 @@ impl DesktopView {
             ))
             .child(
                 sidebar_item("open-settings", self.settings_open, cx)
-                    .child(sidebar_label(
-                        NavigationIcon::Settings,
-                        "Settings",
-                        self.settings_open,
-                    ))
+                    .map(|row| {
+                        Self::navigation_label(
+                            row,
+                            rail,
+                            NavigationIcon::Settings,
+                            "Settings",
+                            self.settings_open,
+                        )
+                    })
                     .on_click(cx.listener(|view, _, _, cx| view.open_settings(cx))),
             )
     }
@@ -183,42 +198,49 @@ impl DesktopView {
         let theme = cx.theme().clone();
         let tooltip =
             format!("Idle deadline: {idle_deadline}\nAbsolute deadline: {absolute_deadline}");
+        let rail = self.panes.collapsed();
         h_flex()
             .flex_none()
             .items_center()
             .justify_between()
-            .gap_2()
             .mx_3()
-            .px_3()
-            .py_3()
+            .h(rems(49. / 16.))
             .border_t_1()
             .border_color(theme.sidebar_border)
             .child(
                 h_flex()
-                    .id("unsealed-status")
-                    .min_w_0()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(rems(8. / 16.))
-                            .h(rems(8. / 16.))
-                            .rounded_full()
-                            .bg(theme.success),
-                    )
-                    .child(div().min_w_0().truncate().child("Unsealed"))
-                    .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
-            )
-            .child(
-                button("seal-vault")
+                    .id("seal-vault")
+                    .role(gpui::Role::Button)
+                    .aria_label("Seal vault")
                     .flex_none()
-                    .small()
-                    .icon(Glyph::Lock)
-                    .label("Seal")
-                    .disabled(!*owned)
-                    .on_click(cx.listener(|view, _, _, cx| view.seal(cx))),
+                    .h_9()
+                    .px_3()
+                    .gap_2()
+                    .items_center()
+                    .rounded_lg()
+                    .when(*owned, |button| {
+                        button
+                            .fill_control(false, cx)
+                            .on_click(cx.listener(|view, _, _, cx| view.seal(cx)))
+                    })
+                    .when(!*owned, |button| button.opacity(0.5))
+                    .child(NavigationIcon::Lock.render(false))
+                    .when(!rail, |button| button.child("Seal"))
+                    .tooltip(|window, cx| Tooltip::new("Seal vault").build(window, cx)),
             )
+            .when(!rail, |bar| {
+                bar.child(
+                    h_flex()
+                        .id("unsealed-status")
+                        .pr_3()
+                        .min_w_0()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_none().size_2().rounded_full().bg(theme.success))
+                        .child(div().min_w_0().truncate().child("Unsealed"))
+                        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
+                )
+            })
     }
 
     fn render_list_header(
@@ -442,7 +464,6 @@ impl DesktopView {
         if self.on_section_page() {
             return self.render_section_layout(compact, cx);
         }
-        let theme = cx.theme().clone();
         if self.showing_search_results(cx) {
             return if compact && self.shows_single_item() {
                 self.render_detail_pane(contents, cx)
@@ -459,12 +480,7 @@ impl DesktopView {
                     .min_w_0()
                     .h_full()
                     .child(
-                        div()
-                            .w(rems(280. / 16.))
-                            .flex_none()
-                            .h_full()
-                            .border_r_1()
-                            .border_color(theme.border)
+                        self.list_pane(cx)
                             .child(self.render_search_results(contents, cx)),
                     )
                     .child(self.render_detail_pane(contents, cx))
@@ -486,20 +502,14 @@ impl DesktopView {
                 .min_w_0()
                 .h_full()
                 .child(
-                    div()
-                        .w(rems(280. / 16.))
-                        .flex_none()
-                        .h_full()
-                        .border_r_1()
-                        .border_color(theme.border)
-                        .child(
-                            v_flex()
-                                .size_full()
-                                .child(self.render_list_header(&list, contents, cx))
-                                .child(div().flex_1().min_h_0().child(
-                                    self.scroll_list(self.render_list_rows(&list, contents, cx)),
-                                )),
-                        ),
+                    self.list_pane(cx).child(
+                        v_flex()
+                            .size_full()
+                            .child(self.render_list_header(&list, contents, cx))
+                            .child(div().flex_1().min_h_0().child(
+                                self.scroll_list(self.render_list_rows(&list, contents, cx)),
+                            )),
+                    ),
                 )
                 .child(self.render_detail_pane(contents, cx)),
         }
@@ -549,7 +559,7 @@ impl DesktopView {
         let vault = h_flex()
             .size_full()
             .when(panes != VaultPanes::Main, |vault| {
-                vault.child(self.render_vault_sidebar(contents, panes == VaultPanes::Sidebar, cx))
+                vault.child(self.sidebar_pane(contents, panes == VaultPanes::Sidebar, cx))
             })
             .when(panes != VaultPanes::Sidebar, |vault| {
                 let page = v_flex()
@@ -594,8 +604,9 @@ impl DesktopView {
                         .child(page),
                 )
             });
-        vault.relative().when(self.qr_target().is_some(), |vault| {
-            vault.child(Self::qr_drop_zone(cx))
-        })
+        self.track_resize(vault.relative(), cx)
+            .when(self.qr_target().is_some(), |vault| {
+                vault.child(Self::qr_drop_zone(cx))
+            })
     }
 }

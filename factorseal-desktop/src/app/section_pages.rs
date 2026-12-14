@@ -409,7 +409,6 @@ impl DesktopView {
                 .h_full()
                 .child(self.scroll_detail(state));
         }
-        let theme = cx.theme().clone();
         if compact {
             let page = if self.section_opened {
                 self.render_section_detail(cx)
@@ -422,15 +421,7 @@ impl DesktopView {
             .flex_1()
             .min_w_0()
             .h_full()
-            .child(
-                div()
-                    .w(rems(280. / 16.))
-                    .flex_none()
-                    .h_full()
-                    .border_r_1()
-                    .border_color(theme.border)
-                    .child(self.render_section_list(cx)),
-            )
+            .child(self.list_pane(cx).child(self.render_section_list(cx)))
             .child(
                 div()
                     .flex_1()

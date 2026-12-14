@@ -876,6 +876,7 @@ mod tests {
             idle_seconds: 60,
             maximum_seconds: 900,
             generator,
+            panes: crate::settings::PaneSizes::default(),
             window: None,
             page: None,
             shortcuts: std::collections::BTreeMap::from([("undo".to_owned(), "alt-u".to_owned())]),
