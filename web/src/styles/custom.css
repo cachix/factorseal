@@ -23,19 +23,19 @@
 }
 
 :root {
-  --fs-canvas: #f7f3ea;
-  --fs-surface: #fffcf6;
-  --fs-raised: #efeae1;
+  --fs-canvas: #fafafa;
+  --fs-surface: #ffffff;
+  --fs-raised: #f3f3f3;
   --fs-ink: #151515;
-  --fs-quiet: #68635b;
-  --fs-border: #d9d2c7;
-  --fs-secondary: #e9e3d9;
-  --fs-secondary-hover: #ddd6ca;
-  --fs-selection: #d7d0c5;
+  --fs-quiet: #606060;
+  --fs-border: #dedede;
+  --fs-secondary: #ededed;
+  --fs-secondary-hover: #e4e4e4;
+  --fs-selection: #e5e5e5;
   --fs-success: #2f6b4f;
   --fs-danger: #a33d32;
-  --fs-warning: #714681;
-  --fs-primary-hover: #2b2b29;
+  --fs-warning: #494949;
+  --fs-primary-hover: #303030;
   --fs-primary-active: #000000;
   --sl-font: 'IBM Plex Sans', system-ui, sans-serif;
   --sl-font-mono: 'IBM Plex Mono', ui-monospace, monospace;
@@ -60,39 +60,39 @@
 
 :root[data-theme='light'] {
   --sl-color-white: #151515;
-  --sl-color-gray-1: #26241f;
-  --sl-color-gray-2: #3d3a35;
-  --sl-color-gray-3: #68635b;
-  --sl-color-gray-4: #9b958b;
-  --sl-color-gray-5: #d9d2c7;
-  --sl-color-gray-6: #efeae1;
-  --sl-color-gray-7: #f3eee5;
-  --sl-color-black: #f7f3ea;
+  --sl-color-gray-1: #242424;
+  --sl-color-gray-2: #3b3b3b;
+  --sl-color-gray-3: #606060;
+  --sl-color-gray-4: #949494;
+  --sl-color-gray-5: #dedede;
+  --sl-color-gray-6: #f3f3f3;
+  --sl-color-gray-7: #f6f6f6;
+  --sl-color-black: #fafafa;
 }
 
 :root[data-theme='dark'] {
   --fs-canvas: #151515;
-  --fs-surface: #1d1d1b;
-  --fs-raised: #242421;
-  --fs-ink: #f7f3ea;
-  --fs-quiet: #b9b5ac;
-  --fs-border: #3b3934;
-  --fs-secondary: #292825;
-  --fs-secondary-hover: #34322e;
-  --fs-selection: #3c3933;
+  --fs-surface: #1c1c1c;
+  --fs-raised: #202020;
+  --fs-ink: #fafafa;
+  --fs-quiet: #bcbcbc;
+  --fs-border: #373737;
+  --fs-secondary: #2a2a2a;
+  --fs-secondary-hover: #333333;
+  --fs-selection: #393939;
   --fs-success: #81c995;
   --fs-danger: #f28b82;
-  --fs-warning: #d6b6e7;
-  --fs-primary-hover: #e8e3da;
-  --fs-primary-active: #d8d2c8;
-  --sl-color-white: #f7f3ea;
-  --sl-color-gray-1: #e8e3da;
-  --sl-color-gray-2: #cfcac0;
-  --sl-color-gray-3: #b9b5ac;
-  --sl-color-gray-4: #85817a;
-  --sl-color-gray-5: #3b3934;
-  --sl-color-gray-6: #242421;
-  --sl-color-gray-7: #1d1d1b;
+  --fs-warning: #d8d8d8;
+  --fs-primary-hover: #e6e6e6;
+  --fs-primary-active: #cccccc;
+  --sl-color-white: #fafafa;
+  --sl-color-gray-1: #e6e6e6;
+  --sl-color-gray-2: #cccccc;
+  --sl-color-gray-3: #bcbcbc;
+  --sl-color-gray-4: #828282;
+  --sl-color-gray-5: #373737;
+  --sl-color-gray-6: #202020;
+  --sl-color-gray-7: #1c1c1c;
   --sl-color-black: #151515;
 }
 

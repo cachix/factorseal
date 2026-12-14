@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <color name="paper">#F7F3EA</color>
+    <color name="paper">#FAFAFA</color>
     <color name="ink">#151515</color>
     <style name="Theme.FactorSeal" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/paper</item>

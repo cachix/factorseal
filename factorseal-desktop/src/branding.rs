@@ -204,6 +204,13 @@ pub(crate) fn apply(theme: &mut Theme) {
     theme.caret = color(ink);
     theme.ring = color(ink);
     theme.selection = color(selection);
+    theme.drag_border = color(ink);
+    theme.drop_target = color(selection);
+    theme.skeleton = color(secondary);
+    theme.slider_bar = color(ink);
+    theme.slider_thumb = color(surface);
+    theme.switch = color(ink);
+    theme.switch_thumb = color(surface);
 
     theme.muted = color(raised);
     theme.muted_foreground = color(quiet);
@@ -253,8 +260,12 @@ pub(crate) fn apply(theme: &mut Theme) {
     theme.danger_active = color(danger);
     theme.warning = color(warning);
     theme.warning_foreground = color(canvas);
+    theme.warning_hover = color(warning);
+    theme.warning_active = color(warning);
     theme.info = color(ink);
     theme.info_foreground = color(canvas);
+    theme.info_hover = color(primary_hover);
+    theme.info_active = color(primary_active);
     theme.progress_bar = color(ink);
 
     theme.title_bar = color(canvas);
@@ -273,10 +284,55 @@ mod tests {
     use gpui_component::theme::ThemeMode;
 
     #[test]
+    fn default_surfaces_and_controls_are_neutral() {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let mut theme = Theme {
+                mode,
+                ..Theme::default()
+            };
+            apply(&mut theme);
+            for color in [
+                theme.background,
+                theme.foreground,
+                theme.popover,
+                theme.sidebar,
+                theme.border,
+                theme.muted,
+                theme.muted_foreground,
+                theme.secondary,
+                theme.secondary_hover,
+                theme.selection,
+                theme.list_hover,
+                theme.list_active,
+                theme.primary,
+                theme.primary_hover,
+                theme.primary_active,
+                theme.warning,
+                theme.info,
+                theme.ring,
+            ] {
+                let rgb = gpui::hsla_to_rgba(color).color;
+                assert_eq!(rgb.red, rgb.green);
+                assert_eq!(rgb.green, rgb.blue);
+            }
+            for text in [theme.foreground, theme.muted_foreground] {
+                for surface in [
+                    theme.list_active,
+                    theme.list_hover,
+                    theme.sidebar,
+                    theme.background,
+                ] {
+                    assert!(crate::theming::contrast(text, surface) >= 4.5);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn embedded_palette_preserves_brand_colors_and_system_typography() {
         for (mode, background, foreground, hover) in [
-            (ThemeMode::Light, 0x00f7_f3ea, 0x0015_1515, 0x002b_2b29),
-            (ThemeMode::Dark, 0x0015_1515, 0x00f7_f3ea, 0x00e8_e3da),
+            (ThemeMode::Light, 0x00fa_fafa, 0x0015_1515, 0x0030_3030),
+            (ThemeMode::Dark, 0x0015_1515, 0x00fa_fafa, 0x00e6_e6e6),
         ] {
             let mut theme = Theme {
                 mode,
