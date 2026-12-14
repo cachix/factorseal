@@ -78,6 +78,14 @@ pub enum Reply {
     Packet(Option<Vec<u8>>),
     Done,
 }
+
+#[cfg(target_os = "linux")]
+fn sign_sudo(service: &VaultService, uid: u32, payload: Vec<u8>) -> VaultResult<Reply> {
+    service
+        .sign_sudo_request(uid, payload)
+        .map(Reply::SudoSignature)
+}
+
 impl Command {
     pub fn execute(self, service: &VaultService) -> VaultResult<Reply> {
         let group = match self {
@@ -86,15 +94,11 @@ impl Command {
                 let payload = request
                     .payload()
                     .map_err(|error| VaultError::Protocol(error.to_string()))?;
-                return Ok(Reply::SudoSignature(
-                    service.sign_sudo_request(request.uid, payload)?,
-                ));
+                return sign_sudo(service, request.uid, payload);
             }
             #[cfg(target_os = "linux")]
             Self::EnrollSudo(request) => {
-                return Ok(Reply::SudoSignature(
-                    service.sign_sudo_request(request.uid, request.payload())?,
-                ));
+                return sign_sudo(service, request.uid, request.payload());
             }
             Self::State => {
                 let status = service.personal_sync_status()?;
