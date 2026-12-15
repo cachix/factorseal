@@ -53,6 +53,12 @@ rustPlatform.buildRustPackage {
     vulkan-loader
   ];
 
+  # Newer nixpkgs require a system AWS-LC during configure. Keep using the
+  # copy pinned by aws-lc-sys without changing how other libraries are found.
+  preBuild = ''
+    export AWS_LC_SYS_USE_SYSTEM=0
+  '';
+
   cargoBuildFlags = [
     "--package=factorseal-desktop"
   ];
