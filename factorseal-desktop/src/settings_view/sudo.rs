@@ -18,6 +18,10 @@ use crate::runtime::DesktopRuntime;
 
 const LISTENER_UNAVAILABLE: &str =
     "Sudo approvals are unavailable for this vault. Lock and unlock the vault to retry.";
+const SERVICE_UNAVAILABLE: &str =
+    "The FactorSeal sudo enrollment service isn’t running. Ask an administrator to enable it.";
+const STATUS_FAILED: &str =
+    "Couldn’t check sudo enrollment. Try again or ask an administrator to check the service.";
 
 #[derive(Default)]
 pub(super) struct Enrollment {
@@ -32,18 +36,40 @@ enum Status {
     Unenrolled,
 }
 
+impl Enrollment {
+    fn finish_load(&mut self, result: anyhow::Result<Status>) {
+        self.busy = false;
+        match result {
+            Ok(status) => {
+                self.status = Some(status);
+                self.error = None;
+            }
+            Err(error) => {
+                // A failed refresh must not offer enrollment based on a stale key.
+                self.status = None;
+                let message = match error.downcast_ref::<zbus::fdo::Error>() {
+                    Some(zbus::fdo::Error::NameHasNoOwner(_)) => SERVICE_UNAVAILABLE,
+                    _ => STATUS_FAILED,
+                };
+                self.error = Some(message.into());
+            }
+        }
+    }
+}
+
 impl SettingsView {
     pub(super) fn load_sudo_enrollment(&mut self, cx: &mut Context<Self>) {
         if self.sudo.busy {
             return;
         }
         self.sudo.busy = true;
+        self.sudo.status = None;
         self.sudo.error = None;
+        cx.notify();
         cx.spawn(async move |view, cx| {
             let result = smol::unblock(read_status).await;
             let _ = view.update(cx, |view, cx| {
-                view.sudo.status = result.ok();
-                view.sudo.busy = false;
+                view.sudo.finish_load(result);
                 cx.notify();
             });
         })
@@ -55,25 +81,34 @@ impl SettingsView {
         metadata: Option<&VaultMetadata>,
         unlocked: bool,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let status = self.sudo.status.as_ref()?;
-        let key = metadata.map(VaultMetadata::public_signing_key);
-        let fingerprint = key.map(key_fingerprint);
+    ) -> Div {
         let mut section = v_flex()
             .gap_2()
             .pt_3()
             .child(div().text_body().font_semibold().child("Sudo approvals"));
+        let Some(status) = &self.sudo.status else {
+            let Some(error) = &self.sudo.error else {
+                return section.child(Self::note("Checking sudo enrollment…", cx));
+            };
+            return section.child(Self::note(error.clone(), cx)).child(
+                h_flex().child(
+                    button("retry-sudo-status")
+                        .label("Try again")
+                        .on_click(cx.listener(|view, _, _, cx| view.load_sudo_enrollment(cx))),
+                ),
+            );
+        };
+        let key = metadata.map(VaultMetadata::public_signing_key);
+        let fingerprint = key.map(key_fingerprint);
         if unlocked
             && fingerprint
                 .as_ref()
                 .is_some_and(|pin| !sudo::listening(pin, cx))
         {
-            return Some(
-                section.child(
-                    div()
-                        .text_color(cx.theme().danger)
-                        .child(LISTENER_UNAVAILABLE),
-                ),
+            return section.child(
+                div()
+                    .text_color(cx.theme().danger)
+                    .child(LISTENER_UNAVAILABLE),
             );
         }
         let (label, active) = match status {
@@ -83,10 +118,10 @@ impl SettingsView {
                 } else {
                     "The system configuration manages the sudo key for this account."
                 };
-                return Some(section.child(Self::note(message, cx)));
+                return section.child(Self::note(message, cx));
             }
             Status::Enrolled(pin) if fingerprint.as_ref() == Some(pin) => {
-                return Some(section.child(Self::note("Enabled for this vault.", cx)));
+                return section.child(Self::note("Enabled for this vault.", cx));
             }
             Status::Enrolled(_) => ("Replace sudo key", true),
             Status::Unenrolled => ("Enable sudo approvals", false),
@@ -114,15 +149,13 @@ impl SettingsView {
         } else {
             section = section.child(Self::note("Unlock the vault in Desktop to enroll it.", cx));
         }
-        Some(
-            section.when_some(self.sudo.error.as_ref(), |section, error| {
-                section.child(div().text_color(cx.theme().danger).child(error.clone()))
-            }),
-        )
+        section.when_some(self.sudo.error.as_ref(), |section, error| {
+            section.child(div().text_color(cx.theme().danger).child(error.clone()))
+        })
     }
 
     fn enroll_sudo(&mut self, public_key: Vec<u8>, cx: &mut Context<Self>) {
-        if self.sudo.busy {
+        if self.sudo.busy || self.sudo.status.is_none() {
             return;
         }
         if !sudo::listening(&key_fingerprint(&public_key), cx) {
@@ -223,4 +256,35 @@ fn enrollment_error(error: zbus::Error) -> String {
         return message;
     }
     error.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_enrollment_service_is_distinct_from_an_unenrolled_account() {
+        let mut enrollment = Enrollment::default();
+        let error = zbus::fdo::Error::NameHasNoOwner(ENROLLMENT_BUS_NAME.into());
+        enrollment.finish_load(Err(error.into()));
+        assert!(enrollment.status.is_none());
+        assert_eq!(enrollment.error.as_deref(), Some(SERVICE_UNAVAILABLE));
+    }
+
+    #[test]
+    fn failed_refresh_clears_stale_status_and_retry_recovers() {
+        let mut enrollment = Enrollment {
+            status: Some(Status::Unenrolled),
+            busy: true,
+            error: None,
+        };
+        enrollment.finish_load(Err(anyhow::anyhow!("timeout")));
+        assert!(!enrollment.busy);
+        assert!(enrollment.status.is_none());
+        assert_eq!(enrollment.error.as_deref(), Some(STATUS_FAILED));
+
+        enrollment.finish_load(Ok(Status::Enrolled([7; 32])));
+        assert!(matches!(enrollment.status, Some(Status::Enrolled(_))));
+        assert!(enrollment.error.is_none());
+    }
 }

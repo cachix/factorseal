@@ -324,7 +324,7 @@ impl DesktopView {
                     let content = if row == SectionRow::Settings(Section::Security) {
                         let unlocked =
                             matches!(self.snapshot, Snapshot::Unsealed { owned: true, .. });
-                        content.children(settings.sudo_enrollment_view(
+                        content.child(settings.sudo_enrollment_view(
                             self.snapshot.metadata(),
                             unlocked,
                             cx,

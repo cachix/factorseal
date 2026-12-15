@@ -64,6 +64,10 @@ fresh sudo authentication, even with the correct account password.
 3. Run `sudo -k id -u`. Check the command in Desktop and choose **Approve**.
    The terminal should print `0` without asking for your password.
 
+If Settings cannot check enrollment, verify that
+`factorseal-sudo-enrollment.service` is running and choose **Try again**.
+This only refreshes the status. It never enrolls or replaces a key.
+
 The service saves your vault's public key in `/var/lib/factorseal/sudo/<UID>.pub`.
 On systems with an ephemeral root, persist the directory with a bind mount.
 FactorSeal rejects symlinks in this path. To change vaults, choose **Replace
