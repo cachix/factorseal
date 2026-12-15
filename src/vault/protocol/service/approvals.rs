@@ -108,6 +108,18 @@ impl ApprovalCandidate {
         operation: PermissionOperation,
     ) -> Self {
         let (project, profile) = crate::vault::secret_service_data::access_project(service);
+        // Only SecretSpec lookups use a project root. An unrelated manifest
+        // must never redirect an app's grant to a shared parent directory.
+        let base_dir = if profile.is_some() {
+            std::path::Path::new(&base_dir)
+                .ancestors()
+                .find(|folder| folder.join("secretspec.toml").is_file())
+                .and_then(std::path::Path::to_str)
+                .map(str::to_owned)
+                .unwrap_or(base_dir)
+        } else {
+            base_dir
+        };
         let permission = match operation {
             PermissionOperation::Get => GrantPermission::Get,
             PermissionOperation::Put => GrantPermission::Put,
@@ -740,6 +752,37 @@ mod tests {
             approvals.create(missing, 100),
             Err(VaultError::AuthorizationRequired)
         ));
+    }
+
+    #[test]
+    fn only_secretspec_lookups_share_a_project_folder() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let first = root.join("first");
+        let second = root.join("second");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        let lookup = |service, cwd: &std::path::Path| {
+            let request = ApprovalCandidate::for_keyring(
+                &candidate(0, 0).caller,
+                service,
+                Some(crate::SecretAddress::new("item-1", None).unwrap()),
+                cwd.to_str().unwrap().to_owned(),
+                PermissionOperation::Get,
+            );
+            std::path::PathBuf::from(request.application.base_dir.unwrap())
+        };
+        let project = "service/secretspec/demo/default/TOKEN";
+        assert_eq!(lookup(project, &first), first);
+        std::fs::write(root.join("secretspec.toml"), "").unwrap();
+        for ordinary in ["service/example", "attributes/lookup"] {
+            assert_eq!(lookup(ordinary, &first), first);
+            assert_eq!(lookup(ordinary, &second), second);
+        }
+        assert_eq!(lookup(project, &first), root);
+        assert_eq!(lookup(project, &second), root);
+        std::fs::write(first.join("secretspec.toml"), "").unwrap();
+        assert_eq!(lookup(project, &first), first);
     }
 
     #[test]
