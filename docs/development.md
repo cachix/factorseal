@@ -32,10 +32,12 @@ $ nix build .#checks.x86_64-linux.nixos-module
 $ nix build .#checks.x86_64-linux.nixos-module-desktop .#checks.x86_64-linux.nixos-module-sudo
 ```
 
-The Desktop check evaluates the PAM rules for sudo and sudo-rs. The sudo VM
-test runs real sudo and the enrollment service with a test signing client
-and a VM-only polkit rule. Building the PAM module outside devenv needs the
-Linux-PAM development library (`libpam0g-dev` on Debian and Ubuntu).
+The Desktop check evaluates the PAM rules for sudo and sudo-rs. The sudo
+check runs each implementation in its own VM with the enrollment service,
+a test signing client and a VM-only polkit rule. It also exercises the
+separate `sudo-i` PAM service for sudo-rs. Building the PAM module outside
+devenv needs the Linux-PAM development library (`libpam0g-dev` on Debian
+and Ubuntu).
 
 ## Linux desktop dependencies
 

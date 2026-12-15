@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import tempfile
 
 import dbus
@@ -15,7 +16,13 @@ service = dbus.Interface(
     dbus.SystemBus().get_object(NAME, "/dev/factorseal/SudoEnrollment"), NAME
 )
 uid = os.getuid().to_bytes(4, "big")
-sudo = ["sudo", "-k", "-S", "-p", "PASSWORD", "id", "-u"]
+sudo_rs = sys.argv[1] == "sudo-rs"
+version = subprocess.check_output(["sudo", "-V"], text=True)
+assert ("sudo-rs" in version) == sudo_rs, version
+
+
+def sudo(*flags):
+    return ["sudo", "-k", "-S", "-p", "PASSWORD", *flags, "id", "-u"]
 
 
 def sign(key, message):
@@ -46,9 +53,10 @@ def enroll(key, *, listen=True):
     return listener
 
 
-def approve(listener, key, *, replace=False):
+def approve(listener, key, *, login=False, replace=False):
+    args = sudo("-i") if login else sudo()
     with subprocess.Popen(
-        sudo, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
     ) as command:
         with listener.accept()[0] as client:
             client.settimeout(10)
@@ -58,6 +66,7 @@ def approve(listener, key, *, replace=False):
             size = int.from_bytes(header[-2:], "big")
             invocation = client.recv(size, socket.MSG_WAITALL)
             assert b'"id" "-u"' in invocation
+            assert (b'"-i"' in invocation) == login
             if replace:
                 enroll(key.with_name("replacement")).close()
             client.sendall(sign(key, header + invocation))
@@ -78,9 +87,12 @@ with tempfile.TemporaryDirectory() as work:
     else:
         raise AssertionError("enrolled without a listener")
     assert bytes(service.GetEnrollment()[1]) == b""
-    assert subprocess.check_output(sudo, input=b"vm-password\n").strip() == b"0"
+    assert subprocess.check_output(sudo(), input=b"vm-password\n").strip() == b"0"
     with enroll(key) as listener:
         approve(listener, key)
+        if sudo_rs:
+            # sudo-rs uses a distinct sudo-i PAM service for login shells.
+            approve(listener, key, login=True)
         approve(listener, key, replace=True)
     # Once enrolled, an unavailable listener must never fall back to a password.
-    assert subprocess.run(sudo, input=b"vm-password\n", timeout=15).returncode != 0
+    assert subprocess.run(sudo(), input=b"vm-password\n", timeout=15).returncode != 0
