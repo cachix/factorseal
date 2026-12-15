@@ -650,7 +650,7 @@ a.platform-support__badge:is(:hover, :focus-visible) {
   --gh-input: #ffffff;
   --gh-button: #1f883d;
   --gh-button-border: rgb(31 35 40 / 15%);
-  --browser-fill: color-mix(in srgb, #e8dcc2 40%, var(--gh-input));
+  --browser-fill: color-mix(in srgb, #d6d6d6 40%, var(--gh-input));
   --csk-terminal-background: var(--gh-page);
   height: 34rem;
   margin-inline: auto;
@@ -665,7 +665,7 @@ a.platform-support__badge:is(:hover, :focus-visible) {
   --gh-input: #0d1117;
   --gh-button: #238636;
   --gh-button-border: rgb(240 246 252 / 10%);
-  --browser-fill: color-mix(in srgb, #e8dcc2 18%, var(--gh-input));
+  --browser-fill: color-mix(in srgb, #d6d6d6 18%, var(--gh-input));
 }
 
 .browser-frame > .csk-terminal__body {
@@ -805,7 +805,7 @@ a.platform-support__badge:is(:hover, :focus-visible) {
 }
 
 .browser-popup {
-  border: 1px solid #d9d2c7;
+  border: 1px solid #dedede;
   border-radius: 0.5rem;
   box-shadow: 0 1rem 2.5rem -1rem rgb(0 0 0 / 35%);
   display: none;

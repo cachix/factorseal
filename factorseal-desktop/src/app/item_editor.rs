@@ -1,3 +1,5 @@
+mod card;
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -30,13 +32,12 @@ const CUSTOM_LABEL: &str = "Custom field";
 const WEBSITE_LABEL: &str = "Website";
 const NOTES_ID: &str = "notes";
 const NOTES_LABEL: &str = "Notes";
-const TITLE_INSET: Pixels = px(13.);
+const TITLE_INSET: Pixels = px(9.);
 const LABEL_WIDTH: gpui::Rems = rems(11.);
 const LABEL_BLEED: Pixels = px(6.);
 const VALUE_BASIS: gpui::Rems = rems(22.);
-pub(super) const TITLE_BASIS: gpui::Rems = rems(10.);
 const KIND_INSET: Pixels = px(6.);
-const TITLE_LINE: gpui::Rems = rems(1.5 * std::f32::consts::GOLDEN_RATIO);
+pub(super) const TITLE_LINE: gpui::Rems = rems(2.5);
 const TITLE_SPREAD: gpui::Rems = rems(5. / 16.);
 const CHANGED_TINT: f32 = 0.08;
 const SLIDE_DURATION: Duration = Duration::from_millis(180);
@@ -170,7 +171,10 @@ struct TemplateField {
 }
 
 fn template_fields(kind: PersonalSecretKind) -> Vec<TemplateField> {
-    let template = factorseal::personal::templates::new_item(kind);
+    fields_of(&factorseal::personal::templates::new_item(kind))
+}
+
+fn fields_of(template: &PersonalSecret) -> Vec<TemplateField> {
     template
         .sections
         .iter()
@@ -323,9 +327,10 @@ impl<V> Draft<V> {
                     index: Some(index),
                     value: &value,
                     label: &field.label,
-                    concealed: field.is_concealed(),
+                    concealed: personal_detail::field_is_secret(item, field),
                     custom,
-                    multiline: is_multiline(&field.field_type) || structured(&field.value),
+                    multiline: is_multiline(&field.field_type)
+                        || (structured(&field.value) && !card::numeric_expiry(item.kind, field)),
                     placeholder: placeholder(&field.field_type),
                 });
                 let mut row = draft.new_row(
@@ -492,7 +497,12 @@ impl<V> Draft<V> {
         if self.field_rows().any(|row| row.id == id) {
             return None;
         }
-        let template = template_fields(self.kind);
+        let template =
+            if self.kind == PersonalSecretKind::Card && matches!(id, "expMonth" | "expYear") {
+                fields_of(&PersonalSecret::template(self.kind, String::new()))
+            } else {
+                template_fields(self.kind)
+            };
         let rank = |id: &str| template.iter().position(|field| field.id == id);
         let section_rank = |id: &str| template.iter().position(|field| field.section == id);
         let target = rank(id)?;
@@ -633,6 +643,9 @@ impl<V> Draft<V> {
     }
 
     pub(super) fn remove(&mut self, key: usize, empty: bool) {
+        if self.set_expiry_removed(key, true) {
+            return;
+        }
         for section in &mut self.sections {
             if let Some(at) = section.rows.iter().position(|row| row.key == key) {
                 let row = &mut section.rows[at];
@@ -663,12 +676,15 @@ impl<V> Draft<V> {
     }
 
     pub(super) fn restore(&mut self, key: usize) {
-        if let Some(row) = self.row_mut(key) {
+        if !self.set_expiry_removed(key, false)
+            && let Some(row) = self.row_mut(key)
+        {
             row.removed = false;
         }
     }
 
     pub(super) fn section_keys(&self, key: usize) -> Vec<usize> {
+        let year = self.expiry_pair().map(|(_, year)| year);
         self.sections
             .iter()
             .find(|section| section.rows.iter().any(|row| row.key == key))
@@ -676,7 +692,7 @@ impl<V> Draft<V> {
                 section
                     .rows
                     .iter()
-                    .filter(|row| !row.hidden)
+                    .filter(|row| !row.hidden && Some(row.key) != year)
                     .map(|row| row.key)
                     .collect()
             })
@@ -684,6 +700,7 @@ impl<V> Draft<V> {
     }
 
     pub(super) fn move_row(&mut self, key: usize, target: usize) -> bool {
+        let pair = self.expiry_pair();
         for section in &mut self.sections {
             let from = section.rows.iter().position(|row| row.key == key);
             let to = section.rows.iter().position(|row| row.key == target);
@@ -693,6 +710,18 @@ impl<V> Draft<V> {
                 }
                 let row = section.rows.remove(from);
                 section.rows.insert(to, row);
+                if let Some((month, year)) = pair
+                    && (key == month || target == month)
+                    && let Some(index) = section.rows.iter().position(|row| row.key == year)
+                {
+                    let year = section.rows.remove(index);
+                    let index = section
+                        .rows
+                        .iter()
+                        .position(|row| row.key == month)
+                        .unwrap();
+                    section.rows.insert(index + 1, year);
+                }
                 return true;
             }
         }
@@ -886,8 +915,17 @@ impl<V> Draft<V> {
                     (None, _) => return Err(unreadable(row)),
                 };
                 filled |= !entry.value.is_empty();
-                let value = stored_value(&row.field_type, original, &entry.value, salvage)
-                    .map_err(|error| Problem::new(Target::Row(row.key), error))?;
+                let value = match original {
+                    Some(source)
+                        if self.kind == PersonalSecretKind::Card
+                            && row.field_type == PersonalFieldType::MonthYear
+                            && card::is_expiry(&row.id, &row.label) =>
+                    {
+                        card::stored_month_year(source, &entry.value, salvage)
+                    }
+                    _ => stored_value(&row.field_type, original, &entry.value, salvage),
+                }
+                .map_err(|error| Problem::new(Target::Row(row.key), error))?;
                 let label = match entry.label.as_deref().map(|label| label.trim()) {
                     Some(label) if row.custom && !label.is_empty() => label.to_owned(),
                     _ if row.custom && row.label.trim().is_empty() => CUSTOM_LABEL.to_owned(),
@@ -1019,7 +1057,7 @@ pub(super) struct Editor {
     active: bool,
     touched: Instant,
     guard: Option<Task<()>>,
-    arrived: HashSet<usize>,
+    card_input: Option<usize>,
     focused_value: Option<usize>,
     focused_name: Option<usize>,
     title_focused: bool,
@@ -1043,7 +1081,7 @@ impl Editor {
             active: false,
             touched: Instant::now(),
             guard: None,
-            arrived: HashSet::new(),
+            card_input: None,
             focused_value: None,
             focused_name: None,
             title_focused: false,
@@ -1117,6 +1155,7 @@ pub(super) enum EditStart {
     Top,
     Field(usize),
     Add(Addable),
+    Card(card::Part),
 }
 
 #[derive(Clone)]
@@ -1165,6 +1204,27 @@ pub(super) fn field_group(
             )
         })
         .children(rows)
+}
+
+pub(super) fn item_header() -> Div {
+    h_flex().flex_wrap().items_center().gap_x_4().gap_y_3()
+}
+
+pub(super) fn item_title() -> Div {
+    v_flex()
+        .flex_grow(1.)
+        .flex_basis(rems(6.5))
+        .min_w_0()
+        .gap_1()
+}
+
+pub(super) fn item_actions() -> Div {
+    h_flex()
+        .flex_none()
+        .min_w(rems(7.5))
+        .ml_auto()
+        .justify_end()
+        .gap_2()
 }
 
 pub(super) fn field_row(
@@ -1274,38 +1334,35 @@ fn value_fill(
 ) -> impl IntoElement {
     let theme = cx.theme();
     let hover = theme.muted_foreground.opacity(0.4);
-    crate::motion::fade(
-        SharedString::from(format!("{name}-fill")),
-        div()
-            .id(SharedString::from(format!("{name}-frame")))
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .right_0()
-            .left(-bleed)
-            .rounded(theme.radius)
-            .border_1()
-            .bg(theming::input_background(cx))
-            .transitions(|transitions| transitions.border_color(crate::motion::hover()))
-            .border_color(if focused {
-                theme.muted_foreground
-            } else {
-                theme.input.opacity(0.)
-            })
-            .when(!focused, |fill| {
-                fill.group_hover(group, move |style| style.border_color(hover))
-            })
-            .child(
-                div()
-                    .id(SharedString::from(format!("{name}-tint")))
-                    .size_full()
-                    .rounded(theme.radius)
-                    .transitions(|transitions| transitions.bg(crate::motion::change()))
-                    .bg(theme
-                        .warning
-                        .opacity(if changed { CHANGED_TINT } else { 0. })),
-            ),
-    )
+    div()
+        .id(SharedString::from(format!("{name}-frame")))
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .left(-bleed)
+        .rounded(theme.radius)
+        .border_1()
+        .bg(theming::input_background(cx))
+        .transitions(|transitions| transitions.border_color(crate::motion::hover()))
+        .border_color(if focused {
+            theme.muted_foreground
+        } else {
+            theme.input.opacity(0.)
+        })
+        .when(!focused, |fill| {
+            fill.group_hover(group, move |style| style.border_color(hover))
+        })
+        .child(
+            div()
+                .id(SharedString::from(format!("{name}-tint")))
+                .size_full()
+                .rounded(theme.radius)
+                .transitions(|transitions| transitions.bg(crate::motion::change()))
+                .bg(theme
+                    .foreground
+                    .opacity(if changed { CHANGED_TINT } else { 0. })),
+        )
 }
 
 fn placeholder(field_type: &PersonalFieldType) -> &'static str {
@@ -1479,6 +1536,10 @@ impl DesktopView {
                 .item_editor
                 .as_ref()
                 .and_then(|editor| editor.draft.key_at(index)),
+            EditStart::Card(part) => {
+                self.focus_card_part(part, window, cx);
+                return;
+            }
             EditStart::Add(addable) => {
                 self.editor_add(addable, window, cx);
                 return;
@@ -1568,6 +1629,7 @@ impl DesktopView {
         let Some(editor) = &mut self.item_editor else {
             return;
         };
+        editor.card_input = None;
         editor.scroll_to = key;
         let row = key.and_then(|key| editor.draft.row(key));
         match row {
@@ -1859,7 +1921,7 @@ impl DesktopView {
         let view = cx.weak_entity();
         let overlay = Rc::clone(&self.shortcuts.overlay);
         overlay.set(true);
-        window.open_dialog(cx, move |dialog, _, _| {
+        window.open_dialog(cx, move |dialog, window, _| {
             let closing = view.clone();
             let discarding = view.clone();
             let saving = view.clone();
@@ -1873,11 +1935,13 @@ impl DesktopView {
                     });
                 })
                 .title(title.clone())
-                .width(px(440.))
+                .width(window.rem_size() * 28.)
                 .close_button(false)
                 .child(div().text_body().child("Your changes are not saved yet."))
                 .footer(
                     DialogFooter::new()
+                        .flex_wrap()
+                        .items_center()
                         .child(
                             button("discard-changes")
                                 .icon(Glyph::Trash)
@@ -1941,7 +2005,6 @@ impl DesktopView {
         };
         if let Addable::Row { key, .. } = addable {
             if editor.draft.show(key) {
-                editor.arrived.insert(key);
                 self.focus_editor_row(Some(key), window, cx);
             }
             return;
@@ -1969,10 +2032,9 @@ impl DesktopView {
     }
 
     fn watch_new_row(&mut self, key: usize, cx: &mut Context<Self>) {
-        let Some(editor) = &mut self.item_editor else {
+        let Some(editor) = &self.item_editor else {
             return;
         };
-        editor.arrived.insert(key);
         let inputs = editor.draft.row(key).map(|row| Inputs {
             value: row.inputs.value.clone(),
             label: row.inputs.label.clone(),
@@ -2116,9 +2178,6 @@ impl DesktopView {
             if hidden {
                 editor.draft.show(key);
             }
-            if removed || hidden {
-                editor.arrived.insert(key);
-            }
             return Some(key);
         }
         let revealed = HashSet::new();
@@ -2175,6 +2234,11 @@ impl DesktopView {
             .draft
             .row(key)
             .is_some_and(|row| row.inputs.value.read(cx).value().is_empty());
+        if let Some(active) = editor.card_input
+            && (active == key || editor.draft.expiry_year(key) == Some(active))
+        {
+            editor.card_input = None;
+        }
         editor.draft.remove(key, empty);
         editor.strengths.remove(&key);
         editor.ratings.remove(&key);
@@ -2191,7 +2255,6 @@ impl DesktopView {
     fn editor_restore(&mut self, key: usize, cx: &mut Context<Self>) {
         if let Some(editor) = &mut self.item_editor {
             editor.draft.restore(key);
-            editor.arrived.insert(key);
         }
         self.update_personal_ticker(cx);
         cx.notify();
@@ -2263,6 +2326,9 @@ impl DesktopView {
             .rows()
             .find(|row| row.inputs.value.focus_handle(cx).is_focused(window))
             .map(|row| row.key);
+        if editor.card_input != editor.focused_value {
+            editor.card_input = None;
+        }
         editor.focused_name = editor
             .draft
             .rows()
@@ -2275,6 +2341,10 @@ impl DesktopView {
             .map(|row| row.key);
         if !cx.has_active_drag() {
             editor.dragging = None;
+        }
+        if cx.reduce_motion() {
+            editor.slides.clear();
+            return;
         }
         let now = Instant::now();
         editor
@@ -2423,6 +2493,7 @@ impl DesktopView {
                 let masked = input.is_masked();
                 input.set_masked(!masked, cx);
             });
+            cx.notify();
         }
     }
 
@@ -2476,26 +2547,32 @@ impl DesktopView {
                 div()
                     .id("editor-title")
                     .group("editor-title")
+                    .h(TITLE_LINE)
                     .relative()
                     .ml(-TITLE_INSET)
-                    .my(-TITLE_SPREAD)
-                    .child(value_fill(
-                        "editor-title",
-                        "editor-title".into(),
-                        focused,
-                        false,
-                        px(0.),
-                        cx,
-                    ))
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .my(-TITLE_SPREAD)
+                            .child(value_fill(
+                                "editor-title",
+                                "editor-title".into(),
+                                focused,
+                                false,
+                                px(0.),
+                                cx,
+                            )),
+                    )
                     .child(Styled::h(
                         Input::new(&self.item_name)
                             .appearance(false)
                             .text_title()
                             .font_semibold()
-                            .line_height(gpui::phi())
+                            .line_height(TITLE_LINE)
                             .px(TITLE_INSET)
                             .py_0(),
-                        TITLE_LINE + TITLE_SPREAD * 2.,
+                        gpui::relative(1.),
                     )),
             )
             .when_some(problem, |column, problem| {
@@ -2504,10 +2581,7 @@ impl DesktopView {
     }
 
     pub(super) fn render_editor_buttons(cx: &mut Context<Self>) -> Div {
-        h_flex()
-            .flex_none()
-            .ml_auto()
-            .gap_2()
+        item_actions()
             .child(
                 button("cancel-item-edit")
                     .icon(IconName::Close)
@@ -2538,18 +2612,10 @@ impl DesktopView {
             .gap_6()
             .p_6()
             .child(
-                h_flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_x_5()
-                    .gap_y_3()
+                item_header()
                     .child(personal_icon_tile(kind, 56. / 16., &theme))
                     .child(
-                        v_flex()
-                            .flex_grow(1.)
-                            .flex_basis(TITLE_BASIS)
-                            .min_w_0()
-                            .gap_1()
+                        item_title()
                             .child(
                                 h_flex()
                                     .min_w_0()
@@ -2584,7 +2650,7 @@ impl DesktopView {
                         let view = view.clone();
                         menu = menu.item(
                             PopupMenuItem::new(option.label())
-                                .icon(personal_kind_icon(option))
+                                .icon(personal_kind_icon(option).outline())
                                 .checked(option == kind)
                                 .on_click(move |_, window, cx| {
                                     let _ = view.update(cx, |view, cx| {
@@ -2615,6 +2681,8 @@ impl DesktopView {
                 )
             })
             .unwrap_or_default();
+        let expiry = editor.draft.expiry_pair();
+        let year = expiry.map(|(_, year)| year);
         let mut groups = v_flex().w_full().gap_4();
         let visible = |section: &&Section<Inputs>| section.rows.iter().any(|row| !row.hidden);
         let grouped = editor.draft.sections.iter().filter(visible).count() > 1;
@@ -2627,10 +2695,13 @@ impl DesktopView {
             let rows: Vec<_> = section
                 .rows
                 .iter()
-                .filter(|row| !row.hidden)
+                .filter(|row| !row.hidden && Some(row.key) != year)
                 .map(|row| {
                     let marks = Marks {
-                        changed: changed.contains(&row.key),
+                        changed: changed.contains(&row.key)
+                            || expiry.is_some_and(|(month, year)| {
+                                row.key == month && changed.contains(&year)
+                            }),
                         replaced: replaced.contains(&row.key),
                     };
                     self.render_editor_row(editor, row, true, marks, cx)
@@ -2659,8 +2730,18 @@ impl DesktopView {
             .gap_4()
             .capture_key_down(cx.listener(|view, _, _, _| view.mark_editor_active()))
             .capture_any_mouse_down(cx.listener(|view, _, _, _| view.mark_editor_active()))
+            .when(
+                !editor.is_new() && editor.draft.kind == PersonalSecretKind::Card,
+                |panel| {
+                    panel.child(
+                        div()
+                            .pb_2()
+                            .child(self.render_payment_card(&editor.draft, cx)),
+                    )
+                },
+            )
             .child(groups)
-            .child(h_flex().child(Self::render_editor_add_field(editor.draft.addable(), cx)))
+            .child(Self::render_editor_add_field(editor.draft.addable(), cx))
             .when_some(editor.problem(Target::Item), |panel, message| {
                 panel.child(error_banner(message.to_owned(), theme.danger))
             })
@@ -2671,8 +2752,9 @@ impl DesktopView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let view = cx.entity().downgrade();
-        button("editor-add-field")
+        let menu = button("editor-add-field")
             .ghost()
+            .px(controls::LEADING_ACTION_INSET)
             .icon(IconName::Plus)
             .label("Add field")
             .dropdown_menu(move |mut menu, window, cx| {
@@ -2695,7 +2777,8 @@ impl DesktopView {
                         view.add_field(Addable::Custom(field_type), window, cx);
                     });
                 })
-            })
+            });
+        h_flex().ml(-controls::LEADING_ACTION_INSET).child(menu)
     }
 
     fn editor_row_label(row: &Row<Inputs>, cx: &App) -> String {
@@ -2728,40 +2811,49 @@ impl DesktopView {
         let icon = personal_field_icon(&row.id, &row.field_type)
             .size(rems(1.))
             .text_color(theme.muted_foreground);
-        let label_text = Self::editor_row_label(row, cx);
-        let scroll_to = (editor.scroll_to == Some(key)).then(|| self.scroll_to_editor_row(cx));
+        let year = (row.id == "expMonth")
+            .then(|| editor.draft.expiry_year(key))
+            .flatten()
+            .and_then(|key| editor.draft.row(key));
+        let label_text = if year.is_some() {
+            "Expiry date".to_owned()
+        } else {
+            Self::editor_row_label(row, cx)
+        };
+        let scroll_to = (editor.scroll_to == Some(key)
+            || year.is_some_and(|row| editor.scroll_to == Some(row.key)))
+        .then(|| self.scroll_to_editor_row(cx));
         if row.removed {
-            let content = crate::motion::enter(
-                ("editor-removed-enter", key),
-                field_row(("editor-removed", key), true, cx)
-                    .children(scroll_to)
-                    .child(
-                        field_label(
-                            icon,
-                            div().min_w_0().truncate().line_through().child(label_text),
-                            theme.muted_foreground,
-                        )
-                        .flex_1()
-                        .opacity(0.55),
+            let content = field_row(("editor-removed", key), true, cx)
+                .children(scroll_to)
+                .child(
+                    field_label(
+                        icon,
+                        div().min_w_0().truncate().line_through().child(label_text),
+                        theme.muted_foreground,
                     )
-                    .child(
-                        field_actions().child(
-                            button(("restore-field", key))
-                                .ghost()
-                                .icon(IconName::Undo2)
-                                .label("Restore")
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.editor_restore(key, cx);
-                                })),
-                        ),
+                    .flex_1()
+                    .opacity(0.55),
+                )
+                .child(
+                    field_actions().child(
+                        button(("restore-field", key))
+                            .ghost()
+                            .icon(IconName::Undo2)
+                            .label("Restore")
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.editor_restore(key, cx);
+                            })),
                     ),
-            );
+                );
             return Self::editor_slot(editor, key, draggable, content, cx);
         }
         let value = row.inputs.value.read(cx).value();
         let empty = value.is_empty();
         let masked = row.inputs.value.read(cx).is_masked();
-        let secret = row.concealed || row.field_type.concealed();
+        let secret = row.concealed
+            || row.field_type.concealed()
+            || personal_detail::is_card_number(editor.draft.kind, &row.id);
         let code = (row.field_type == PersonalFieldType::Totp)
             .then(|| Totp::parse(&value))
             .flatten()
@@ -2779,7 +2871,11 @@ impl DesktopView {
         let can_generate = (!row.custom || editor.draft.kind == PersonalSecretKind::Generic)
             && personal_actions::can_generate_value(editor.draft.kind, &row.field_type, &row.id);
         let removable = draggable || !empty;
-        let focused = editor.focused_value == Some(key) || editor.focused_name == Some(key);
+        let on_card = editor.card_input == Some(key);
+        let value_focused = !on_card && editor.focused_value == Some(key);
+        let focused = value_focused
+            || editor.focused_name == Some(key)
+            || year.is_some_and(|row| editor.focused_value == Some(row.key));
         let row_group: SharedString = format!("editor-row-{key}").into();
         let label: gpui::AnyElement = match &row.inputs.label {
             Some(label) => {
@@ -2955,39 +3051,28 @@ impl DesktopView {
                 }),
             );
         let label_color = if changed {
-            theme.warning
+            theme.foreground
         } else {
             theme.muted_foreground
         };
-        let value_group: SharedString = format!("editor-value-{key}").into();
-        let value_box = div()
-            .id(("editor-value", key))
-            .group(value_group.clone())
-            .relative()
-            .w_full()
-            .child(value_fill(
-                &format!("editor-value-{key}"),
-                value_group,
-                editor.focused_value == Some(key),
-                changed,
-                px(0.),
-                cx,
-            ))
-            .map(|value_box| {
-                if code_only {
-                    value_box
-                        .cursor_text()
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(move |view, _, window, cx| {
-                                view.focus_editor_row(Some(key), window, cx);
-                            }),
-                        )
-                        .children(boxed_code)
-                } else {
-                    value_box.child(row.inputs.value.clone())
-                }
-            });
+        let value_box = Self::editor_value(editor, row, changed, boxed_code, cx);
+        let value_box = if let Some(year) = year {
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().min_w_0().child(value_box))
+                .child(div().text_color(theme.muted_foreground).child("/"))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Self::editor_value(editor, year, changed, None, cx)),
+                )
+                .into_any_element()
+        } else {
+            value_box.into_any_element()
+        };
         let line = field_row(("editor-row", key), true, cx)
             .group(row_group)
             .children(scroll_to)
@@ -3011,14 +3096,66 @@ impl DesktopView {
                                 )
                             }),
                     )
-                    .child(crate::motion::fade(("editor-actions", key), actions)),
+                    .child(actions),
             );
-        let content = if editor.arrived.contains(&key) {
-            crate::motion::enter(("editor-row-enter", key), line).into_any_element()
-        } else {
-            line.into_any_element()
-        };
-        Self::editor_slot(editor, key, draggable, content, cx)
+        Self::editor_slot(editor, key, draggable, line, cx)
+    }
+
+    fn editor_value(
+        editor: &Editor,
+        row: &Row<Inputs>,
+        changed: bool,
+        boxed_code: Option<Div>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let key = row.key;
+        let on_card = editor.card_input == Some(key);
+        let value_focused = !on_card && editor.focused_value == Some(key);
+        let value_group: SharedString = format!("editor-value-{key}").into();
+        div()
+            .id(("editor-value", key))
+            .group(value_group.clone())
+            .relative()
+            .w_full()
+            .child(value_fill(
+                &format!("editor-value-{key}"),
+                value_group,
+                value_focused,
+                changed,
+                px(0.),
+                cx,
+            ))
+            .map(|value_box| {
+                if boxed_code.is_some() || on_card {
+                    value_box
+                        .cursor_text()
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |view, _, window, cx| {
+                                view.focus_editor_row(Some(key), window, cx);
+                            }),
+                        )
+                        .children(boxed_code)
+                        .when(on_card, |cell| {
+                            let input = row.inputs.value.read(cx);
+                            let text = if input.is_masked() {
+                                "••••••••".to_owned()
+                            } else {
+                                input.value().to_string()
+                            };
+                            cell.child(
+                                div()
+                                    .h_8()
+                                    .px_3()
+                                    .line_height(rems(2.))
+                                    .truncate()
+                                    .child(text),
+                            )
+                        })
+                } else {
+                    value_box.child(row.inputs.value.clone())
+                }
+            })
     }
 
     fn editor_slot(

@@ -131,6 +131,7 @@ impl DesktopView {
                     })
                     .child(
                         button("error-details")
+                            .min_w(gpui::rems(7.))
                             .ghost()
                             .label(if self.error_details_open {
                                 "Hide details"
@@ -144,6 +145,7 @@ impl DesktopView {
                     )
                     .child(
                         button("error-copy-details")
+                            .min_w(gpui::rems(7.))
                             .ghost()
                             .label(if self.error_details_copied {
                                 "Copied"

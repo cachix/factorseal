@@ -34,7 +34,7 @@ export default defineConfig({
       favicon: '/favicon.svg',
       head: [
         { tag: 'meta', attrs: { name: 'theme-color', content: '#151515', media: '(prefers-color-scheme: dark)' } },
-        { tag: 'meta', attrs: { name: 'theme-color', content: '#f7f3ea', media: '(prefers-color-scheme: light)' } },
+        { tag: 'meta', attrs: { name: 'theme-color', content: '#fafafa', media: '(prefers-color-scheme: light)' } },
       ],
       components: {
         Hero: './src/overrides/Hero.astro',

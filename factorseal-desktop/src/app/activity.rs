@@ -419,7 +419,7 @@ impl DesktopView {
                             .font_semibold()
                             .truncate()
                             .when(record_entry(record, entries).is_none(), |name| {
-                                name.text_color(theme.muted_foreground)
+                                name.text_color(row_secondary(current, theme))
                             })
                             .child(secret_name(record, entries)),
                     )
@@ -427,7 +427,7 @@ impl DesktopView {
                         div()
                             .min_w_0()
                             .text_caption()
-                            .text_color(theme.muted_foreground)
+                            .text_color(row_secondary(current, theme))
                             .truncate()
                             .child(requester),
                     ),
@@ -439,7 +439,7 @@ impl DesktopView {
                     .child(
                         div()
                             .text_caption()
-                            .text_color(theme.muted_foreground)
+                            .text_color(row_secondary(current, theme))
                             .child(clock(activity.last())),
                     )
                     .children(

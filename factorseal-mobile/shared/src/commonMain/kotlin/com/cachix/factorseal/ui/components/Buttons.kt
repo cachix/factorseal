@@ -74,7 +74,7 @@ private fun palette(
         when {
             !enabled -> Palette(colors.inputBackground.copy(alpha = 0.5f), colors.mutedForeground.copy(alpha = 0.5f), colors.border)
             pressed || selected -> Palette(colors.selection, colors.foreground, colors.border)
-            else -> Palette(colors.secondary, colors.foreground, colors.border)
+            else -> Palette(colors.secondary, colors.foreground, Color.Transparent)
         }
 
     Variant.Ghost ->

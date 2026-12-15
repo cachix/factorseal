@@ -11,6 +11,7 @@ pub(crate) const BUG_ASSET: &str = "factorseal-bug.svg";
 pub(crate) const LOCK_ASSET: &str = "factorseal-lock.svg";
 pub(crate) const DOWNLOAD_ASSET: &str = "factorseal-download.svg";
 pub(crate) const UPLOAD_ASSET: &str = "factorseal-upload.svg";
+pub(crate) const WIFI_ASSET: &str = "factorseal-wifi.svg";
 pub(crate) const KEY_ASSET: &str = "factorseal-key.svg";
 pub(crate) const CARD_ASSET: &str = "factorseal-card.svg";
 pub(crate) const REFRESH_ASSET: &str = "factorseal-refresh.svg";
@@ -80,6 +81,7 @@ pub(crate) enum Glyph {
     Download,
     Upload,
     Key,
+    Wifi,
     Card,
     Refresh,
     Transfer,
@@ -105,6 +107,7 @@ impl IconNamed for Glyph {
             Self::Download => DOWNLOAD_ASSET,
             Self::Upload => UPLOAD_ASSET,
             Self::Key => KEY_ASSET,
+            Self::Wifi => WIFI_ASSET,
             Self::Card => CARD_ASSET,
             Self::Refresh => REFRESH_ASSET,
             Self::Transfer => TRANSFER_ASSET,
@@ -139,6 +142,7 @@ struct Palette {
     selection: u32,
     success: u32,
     danger: u32,
+    warning: u32,
     primary_hover: u32,
     primary_active: u32,
 }
@@ -148,7 +152,6 @@ struct Palette {
 struct Definition {
     dark: Palette,
     light: Palette,
-    warning: u32,
     overlay: u32,
     overlay_opacity: f32,
     scrollbar_opacity: f32,
@@ -192,6 +195,7 @@ pub(crate) fn apply(theme: &mut Theme) {
         selection,
         success,
         danger,
+        warning,
         primary_hover,
         primary_active,
     } = palette;
@@ -203,6 +207,13 @@ pub(crate) fn apply(theme: &mut Theme) {
     theme.caret = color(ink);
     theme.ring = color(ink);
     theme.selection = color(selection);
+    theme.drag_border = color(ink);
+    theme.drop_target = color(selection);
+    theme.skeleton = color(secondary);
+    theme.slider_bar = color(ink);
+    theme.slider_thumb = color(surface);
+    theme.switch = color(ink);
+    theme.switch_thumb = color(surface);
 
     theme.muted = color(raised);
     theme.muted_foreground = color(quiet);
@@ -250,10 +261,14 @@ pub(crate) fn apply(theme: &mut Theme) {
     theme.danger_foreground = color(canvas);
     theme.danger_hover = color(danger);
     theme.danger_active = color(danger);
-    theme.warning = color(definition.warning);
+    theme.warning = color(warning);
     theme.warning_foreground = color(canvas);
+    theme.warning_hover = color(warning);
+    theme.warning_active = color(warning);
     theme.info = color(ink);
     theme.info_foreground = color(canvas);
+    theme.info_hover = color(primary_hover);
+    theme.info_active = color(primary_active);
     theme.progress_bar = color(ink);
 
     theme.title_bar = color(canvas);
@@ -272,10 +287,60 @@ mod tests {
     use gpui_component::theme::ThemeMode;
 
     #[test]
+    fn paper_surfaces_stay_subtle_and_text_stays_readable() {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let mut theme = Theme {
+                mode,
+                ..Theme::default()
+            };
+            apply(&mut theme);
+            for color in [
+                theme.background,
+                theme.foreground,
+                theme.popover,
+                theme.border,
+                theme.muted_foreground,
+                theme.secondary,
+                theme.secondary_hover,
+                theme.selection,
+                theme.list_hover,
+                theme.list_active,
+                theme.primary,
+                theme.primary_hover,
+                theme.primary_active,
+                theme.warning,
+                theme.info,
+                theme.ring,
+            ] {
+                let rgb = gpui::hsla_to_rgba(color).color;
+                assert!((rgb.red - rgb.blue).abs() <= 14. / 255.);
+                assert!(
+                    rgb.red + f32::EPSILON >= rgb.green && rgb.green + f32::EPSILON >= rgb.blue
+                );
+            }
+            for panel in [theme.sidebar, theme.muted] {
+                let rgb = gpui::hsla_to_rgba(panel).color;
+                assert!(rgb.red >= rgb.green && rgb.green >= rgb.blue);
+                assert!(rgb.red - rgb.blue <= 11. / 255.);
+            }
+            for text in [theme.foreground, theme.muted_foreground] {
+                for surface in [
+                    theme.list_active,
+                    theme.list_hover,
+                    theme.sidebar,
+                    theme.background,
+                ] {
+                    assert!(crate::theming::contrast(text, surface) >= 4.5);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn embedded_palette_preserves_brand_colors_and_system_typography() {
         for (mode, background, foreground, hover) in [
-            (ThemeMode::Light, 0x00f7_f3ea, 0x0015_1515, 0x002b_2b29),
-            (ThemeMode::Dark, 0x0015_1515, 0x00f7_f3ea, 0x00e8_e3da),
+            (ThemeMode::Light, 0x00f8_f5ee, 0x0015_1515, 0x0030_3030),
+            (ThemeMode::Dark, 0x0015_1515, 0x00fa_f8f4, 0x00e6_e6e6),
         ] {
             let mut theme = Theme {
                 mode,

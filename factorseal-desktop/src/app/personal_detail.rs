@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::{Pixels, ScrollHandle, point};
-use gpui_component::{Icon, progress::ProgressCircle};
+use gpui_component::progress::ProgressCircle;
 
 use super::item_editor::{Draft, EditStart};
 use super::personal_history::{Change, Direction, Step};
@@ -27,7 +27,6 @@ pub(super) struct PersonalDetail {
     generation: u64,
     inputs: HashMap<usize, gpui::Entity<SecretInputState>>,
     ticker: Option<Task<()>>,
-    loaded_at: Option<web_time::Instant>,
 }
 
 impl PersonalDetail {
@@ -69,7 +68,6 @@ impl PersonalDetail {
         self.revealed.clear();
         self.scroll.set_offset(point(px(0.), px(0.)));
         self.ticker = None;
-        self.loaded_at = None;
         self.generation = self.generation.wrapping_add(1);
     }
 }
@@ -107,6 +105,14 @@ pub(super) fn field_is_empty(field: &PersonalField) -> bool {
     field.value.is_null() || field.text().is_some_and(str::is_empty)
 }
 
+pub(super) fn is_card_number(kind: PersonalSecretKind, id: &str) -> bool {
+    kind == PersonalSecretKind::Card && id == "number"
+}
+
+pub(super) fn field_is_secret(item: &PersonalSecret, field: &PersonalField) -> bool {
+    field.is_concealed() || is_card_number(item.kind, &field.id)
+}
+
 fn item_fields(item: &PersonalSecret) -> impl Iterator<Item = &PersonalField> {
     item.sections.iter().flat_map(|section| &section.fields)
 }
@@ -126,7 +132,7 @@ fn masked_card_number(ending: &str) -> String {
     format!("•••• •••• •••• {ending}")
 }
 
-fn card_number_text(field: &PersonalField, revealed: bool) -> Option<Zeroizing<String>> {
+pub(super) fn card_number_text(field: &PersonalField, revealed: bool) -> Option<Zeroizing<String>> {
     let ending = field.card_ending()?;
     Some(if revealed {
         grouped_card_number(field.text()?)
@@ -148,14 +154,17 @@ struct JoinedExpiry {
     text: String,
 }
 
-fn expiry_text(month: &str, year: &str) -> String {
-    let (month, year) = (month.trim(), year.trim());
-    let year = if year.len() == 4 && year.bytes().all(|byte| byte.is_ascii_digit()) {
+pub(super) fn short_year(year: &str) -> &str {
+    let year = year.trim();
+    if year.len() == 4 && year.bytes().all(|byte| byte.is_ascii_digit()) {
         &year[2..]
     } else {
         year
-    };
-    format!("{month:0>2}/{year}")
+    }
+}
+
+fn expiry_text(month: &str, year: &str) -> String {
+    format!("{:0>2}/{}", month.trim(), short_year(year))
 }
 
 fn joined_expiry(item: &PersonalSecret) -> Option<JoinedExpiry> {
@@ -190,6 +199,21 @@ fn saved_text(item: &PersonalSecret, index: usize) -> Zeroizing<String> {
         Some(field) => field_text(field, true),
         None => item.notes.clone().unwrap_or_default(),
     })
+}
+
+fn saved_input(
+    item: &PersonalSecret,
+    index: usize,
+    field: &PersonalField,
+    revealed: bool,
+) -> (Zeroizing<String>, bool) {
+    match card_number_text(field, revealed) {
+        Some(text) => (text, false),
+        None => (
+            saved_text(item, index),
+            field_is_secret(item, field) && !revealed,
+        ),
+    }
 }
 
 fn has_section_groups(item: &PersonalSecret) -> bool {
@@ -306,7 +330,7 @@ impl DesktopView {
                 (view.opening == ticket && view.is_unsealed()).then(|| {
                     view.show_vault_item(VaultSelection::Entry(Box::new(entry)), cx);
                     if let Some(result) = early {
-                        view.land_personal_item(result, false, cx);
+                        view.land_personal_item(result, cx);
                     }
                     view.personal_detail.generation
                 })
@@ -317,7 +341,7 @@ impl DesktopView {
             let result = read.await;
             let _ = view.update(cx, |view, cx| {
                 if view.personal_detail.generation == generation && view.is_unsealed() {
-                    view.land_personal_item(result, true, cx);
+                    view.land_personal_item(result, cx);
                 }
             });
         })
@@ -332,7 +356,7 @@ impl DesktopView {
         cx: &mut Context<Self>,
     ) {
         self.show_vault_item(VaultSelection::Entry(Box::new(entry)), cx);
-        self.land_personal_item(Ok((item, version)), false, cx);
+        self.land_personal_item(Ok((item, version)), cx);
     }
 
     pub(super) fn load_personal_item(
@@ -354,7 +378,7 @@ impl DesktopView {
             let _ = view.update(cx, |view, cx| {
                 // Navigation or sealing invalidates an in-flight read.
                 if view.personal_detail.generation == generation && view.is_unsealed() {
-                    view.land_personal_item(result, false, cx);
+                    view.land_personal_item(result, cx);
                 }
             });
         })
@@ -364,14 +388,10 @@ impl DesktopView {
     fn land_personal_item(
         &mut self,
         result: Result<(PersonalSecret, ItemVersion), String>,
-        fade: bool,
         cx: &mut Context<Self>,
     ) {
         match result {
             Ok((item, version)) => {
-                if fade && self.personal_detail.item.is_none() {
-                    self.personal_detail.loaded_at = Some(web_time::Instant::now());
-                }
                 self.personal_detail.inputs.clear();
                 self.initialize_personal_inputs(&item, cx);
                 self.personal_detail.item = Some(item);
@@ -434,7 +454,11 @@ impl DesktopView {
                     .flex_col()
                     .overflow_y_scroll()
                     .track_scroll(scroll)
-                    .child(self.render_personal_item_content(entry, cx).flex_none()),
+                    .child(
+                        self.render_personal_item_content(entry, cx)
+                            .id(entry_element_id("personal-item", entry))
+                            .flex_none(),
+                    ),
             )
             .vertical_scrollbar(scroll)
     }
@@ -473,22 +497,32 @@ impl DesktopView {
             .unwrap_or(kind);
         let editing = self.editing_item();
         let actions = if editing {
-            Some(Self::render_editor_buttons(cx))
+            Self::render_editor_buttons(cx)
         } else {
-            self.personal_detail.item.as_ref().map(|_| {
-                h_flex()
-                    .flex_none()
-                    .ml_auto()
-                    .gap_2()
-                    .child(
-                        button("edit-personal-item")
-                            .icon(Glyph::Pencil)
-                            .label("Edit")
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.begin_edit(EditStart::Top, window, cx);
-                            })),
-                    )
-                    .child(Self::render_personal_more(cx))
+            item_editor::item_actions().when(self.personal_detail.item.is_some(), |actions| {
+                actions.child(
+                    h_flex()
+                        .items_center()
+                        .rounded_md()
+                        .bg(cx.theme().secondary)
+                        .child(
+                            button("edit-personal-item")
+                                .ghost()
+                                .icon(Glyph::Pencil)
+                                .label("Edit")
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    view.begin_edit(EditStart::Top, window, cx);
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .w_px()
+                                .h_4()
+                                .bg(cx.theme().foreground.opacity(0.16)),
+                        )
+                        .child(Self::render_personal_more(cx)),
+                )
             })
         };
         let mut panel = v_flex()
@@ -498,28 +532,21 @@ impl DesktopView {
             .gap_6()
             .p_6()
             .child(
-                h_flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_x_5()
-                    .gap_y_3()
+                item_editor::item_header()
                     .child(personal_entry_icon(
                         entry,
                         self.website_icons.icon(entry),
+                        None,
                         56. / 16.,
                         &theme,
                     ))
                     .child(
-                        v_flex()
-                            .flex_grow(1.)
-                            .flex_basis(item_editor::TITLE_BASIS)
-                            .min_w_0()
-                            .gap_1()
+                        item_editor::item_title()
                             .child(
                                 h_flex()
                                     .min_w_0()
                                     .items_center()
-                                    .gap_2()
+                                    .gap_1()
                                     .map(|row| {
                                         if editing {
                                             row.child(self.render_editor_title(cx))
@@ -528,6 +555,8 @@ impl DesktopView {
                                                 div()
                                                     .min_w_0()
                                                     .text_title()
+                                                    .h(item_editor::TITLE_LINE)
+                                                    .line_height(item_editor::TITLE_LINE)
                                                     .font_semibold()
                                                     .truncate()
                                                     .child(title),
@@ -565,31 +594,28 @@ impl DesktopView {
                                     .child(kind),
                             ),
                     )
-                    .children(actions.map(|actions| {
-                        crate::motion::fade(
-                            if editing {
-                                "item-edit-actions"
-                            } else {
-                                "item-view-actions"
-                            },
-                            actions,
-                        )
-                    })),
+                    .child(actions),
             );
         if let Some(error) = &self.personal_detail.error {
             panel = panel.child(error_banner(error.clone(), theme.danger));
         }
         let Some(item) = &self.personal_detail.item else {
-            return panel.child(crate::motion::after_a_moment(
-                ("personal-item-loading", self.personal_detail.generation),
+            if self.personal_detail.error.is_some() {
+                return panel;
+            }
+            return panel.child(
                 h_flex()
                     .gap_2()
                     .child(Spinner::new().small())
                     .child("Loading item…"),
-            ));
+            );
         };
         if editing {
             return panel.child(self.render_item_editor(cx));
+        }
+        let saved = Draft::from_item(item, |_| ());
+        if item.kind == PersonalSecretKind::Card {
+            panel = panel.child(self.render_payment_card(&saved, cx));
         }
         let grouped = has_section_groups(item);
         let expiry = joined_expiry(item);
@@ -627,27 +653,15 @@ impl DesktopView {
             fields = fields.child(item_editor::field_group(None, trailing, cx));
         }
         panel = panel.child(
-            v_flex()
-                .w_full()
-                .gap_4()
-                .map(|panel| {
-                    let fresh = self
-                        .personal_detail
-                        .loaded_at
-                        .is_some_and(|loaded| loaded.elapsed() < crate::motion::SETTLE);
-                    if fresh {
-                        panel.child(crate::motion::fade(
-                            ("personal-item-fields", self.personal_detail.generation),
-                            fields,
-                        ))
-                    } else {
-                        panel.child(fields)
-                    }
-                })
-                .child(h_flex().child(Self::render_editor_add_field(
-                    Draft::from_item(item, |_| ()).addable(),
-                    cx,
-                ))),
+            fields.child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(Self::render_editor_add_field(saved.addable(), cx))
+                    .children(self.render_copy_status(cx)),
+            ),
         );
         if let Some(recent) = self.render_recent_access(entry, cx) {
             panel = panel.child(recent);
@@ -658,7 +672,6 @@ impl DesktopView {
         {
             panel = panel.child(
                 div()
-                    .px_1()
                     .text_caption()
                     .text_color(theme.muted_foreground)
                     .child(modified),
@@ -671,10 +684,7 @@ impl DesktopView {
         let mut index = 0;
         for field in item_fields(item) {
             let revealed = self.personal_detail.revealed.contains(&index);
-            let (value, masked) = match card_number_text(field, revealed) {
-                Some(text) => (text, false),
-                None => (saved_text(item, index), field.is_concealed() && !revealed),
-            };
+            let (value, masked) = saved_input(item, index, field, revealed);
             self.add_personal_input(index, &value, masked, value.contains('\n'), cx);
             index += 1;
         }
@@ -796,17 +806,19 @@ impl DesktopView {
         let view = cx.weak_entity();
         let overlay = Rc::clone(&self.shortcuts.overlay);
         overlay.set(true);
-        window.open_dialog(cx, move |dialog, _, _| {
+        window.open_dialog(cx, move |dialog, window, _| {
             let view = view.clone();
             let overlay = Rc::clone(&overlay);
             dialog
                 .on_close(move |_, _, _| overlay.set(false))
                 .title(title.clone())
-                .width(px(420.))
+                .width(window.rem_size() * 28.)
                 .close_button(false)
                 .child(div().text_body().child("You can undo this right after."))
                 .footer(
                     DialogFooter::new()
+                        .flex_wrap()
+                        .items_center()
                         .child(
                             button("cancel-delete-personal-item")
                                 .icon(IconName::Close)
@@ -1144,7 +1156,11 @@ impl DesktopView {
         let copy_public_key =
             (public_key && !value.is_empty()).then(|| self.render_copy_public_key(index, cx));
         let actions = PersonalActions {
-            secret: field.is_none_or(PersonalField::is_concealed),
+            secret: self
+                .personal_detail
+                .item()
+                .zip(field)
+                .is_none_or(|(item, field)| field_is_secret(item, field)),
             empty: value.is_empty(),
             has_code: totp.is_some(),
             public_key,
@@ -1155,7 +1171,6 @@ impl DesktopView {
             || IconName::File.into(),
             |field| personal_field_icon(&field.id, &field.field_type),
         );
-        let group: gpui::SharedString = format!("personal-field-{index}").into();
         let edit_on_double_click =
             cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
                 if event.click_count == 2 {
@@ -1165,7 +1180,6 @@ impl DesktopView {
                 }
             });
         item_editor::field_row(("personal-field", index), false, cx)
-            .group(group.clone())
             .on_mouse_down(gpui::MouseButton::Left, edit_on_double_click)
             .child(item_editor::field_label(
                 icon.size(rems(1.)).text_color(muted),
@@ -1182,17 +1196,17 @@ impl DesktopView {
                                 value.child(h_flex().px_3().pb_1().child(copy))
                             }),
                     )
-                    .child(self.render_personal_actions(index, actions, &group, cx)),
+                    .child(self.render_personal_actions(index, label, actions, cx)),
             )
             .children(self.render_copy_countdown(personal_actions::CopiedField::Saved(index), cx))
             .into_any_element()
     }
 
     fn render_copy_public_key(&self, index: usize, cx: &mut Context<Self>) -> Button {
-        let copied = self.personal_copy_confirmed(personal_actions::CopiedField::Saved(index));
+        let copied = self.confirmed_copy(personal_actions::CopiedField::Saved(index));
         button(("copy-public-key", index))
             .small()
-            .icon(if copied {
+            .icon(if copied.is_some() {
                 IconName::Check
             } else {
                 IconName::Copy
@@ -1208,6 +1222,7 @@ impl DesktopView {
         button("personal-item-more")
             .ghost()
             .icon(IconName::Ellipsis)
+            .tooltip("More actions")
             .dropdown_menu(move |menu, _, _| {
                 let view = view.clone();
                 menu.item(PopupMenuItem::new("Delete").icon(Glyph::Trash).on_click(
@@ -1223,26 +1238,12 @@ impl DesktopView {
     fn render_personal_actions(
         &self,
         index: usize,
+        label: &str,
         actions: PersonalActions,
-        group: &gpui::SharedString,
         cx: &mut Context<Self>,
     ) -> Div {
-        let copied = self.personal_copy_confirmed(personal_actions::CopiedField::Saved(index));
+        let copied = self.confirmed_copy(personal_actions::CopiedField::Saved(index));
         let revealed = self.personal_detail.revealed.contains(&index);
-        let shown = copied || revealed;
-        let on_hover = |button: Button| {
-            let button = button.transitions(|transitions| {
-                controls::button_motion(transitions).opacity(crate::motion::hover())
-            });
-            if shown {
-                button.opacity(1.)
-            } else {
-                button
-                    .opacity(0.)
-                    .group_hover(group.clone(), |style| style.opacity(1.))
-                    .focus(|style| style.opacity(1.))
-            }
-        };
         let PersonalActions {
             secret,
             empty,
@@ -1250,57 +1251,57 @@ impl DesktopView {
             public_key,
             website,
         } = actions;
-        let labeled = |button: Button, label: &'static str| button.tooltip(label);
+        let action = |id: &'static str, title: String| {
+            button((id, index))
+                .ghost()
+                .size_8()
+                .p_0()
+                .text_color(cx.theme().muted_foreground)
+                .accessibility_label(title.clone())
+                .tooltip(title)
+        };
         item_editor::field_actions()
-            .children(self.render_copy_status(personal_actions::CopiedField::Saved(index), cx))
-            .when(!empty && !public_key, |row| {
-                row.child(on_hover(
-                    labeled(
-                        button(("copy-personal-field", index))
-                            .ghost()
-                            .icon(if copied {
-                                Icon::new(IconName::Check).text_color(cx.theme().success)
-                            } else {
-                                Icon::new(IconName::Copy)
-                            }),
-                        if copied { "Copied" } else { "Copy" },
-                    )
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        if has_code {
-                            view.copy_personal_code(index, cx);
-                        } else {
-                            view.copy_saved_personal_field(index, cx);
-                        }
-                    })),
-                ))
-            })
             .when_some(website, |row, url| {
-                row.child(on_hover(
-                    labeled(
-                        button(("open-personal-link", index))
-                            .ghost()
-                            .icon(IconName::ExternalLink),
-                        "Open",
-                    )
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
-                ))
+                row.child(
+                    action("open-personal-link", "Open website".into())
+                        .icon(IconName::ExternalLink)
+                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                )
             })
             .when(secret && !empty && !has_code, |row| {
-                row.child(on_hover(
-                    labeled(
-                        button(("reveal-personal-field", index))
-                            .ghost()
-                            .icon(if revealed {
-                                IconName::EyeOff
-                            } else {
-                                IconName::Eye
-                            }),
-                        if revealed { "Hide" } else { "Reveal" },
-                    )
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.toggle_personal_reveal(index, cx);
-                    })),
-                ))
+                let (icon, verb) = if revealed {
+                    (IconName::EyeOff, "Hide")
+                } else {
+                    (IconName::Eye, "Reveal")
+                };
+                row.child(
+                    action("reveal-personal-field", format!("{verb} {label}"))
+                        .icon(icon)
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.toggle_personal_reveal(index, cx);
+                        })),
+                )
+            })
+            .when(!empty && !public_key, |row| {
+                let title = if copied.is_some() {
+                    format!("Copied {label}")
+                } else {
+                    format!("Copy {label}")
+                };
+                let copy = action("copy-personal-field", title.clone());
+                let copy = match copied {
+                    Some(copy_id) => {
+                        copy.child(crate::motion::copy_check(copy_id, cx.theme().success))
+                    }
+                    None => self.copy_button_hint(copy.icon(IconName::Copy), index, title),
+                };
+                row.child(copy.on_click(cx.listener(move |view, _, _, cx| {
+                    if has_code {
+                        view.copy_personal_code(index, cx);
+                    } else {
+                        view.copy_saved_personal_field(index, cx);
+                    }
+                })))
             })
     }
 }
@@ -1379,6 +1380,28 @@ mod tests {
         );
         number.value = "not a number".into();
         assert!(card_number_text(&number, false).is_none());
+    }
+
+    #[test]
+    fn saved_text_card_numbers_stay_masked_until_revealed() {
+        let mut card = PersonalSecret::template(PersonalSecretKind::Card, "Imported".into());
+        let number = &mut card.sections[0].fields[1];
+        number.field_type = PersonalFieldType::Text;
+        number.concealed = false;
+        number.value = "4111-1111-1111-4242".into();
+        let number = &card.sections[0].fields[1];
+        assert!(number.card_ending().is_none());
+        assert!(field_is_secret(&card, number));
+        assert!(saved_input(&card, 1, number, false).1);
+        let (value, masked) = saved_input(&card, 1, number, true);
+        assert!(!masked);
+        assert_eq!(*value, "4111-1111-1111-4242");
+        let draft = Draft::from_item(&card, |seed| seed.concealed);
+        assert!(draft.row(1).unwrap().inputs);
+        assert!(!number.concealed);
+
+        card.kind = PersonalSecretKind::Generic;
+        assert!(!saved_input(&card, 1, &card.sections[0].fields[1], false).1);
     }
 
     #[test]
