@@ -69,6 +69,7 @@
         in
         {
           inherit package;
+          desktop-package = self.packages.x86_64-linux.factorseal-desktop;
           nixos-module = import ./nix/tests/factorseal.nix {
             inherit pkgs;
             module = self.nixosModules.default;
