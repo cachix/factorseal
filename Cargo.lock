@@ -2881,6 +2881,7 @@ dependencies = [
  "data-encoding",
  "directories",
  "ed25519-dalek",
+ "factorseal-sudo",
  "fs2",
  "getrandom 0.3.4",
  "getrandom 0.4.3",
@@ -3034,6 +3035,21 @@ dependencies = [
  "getrandom 0.3.4",
  "libm",
  "siphasher",
+]
+
+[[package]]
+name = "factorseal-sudo"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "hex",
+ "ml-dsa",
+ "nix",
+ "pkg-config",
+ "serde",
+ "sha2 0.10.9",
+ "tempfile",
+ "zbus 6.2.1",
 ]
 
 [[package]]

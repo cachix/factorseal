@@ -34,6 +34,10 @@ struct Callback {
 // Diagnostics name operations and timings, never their payloads or key data.
 fn command_name(command: &Command) -> &'static str {
     match command {
+        #[cfg(target_os = "linux")]
+        Command::ApproveSudo(_) => "sudo-approval",
+        #[cfg(target_os = "linux")]
+        Command::EnrollSudo(_) => "sudo-enrollment",
         Command::State => "state",
         Command::Initialize { .. } => "initialize",
         Command::Invite => "invite",

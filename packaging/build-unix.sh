@@ -44,6 +44,7 @@ trap 'rm -rf "$stage"' EXIT HUP INT TERM
 if [ "$platform" = linux ]; then
     cargo build --locked --profile "$build_profile" \
         --bin factorseal --bin factorseal-parser --bin factorseal-network --bin factorseal-browser
+    cargo build --locked --profile "$build_profile" -p factorseal-sudo --features pam-module,enrollment-service
     target_dir=$(cargo metadata --locked --no-deps --format-version 1 |
         sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
     [ -n "$target_dir" ] || { echo "could not determine Cargo target directory" >&2; exit 1; }
@@ -58,6 +59,18 @@ chmod 0755 "$stage/$archive/run-acceptance.sh"
 
 if [ "$platform" = linux ]; then
     mkdir -p "$stage/$archive/bin" "$stage/$archive/share/systemd/user"
+    install -Dm0755 "$target_dir/$profile_dir/libfactorseal_sudo.so" \
+        "$stage/$archive/lib/security/pam_factorseal.so"
+    install -Dm0755 "$target_dir/$profile_dir/factorseal-sudo-enrollment" \
+        "$stage/$archive/libexec/factorseal-sudo-enrollment"
+    install -Dm0644 packaging/linux/dev.factorseal.SudoEnrollment.conf \
+        "$stage/$archive/share/dbus-1/system.d/dev.factorseal.SudoEnrollment.conf"
+    install -Dm0644 packaging/linux/dev.factorseal.sudo.policy \
+        "$stage/$archive/share/polkit-1/actions/dev.factorseal.sudo.policy"
+    mkdir -p "$stage/$archive/share/systemd/system"
+    sed "s|@INSTALL_DIR@|/usr/local/libexec|g" \
+        packaging/linux/factorseal-sudo-enrollment.service.in \
+        > "$stage/$archive/share/systemd/system/factorseal-sudo-enrollment.service"
     cp "$target_dir/$profile_dir/factorseal" "$stage/$archive/bin/"
     cp "$target_dir/$profile_dir/factorseal-parser" "$target_dir/$profile_dir/factorseal-network" "$target_dir/$profile_dir/factorseal-browser" "$stage/$archive/bin/"
     cp packaging/linux/factorseal-start "$stage/$archive/bin/"

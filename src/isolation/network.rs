@@ -994,6 +994,29 @@ mod tests {
         .unwrap();
         assert_eq!(reopened.view().endpoint, endpoint);
     }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn network_cannot_use_pairing_approval_for_sudo() {
+        let mut permit = Permit::for_action(&Action::Approve([3; 32]));
+        assert!(!authorize(
+            &Command::ApproveSudo(crate::sudo::Request {
+                uid: 1000,
+                challenge: [3; 32],
+                invocation: "sudo \"id\"".to_owned(),
+            }),
+            &mut permit
+        ));
+        assert!(!authorize(
+            &Command::EnrollSudo(crate::sudo::EnrollmentRequest {
+                uid: 1000,
+                challenge: [3; 32],
+                fingerprint: [4; 32],
+            }),
+            &mut permit
+        ));
+        assert!(authorize(&Command::Approve([3; 32]), &mut permit));
+    }
+
     #[test]
     fn network_cannot_approve_pairings_without_an_exact_single_use_ui_permit() {
         let mut permit = None;

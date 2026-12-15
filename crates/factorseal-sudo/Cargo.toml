@@ -1,0 +1,41 @@
+[package]
+name = "factorseal-sudo"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+pam-module = ["dep:getrandom", "dep:hex", "dep:ml-dsa"]
+enrollment-service = ["dep:getrandom", "dep:hex", "dep:ml-dsa", "dep:tempfile", "dep:zbus"]
+
+[[bin]]
+name = "factorseal-sudo-enrollment"
+path = "src/bin/enrollment.rs"
+required-features = ["enrollment-service"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+getrandom = { version = "0.3.3", optional = true }
+hex = { version = "0.4.3", optional = true }
+ml-dsa = { version = "0.1.1", optional = true }
+nix = { version = "0.31.3", features = ["poll", "socket", "user"] }
+serde = { version = "1.0.219", features = ["derive"] }
+sha2 = "0.10.9"
+tempfile = { version = "3.20.0", optional = true }
+zbus = { version = "6.2.1", default-features = false, features = ["tokio", "proxy", "service"], optional = true }
+
+[build-dependencies]
+pkg-config = "0.3"
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+doc_markdown = "allow"
+missing_errors_doc = "allow"

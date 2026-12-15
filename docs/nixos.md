@@ -47,6 +47,43 @@ Open FactorSeal from your app menu and create your vault. After that, it
 starts sealed in the tray each time you log in. When an app asks for a
 password, FactorSeal asks you to unseal and shows which app is asking.
 
+## Sudo approvals
+
+In Desktop mode the module installs the PAM rule and enrollment service by
+default when sudo or sudo-rs is enabled. Each account keeps its usual sudo
+authentication until it enrolls. Sudoers still controls which commands you
+can run and how long sudo caches authentication.
+
+Keep an independent administrator session available while testing. Once
+enrolled, a sealed vault, a stopped Desktop, a denial or a timeout blocks
+fresh sudo authentication, even with the correct account password.
+
+1. Unlock your vault in a trusted local desktop session with a polkit agent.
+2. Open **Settings → Security → Enable sudo approvals**. Compare the fingerprint
+   with the one in the administrator prompt before authenticating.
+3. Run `sudo -k id -u`. Check the command in Desktop and choose **Approve**.
+   The terminal should print `0` without asking for your password.
+
+If Settings cannot check enrollment, verify that
+`factorseal-sudo-enrollment.service` is running and choose **Try again**.
+This only refreshes the status. It never enrolls or replaces a key.
+
+The service saves your vault's public key in `/var/lib/factorseal/sudo/<UID>.pub`.
+On systems with an ephemeral root, persist the directory with a bind mount.
+FactorSeal rejects symlinks in this path. To change vaults, choose **Replace
+sudo key** and authenticate again.
+
+To revoke enrollment, an administrator removes that account's file and the
+user runs `sudo -K` to clear cached credentials. To disable interactive enrollment
+and ignore stored keys, set `services.factorseal.sudo.enrollment.enable = false;`
+and rebuild.
+
+Administrators can instead set `services.factorseal.sudo.publicKeys."1000"`
+to the hex `public_signing_key` from `factorseal status` for UID 1000. This
+setting takes precedence over interactive enrollment. When removing a managed
+key, also remove any previous interactive key for that UID to prevent it from
+taking effect again.
+
 ## Without Desktop
 
 Set `mode = "agent"` to run the vault as a background service with no window.
@@ -68,6 +105,8 @@ $ factorseal-start
 | `mode` | `"agent"` | `"desktop"` runs the app in the tray. `"agent"` runs a background service. |
 | `users` | `[ ]` | Users who can reach the TPM. Add yourself. |
 | `desktop.autostart` | `true` | Starts Desktop in the tray when you log in. |
+| `sudo.enrollment.enable` | Desktop with sudo or sudo-rs | Allows enrollment in Settings and uses enrolled keys. |
+| `sudo.publicKeys` | `{ }` | Maps numeric UIDs to vault public signing keys managed by NixOS. |
 | `idleSeconds` | `300` | Seals the vault after this many seconds without use. |
 | `maximumSeconds` | `28800` | Seals the vault this many seconds after you unseal it, even in use. |
 

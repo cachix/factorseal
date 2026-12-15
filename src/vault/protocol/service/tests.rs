@@ -149,6 +149,59 @@ fn service(now: u64, policy: UnsealLeasePolicy) -> (tempfile::TempDir, VaultServ
     (directory, VaultService::new(store, now, policy).unwrap())
 }
 
+#[cfg(all(feature = "personal-sync", target_os = "linux"))]
+#[test]
+fn sudo_signatures_are_bound_to_their_purpose_and_require_a_live_vault() {
+    use crate::desktop_worker::sync::{Command, Reply};
+
+    let uid = crate::sudo::current_uid();
+    if uid == 0 {
+        return;
+    }
+    let (directory, service) = service(100, UnsealLeasePolicy::default());
+    let metadata = Vault::inspect(directory.path().join("factorseal")).unwrap();
+    let request = crate::sudo::Request {
+        uid,
+        challenge: [7; 32],
+        invocation: "sudo \"id\"".into(),
+    };
+    let request_payload = request.payload().unwrap();
+    let Reply::SudoSignature(signature) = Command::ApproveSudo(request.clone())
+        .execute(&service)
+        .unwrap()
+    else {
+        panic!("expected a sudo approval signature");
+    };
+    crate::vault::signature::verify(metadata.public_signing_key(), &request_payload, &signature)
+        .unwrap();
+    let enrollment = crate::sudo::EnrollmentRequest {
+        uid,
+        challenge: request.challenge,
+        fingerprint: crate::sudo::key_fingerprint(metadata.public_signing_key()),
+    };
+    let Reply::SudoSignature(proof) = Command::EnrollSudo(enrollment.clone())
+        .execute(&service)
+        .unwrap()
+    else {
+        panic!("expected a sudo enrollment signature");
+    };
+    crate::vault::signature::verify(metadata.public_signing_key(), &enrollment.payload(), &proof)
+        .unwrap();
+    assert!(
+        crate::vault::signature::verify(metadata.public_signing_key(), &request_payload, &proof)
+            .is_err()
+    );
+    service.seal().unwrap();
+    assert!(matches!(
+        Command::ApproveSudo(request).execute(&service),
+        Err(VaultError::Sealed)
+    ));
+    assert!(matches!(
+        Command::EnrollSudo(enrollment).execute(&service),
+        Err(VaultError::Sealed)
+    ));
+}
+
 fn caller() -> CallerIdentity {
     CallerIdentity::new(
         CallerPlatform::Linux,
