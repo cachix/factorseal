@@ -49,6 +49,15 @@ pub enum Site {
     App(String),
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FillConsent {
+    #[default]
+    Linked,
+    Once,
+    Remember,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Lease {
@@ -165,6 +174,8 @@ pub enum Request {
     Fill {
         id: String,
         site: Site,
+        #[serde(default)]
+        consent: FillConsent,
     },
     SaveLogin {
         site: Site,
@@ -355,12 +366,14 @@ pub struct Login {
     pub id: String,
     pub title: String,
     pub username: String,
+    pub related_origin: Option<String>,
 }
 
 impl Drop for Login {
     fn drop(&mut self) {
         self.title.zeroize();
         self.username.zeroize();
+        self.related_origin.zeroize();
     }
 }
 
@@ -375,7 +388,7 @@ pub struct Access {
     pub item: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Requester {
     App,

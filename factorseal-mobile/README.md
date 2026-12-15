@@ -1,38 +1,60 @@
 # FactorSeal for Android and iOS
 
-Keeps your personal secrets on your phone and syncs them with Desktop. Needs
-Android 10+ with a hardware-backed Keystore, or iOS 16+.
+The mobile vault uses Rust and GPUI. The editor in `platform/gpui`, IBM Plex
+Sans, icons and the vault engine are shared with Desktop. The phone views in
+`core/src/ui` call the vault directly.
 
-To pair, open **Devices** and scan the code from Desktop.
+## Using the vault
 
-On Android, turn on autofill under **Settings**, then **Security**, then
-**Autofill**.
+Create a vault on a phone with Android 10 or later and a hardware-backed
+Keystore, or iOS 16 or later. Choose how to unlock it. If biometrics can unlock
+the vault on their own, **Settings** under **Security** offers an automatic prompt on open. Cancel
+the prompt to use another available method.
 
-## Security
+Tap **+** to add an item. Hold a vault row or tap its three dots for quick
+actions. **Add field** offers unused fields for that item and nine custom
+types. Tap a custom field’s type to change it. Tap **Save** to keep the edit.
+Websites and custom URLs on logins are both used for autofill.
 
-The Android Keystore wraps the vault key. On iOS, the key is a Keychain item
-that only your device can read. The vault seals when the screen locks. Copied
-secrets clear after 30 seconds. See the
-[privacy policy](https://factorseal.dev/privacy/#android-and-ios).
+**Settings** includes security, appearance, password generation, activity,
+transfer and backup. Under **Appearance**, choose System, Light or Dark and
+turn on **Reduce motion** to skip the unlock animation.
 
-## Build for Android
+To pair a device, open **Devices** and scan the pairing code from Desktop.
+
+On Android, choose **Settings** and **Autofill settings** to enable FactorSeal.
+Review the destination before sharing a login. **Fill once** leaves it
+unlinked. **Fill and link** remembers that specific app or HTTPS origin.
+
+The vault seals when the screen locks. Copied secrets expire after 30 seconds.
+Android retries clipboard cleanup on return if background access was blocked.
+See the [privacy policy](https://factorseal.dev/privacy/#android-and-ios).
+
+## Android development
+
+Gradle packages the Rust app. The Java sources under `androidApp/src/main/java`
+adapt Android's activity, surface, input, biometric prompt, camera, document
+picker, clipboard and autofill services. The autofill service and its private
+activity run in a separate process with a short vault lease.
 
 ```console
 $ devenv shell
-$ ./gradlew :androidApp:installDebug -Pfactorseal.abis=arm64-v8a
-$ ./gradlew :shared:testAndroidHostTest
-$ cargo test -p factorseal-mobile
+$ ./gradlew :androidApp:assembleDebug -Pfactorseal.preview=true -Pfactorseal.abis=arm64-v8a
+$ ./gradlew :androidApp:testDebugUnitTest :androidApp:lintDebug
+$ cargo test --locked -p factorseal-mobile --features gpui
 ```
 
-The emulator has no hardware Keystore and cannot create a vault. Use a real
-phone.
+A debug build with `-Pfactorseal.preview=true` installs as **FactorSeal
+Preview** with a separate app ID, vault and keys. Standard builds preserve
+the original app ID and vault path. Upgrading requires the same signing key.
+Uninstalling deletes the vault. A software emulator can exercise the UI but
+cannot create a hardware-backed vault.
 
-## Build for iOS
+## iOS development
 
-Needs a Mac with Xcode, JDK 21, XcodeGen and the Rust iOS targets.
-
-```console
-$ ./scripts/build-ios-core.sh
-$ xcodegen --spec iosApp/project.yml
-$ open iosApp/FactorSeal.xcodeproj
-```
+The Swift host handles UIKit lifecycle, privacy covers, file dialogs and
+camera access. On a Mac with Xcode, XcodeGen and Rust's ARM64 device and
+simulator targets, generate the project with `xcodegen --spec iosApp/project.yml`.
+Open the FactorSeal scheme in `iosApp/FactorSeal.xcodeproj`. Xcode builds the
+Rust library for the selected platform. The simulator check is
+`scripts/ios-smoke.sh`.

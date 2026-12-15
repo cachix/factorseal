@@ -1,6 +1,6 @@
 [package]
 name = "factorseal-mobile"
-description = "The FactorSeal vault core embedded by the Android and iOS apps"
+description = "The FactorSeal vault core and GPUI app for Android and iOS"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.91"
@@ -11,7 +11,14 @@ publish = false
 [lib]
 crate-type = ["cdylib", "staticlib", "rlib"]
 
+[features]
+gpui = ["dep:jiff","dep:android-activity", "dep:gpui", "dep:gpui_platform", "dep:gpui_mobile", "dep:jni22", "dep:ndk", "dep:async-channel"]
+
 [dependencies]
+jiff = { version = "0.2.35", features = ["js"], optional = true }
+gpui = { package = "gpui-ce", version = "0.3.0", optional = true }
+gpui_platform = { package = "gpui_ce_platform", version = "0.3.0", default-features = false, features = ["x11", "wayland"], optional = true }
+async-channel = { version = "2.5", optional = true }
 factorseal = { path = "../..", default-features = false, features = ["vault-store", "key-protection", "personal-sync-iroh", "personal-qr", "personal-tools", "transfer", "vault-client"] }
 data-encoding = "2.11.1"
 hex = "0.4.3"
@@ -23,12 +30,17 @@ zeroize = "1.8.1"
 [target.'cfg(target_os = "android")'.dependencies]
 hardwareseal = { version = "0.1.0", path = "../../crates/hardwareseal", features = ["android"] }
 jni = "0.21.1"
+android-activity = { version = "0.6", features = ["native-activity"], optional = true }
+gpui_mobile = { package = "gpui_ce_mobile", version = "0.3.0", optional = true }
+jni22 = { package = "jni", version = "0.22", optional = true }
+ndk = { version = "0.9", features = ["nativewindow"], optional = true }
 ndk-context = "0.1.1"
 
 [target.'cfg(target_os = "ios")'.dependencies]
 hardwareseal = { version = "0.1.0", path = "../../crates/hardwareseal", features = ["apple"] }
 
 [dev-dependencies]
+gpui_ce_parley = { version = "0.3.0", default-features = false }
 qrcode = { version = "0.14.1", default-features = false }
 tempfile = "3.20.0"
 
