@@ -16,6 +16,19 @@ use gpui::{
 use std::ops::{Deref, Range};
 use zeroize::Zeroizing;
 
+// Android sends physical keys as GPUI key events, not IME commits. Only use
+// the character supplied by the keyboard, never a guessed key name or shortcut.
+#[cfg(any(target_os = "android", test))]
+fn android_key_text(event: &KeyDownEvent) -> Option<&str> {
+    let key = &event.keystroke;
+    if !event.prefer_character_input || key.modifiers.control || key.modifiers.platform {
+        return None;
+    }
+    key.key_char
+        .as_deref()
+        .filter(|text| !text.is_empty() && !text.contains(char::is_control))
+}
+
 fn line_x_for_index(line: &gpui::ShapedLine, index: usize) -> Pixels {
     line.platform_layout
         .caret_bounds(
@@ -98,6 +111,8 @@ impl Deref for LockedText {
 struct SecretBuffer {
     text: LockedText,
     allocation_failed: bool,
+    // The last edit was refused because it did not fit.
+    too_long: bool,
     multiline: bool,
 }
 impl SecretBuffer {
@@ -114,9 +129,12 @@ impl SecretBuffer {
             || range.end > self.text.len()
             || !self.text.is_char_boundary(range.start)
             || !self.text.is_char_boundary(range.end)
-            || self.text.len() - range.len() + text.len() > MAX_BYTES
             || (!self.multiline && text.contains(['\n', '\r']))
         {
+            return false;
+        }
+        if self.text.len() - range.len() + text.len() > MAX_BYTES {
+            self.too_long = true;
             return false;
         }
         // Allocate and lock before copying; the superseded mapping wipes on drop.
@@ -129,6 +147,7 @@ impl SecretBuffer {
         next[range.start + text.len()..].copy_from_slice(self.text[range.end..].as_bytes());
         self.text = LockedText(next);
         self.allocation_failed = false;
+        self.too_long = false;
         true
     }
     fn byte_offset(&self, offset: usize) -> usize {
@@ -181,6 +200,10 @@ impl SecretInputState {
     pub(crate) fn masked(mut self, masked: bool) -> Self {
         self.masked = masked;
         self
+    }
+    #[cfg(target_os = "android")]
+    pub(crate) fn is_multiline(&self) -> bool {
+        self.secret.multiline
     }
     pub(crate) fn is_masked(&self) -> bool {
         self.masked
@@ -472,6 +495,10 @@ impl SecretInputState {
                 self.marked = None;
                 cx.notify();
             }
+            #[cfg(target_os = "android")]
+            _ if let Some(text) = android_key_text(event) => {
+                self.replace_text_in_range(None, text, window, cx);
+            }
             _ => return,
         }
         cx.stop_propagation();
@@ -741,9 +768,16 @@ impl Render for SecretInputState {
             .w_full()
             .child(input)
             .when_some(tooltip, truncation_tip)
-            .when(self.secret.allocation_failed, |this| {
-                this.child(div().text_caption().child("Unable to secure input memory"))
-            })
+            .when(
+                self.secret.allocation_failed || self.secret.too_long,
+                |this| {
+                    this.child(div().text_caption().child(if self.secret.too_long {
+                        "Too long. A field holds up to 64 KB."
+                    } else {
+                        "Unable to secure input memory"
+                    }))
+                },
+            )
     }
 }
 
@@ -833,6 +867,30 @@ impl SecretInputState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn android_text_input_keeps_characters_separate_from_actions() {
+        let mut event = KeyDownEvent {
+            keystroke: gpui::Keystroke {
+                key: "2".into(),
+                key_char: Some("@".into()),
+                modifiers: gpui::Modifiers::default(),
+            },
+            is_held: false,
+            prefer_character_input: true,
+        };
+        assert_eq!(android_key_text(&event), Some("@"));
+        event.keystroke.modifiers.control = true;
+        assert_eq!(android_key_text(&event), None);
+        event.keystroke.modifiers.control = false;
+        event.prefer_character_input = false;
+        assert_eq!(android_key_text(&event), None);
+        event.prefer_character_input = true;
+        for text in ["\n", "\t", "\u{7f}", ""] {
+            event.keystroke.key_char = Some(text.into());
+            assert_eq!(android_key_text(&event), None);
+        }
+    }
 
     fn text_system() -> std::sync::Arc<gpui::TextSystem> {
         let system = std::sync::Arc::new(gpui::TextSystem::new(std::sync::Arc::new(
@@ -945,8 +1003,10 @@ mod tests {
         assert!(secret.replace(0..0, &text));
         assert_eq!(&*secret.text, text);
         assert!(!secret.replace(0..0, "x"));
+        assert!(secret.too_long);
         assert_eq!(&*secret.text, text);
         assert!(secret.replace(0..MAX_BYTES, ""));
+        assert!(!secret.too_long);
         assert!(secret.text.is_empty());
     }
     #[test]

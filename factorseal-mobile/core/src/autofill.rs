@@ -113,8 +113,13 @@ pub(crate) fn access(record: AccessRecord) -> Access {
     }
 }
 
-pub(crate) fn login(item: &PersonalSecret, related_origin: Option<String>) -> Login {
+pub(crate) fn login(
+    item: &PersonalSecret,
+    version: [u8; 32],
+    related_origin: Option<String>,
+) -> Login {
     Login {
+        version,
         id: item.id.clone(),
         title: item.title.clone(),
         username: item.username().unwrap_or_default().to_owned(),
@@ -182,6 +187,18 @@ fn websites(item: &PersonalSecret) -> impl Iterator<Item = &str> {
     fields(item)
         .filter(|field| field.field_type == PersonalFieldType::Url)
         .filter_map(PersonalField::text)
+}
+
+// This is the address an edited Website would grant to Autofill, not a
+// display URL. Never put the path, query or fragment in a link decision.
+#[cfg(feature = "gpui")]
+pub(crate) fn linked_destination(address: &str) -> Option<String> {
+    let trimmed = address.trim();
+    if let Some(package) = trimmed.strip_prefix(APP_SCHEME) {
+        is_package(package).then(|| trimmed.to_owned())
+    } else {
+        website::origin(address)
+    }
 }
 
 fn is_package(name: &str) -> bool {

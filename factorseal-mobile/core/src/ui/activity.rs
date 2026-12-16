@@ -3,7 +3,8 @@ use crate::api::Requester;
 use jiff::{Zoned, tz::TimeZone};
 #[path = "../../../../platform/gpui/activity_text.rs"]
 mod activity_text;
-use activity_text::{day_label, visible_text, website_host, zoned};
+pub(super) use activity_text::visible_text;
+use activity_text::{day_label, website_host, zoned};
 
 pub(super) struct Log {
     groups: Vec<Group>,
@@ -76,11 +77,7 @@ impl From<Vec<Access>> for Log {
 
 impl Mobile {
     pub(super) fn activity_screen(&self, log: &Log, cx: &mut Context<Self>) -> Div {
-        let mut list = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(self.settings_header("Activity", cx));
+        let mut list = div().flex().flex_col().gap_3();
         if log.groups.is_empty() {
             return list.child(
                 div()
@@ -174,7 +171,7 @@ impl Mobile {
                         Requester::Program => "Program",
                     }),
             )
-            .child(div().child(visible_text(&entry.name)))
+            .child(div().child(breakable(&visible_text(&entry.name))))
             .child(
                 div()
                     .pt_1()

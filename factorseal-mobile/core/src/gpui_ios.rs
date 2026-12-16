@@ -100,5 +100,10 @@ pub unsafe extern "C" fn factorseal_gpui_file_picked(bytes: *const u8, length: u
         // The document picker releases its Data after this call returns.
         unsafe { std::slice::from_raw_parts(bytes, length) }.to_vec()
     };
-    ui::file_picked(data);
+    ui::file_picked(Some(data));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn factorseal_gpui_file_cancelled() {
+    ui::file_picked(None);
 }

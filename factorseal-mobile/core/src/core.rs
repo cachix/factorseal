@@ -1,7 +1,7 @@
 use crate::api::{
-    Code, Draft, ErrorCode, Factor, FillConsent, Format, GeneratorOptions, GeneratorStyle, Kind,
-    Lease, LoginChange, Platform, Request, Response, Revealed, Secret, Site, Status, Strength,
-    Summary, TransferKey, VaultState,
+    Code, CodeAction, Draft, ErrorCode, Factor, FillConsent, Format, GeneratorOptions,
+    GeneratorStyle, Kind, Lease, LoginChange, Platform, Request, Response, Revealed, SaveTarget,
+    Secret, Site, Status, Strength, Summary, TransferKey, VaultState,
 };
 use crate::autofill::{self, Target};
 use crate::items;
@@ -77,7 +77,28 @@ pub(crate) struct Core {
     restore: Mutex<Option<PersonalSecret>>,
     import: Mutex<Option<(u64, ReviewedImport)>>,
     import_generation: AtomicU64,
-    codes: Mutex<Option<(String, Vec<Generator>)>>,
+    codes: Mutex<Option<CodeCache>>,
+}
+
+struct CodeCache {
+    id: String,
+    version: [u8; 32],
+    generators: Vec<Generator>,
+}
+
+impl CodeCache {
+    fn new(item: &PersonalSecret, version: [u8; 32]) -> Self {
+        Self {
+            id: item.id.clone(),
+            version,
+            generators: generators(item),
+        }
+    }
+    fn current(&self) -> Response {
+        Response::Codes {
+            codes: codes(&self.generators, totp::unix_now()),
+        }
+    }
 }
 
 struct Generator {
@@ -146,24 +167,19 @@ impl Core {
             Request::RatePassword { password } => Ok(rate(&password.0)),
             Request::Items => self.items().map(|items| Response::Items { items }),
             Request::Item { id } => self.item(&id),
-            Request::Reveal { id, section, field } => self.reveal(&id, &section, &field),
-            Request::Codes { id } => self.codes(&id),
+            Request::Reveal {
+                id,
+                section,
+                field,
+                version,
+            } => self.reveal(&id, &section, &field, version.as_deref()),
+            Request::Codes { id, action } => self.codes(&id, &action),
             Request::Template { kind } => Ok(Response::Draft {
                 item: items::draft(&templates::new_item(items::kind_to_core(kind)), None),
             }),
-            Request::Edit { id } => {
-                let (item, version) = self.read(&id)?;
-                Ok(Response::Draft {
-                    item: items::draft(&item, Some(&version)),
-                })
-            }
+            Request::Edit { id } => self.edit(&id),
             Request::Save { item, version } => self.save(&item, version.as_deref()),
-            Request::Favorite { id, favorite } => {
-                let (mut item, version) = self.read(&id)?;
-                item.favorite = favorite;
-                let version = self.write(&item, Some(&version))?;
-                Ok(Response::Saved { id, version })
-            }
+            Request::Favorite { id, favorite } => self.favorite(id, favorite),
             Request::Delete { id, version } => self.delete(&id, &version),
             Request::Restore => self.restore(),
             Request::Generate { options } => generate(options),
@@ -201,54 +217,105 @@ impl Core {
                 revealed,
             } => self.import_details(review, item, &revealed),
             Request::ImportCommit { review, choices } => self.commit_import(review, &choices),
-            Request::ImportCancel { review } => {
-                let mut pending = self.import.lock().unwrap_or_else(PoisonError::into_inner);
-                if pending.as_ref().is_some_and(|(id, _)| *id == review) {
-                    pending.take();
-                }
-                drop(pending);
-                self.status().map(Response::Status)
-            }
+            Request::ImportCancel { review } => self.cancel_import(review),
             Request::Logins { site } => self.logins(&site),
-            Request::Fill { id, site, consent } => self.fill(&id, &site, consent),
+            Request::Fill {
+                id,
+                site,
+                consent,
+                version,
+            } => self.fill(&id, &site, consent, version),
             Request::Activity => self.activity(),
             Request::SaveLogin {
+                expected,
                 site,
                 title,
                 username,
                 password,
-            } => self.save_login(&site, &title, &username.0, &password.0),
+            } => self.save_login(&site, &title, &username.0, &password.0, expected),
         }
+    }
+
+    fn edit(&self, id: &str) -> Outcome<Response> {
+        let (item, version) = self.read(id)?;
+        Ok(Response::Draft {
+            item: items::draft(&item, Some(&version)),
+        })
+    }
+
+    fn favorite(&self, id: String, favorite: bool) -> Outcome<Response> {
+        let (mut item, version) = self.read(&id)?;
+        item.favorite = favorite;
+        let version = self.write(&item, Some(&version))?;
+        Ok(Response::Saved { id, version })
     }
 
     fn item(&self, id: &str) -> Outcome<Response> {
         let (item, version) = self.read(id)?;
         *self.codes.lock().unwrap_or_else(PoisonError::into_inner) =
-            Some((item.id.clone(), generators(&item)));
+            Some(CodeCache::new(&item, version));
         Ok(Response::Item {
             item: items::view(&item, Some(&version), false),
         })
     }
 
-    fn codes(&self, id: &str) -> Outcome<Response> {
+    fn codes(&self, id: &str, action: &CodeAction) -> Outcome<Response> {
+        // A copy is user input. Re-read the login so a peer cannot silently
+        // replace a setup key between the displayed page and the tap.
+        if let CodeAction::Copy(version) = action {
+            let item = self.displayed_item(id, Some(version))?;
+            return Ok(Response::Codes {
+                codes: codes(&generators(&item), totp::unix_now()),
+            });
+        }
+        // Reading the vault would renew its lease. A timer may only use the
+        // exact cache populated when this version of the item was opened.
         self.require_live()?;
-        let cached = self
-            .codes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take_if(|(cached, _)| cached == id);
-        let generators = match cached {
-            Some((_, generators)) => generators,
-            None => generators(&self.read(id)?.0),
-        };
-        let codes = codes(&generators, totp::unix_now());
-        *self.codes.lock().unwrap_or_else(PoisonError::into_inner) =
-            Some((id.to_owned(), generators));
-        Ok(Response::Codes { codes })
+        {
+            let cache = self.codes.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(entry) = cache.as_ref().filter(|entry| entry.id == id)
+                && match action {
+                    CodeAction::Refresh(version) => entry.version == parse_version(version)?,
+                    _ => true,
+                }
+            {
+                return Ok(entry.current());
+            }
+        }
+        if !matches!(action, CodeAction::Read) {
+            return Err(Failure::new(
+                ErrorCode::Changed,
+                "Open the item again to refresh codes.",
+            ));
+        }
+        let (item, version) = self.read(id)?;
+        let entry = CodeCache::new(&item, version);
+        let response = entry.current();
+        *self.codes.lock().unwrap_or_else(PoisonError::into_inner) = Some(entry);
+        Ok(response)
     }
 
-    fn reveal(&self, id: &str, section: &str, field: &str) -> Outcome<Response> {
-        let (item, _) = self.read(id)?;
+    fn displayed_item(&self, id: &str, expected: Option<&str>) -> Outcome<PersonalSecret> {
+        let (item, version) = self.read(id)?;
+        if let Some(expected) = expected
+            && parse_version(expected)? != version
+        {
+            return Err(Failure::new(
+                ErrorCode::Changed,
+                "Item changed. Review it again.",
+            ));
+        }
+        Ok(item)
+    }
+
+    fn reveal(
+        &self,
+        id: &str,
+        section: &str,
+        field: &str,
+        expected: Option<&str>,
+    ) -> Outcome<Response> {
+        let item = self.displayed_item(id, expected)?;
         items::reveal(&item, section, field)
             .map(|value| Response::Value {
                 value: Revealed(value),
@@ -260,23 +327,33 @@ impl Core {
         let target = Target::of(site)?;
         let mut linked = Vec::new();
         let mut others = Vec::new();
-        for (item, _) in self.login_items()? {
+        for (item, version) in self.login_items()? {
             if !item.is_fillable_login() {
                 continue;
             }
             if target.links(&item) {
-                linked.push(autofill::login(&item, None));
+                linked.push(autofill::login(&item, version, None));
             } else {
-                others.push(autofill::login(&item, target.related_origin(&item)));
+                others.push(autofill::login(
+                    &item,
+                    version,
+                    target.related_origin(&item),
+                ));
             }
         }
         others.sort_by_key(|login| login.related_origin.is_none());
         Ok(Response::Logins { linked, others })
     }
 
-    fn fill(&self, id: &str, site: &Site, consent: FillConsent) -> Outcome<Response> {
+    fn fill(
+        &self,
+        id: &str,
+        site: &Site,
+        consent: FillConsent,
+        version: Option<[u8; 32]>,
+    ) -> Outcome<Response> {
         let target = Target::of(site)?;
-        let filled = self.fill_target(id, &target, consent);
+        let filled = self.fill_target(id, &target, consent, version);
         let outcome = match &filled {
             Ok(_) => Some(AccessOutcome::Allowed),
             Err(failure) if failure.code == ErrorCode::Denied => Some(AccessOutcome::Denied),
@@ -294,8 +371,20 @@ impl Core {
         filled
     }
 
-    fn fill_target(&self, id: &str, target: &Target, consent: FillConsent) -> Outcome<Response> {
+    fn fill_target(
+        &self,
+        id: &str,
+        target: &Target,
+        consent: FillConsent,
+        expected: Option<[u8; 32]>,
+    ) -> Outcome<Response> {
         let (mut item, version) = self.read(id)?;
+        if expected.is_some_and(|v| v != version) {
+            return Err(Failure::new(
+                ErrorCode::Changed,
+                "Login changed. Review it again.",
+            ));
+        }
         if !item.is_fillable_login() {
             return Err(Failure::new(
                 ErrorCode::Invalid,
@@ -350,6 +439,7 @@ impl Core {
         title: &str,
         username: &str,
         password: &str,
+        expected: Option<SaveTarget>,
     ) -> Outcome<Response> {
         let target = Target::of(site)?;
         if password.is_empty() {
@@ -365,6 +455,19 @@ impl Core {
                         .is_some_and(|(name, _)| name == username)
             })
             .collect();
+        if let Some(expected) = expected {
+            let actual = match saved.as_slice() {
+                [] => Some(SaveTarget::New),
+                [(_, version)] => Some(SaveTarget::Update(*version)),
+                _ => None,
+            };
+            if actual != Some(expected) {
+                return Err(Failure::new(
+                    ErrorCode::Changed,
+                    "Login changed. Review it again.",
+                ));
+            }
+        }
         let (item, change) = match saved.pop() {
             None => {
                 let item = autofill::new_login(&target, title, username, password);
@@ -712,6 +815,14 @@ impl Core {
             .take();
     }
 
+    fn cancel_import(&self, review: u64) -> Outcome<Response> {
+        self.import
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take_if(|(id, _)| *id == review);
+        self.status().map(Response::Status)
+    }
+
     fn clear_import(&self) -> u64 {
         let mut pending = self.import.lock().unwrap_or_else(PoisonError::into_inner);
         let id = self.import_generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -812,7 +923,7 @@ impl Core {
         self.codes
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take_if(|(cached, _)| cached == id);
+            .take_if(|entry| entry.id == id);
         match self.request(VaultAction::Mutate {
             namespace: PERSONAL_SECRET_NAMESPACE.to_vec(),
             mutations: vec![

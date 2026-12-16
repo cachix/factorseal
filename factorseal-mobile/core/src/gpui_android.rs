@@ -172,12 +172,13 @@ pub extern "system" fn Java_com_cachix_factorseal_android_GpuiActivity_imeInset(
 pub extern "system" fn Java_com_cachix_factorseal_android_GpuiActivity_backStarted(
     _env: EnvUnowned<'_>,
     _activity: JObject<'_>,
+    right: bool,
 ) -> bool {
     // At the root the gesture leaves the app. GPUI draws nothing for it.
     if !ui::can_go_back() {
         return false;
     }
-    ui::back_gesture(ui::BackGesture::Start);
+    ui::back_gesture(ui::BackGesture::Start { right });
     true
 }
 
@@ -303,7 +304,12 @@ pub extern "system" fn Java_com_cachix_factorseal_android_DocumentPicker_picked(
     bytes: JByteArray<'_>,
 ) {
     env.with_env(|env| -> Result<(), Error> {
-        ui::file_picked(env.convert_byte_array(&bytes)?);
+        let data = if bytes.as_raw().is_null() {
+            None
+        } else {
+            Some(env.convert_byte_array(&bytes)?)
+        };
+        ui::file_picked(data);
         Ok(())
     })
     .resolve::<ThrowRuntimeExAndDefault>();
@@ -396,6 +402,34 @@ fn action(name: &jni22::strings::JNIStr) {
         env.call_method(activity, name, jni_sig!(jni = jni22, "()V"), &[])?
             .v()
     });
+}
+
+// Shared with GpuiSurface. No field values or identifiers cross this bridge.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub(crate) enum EditorHint {
+    Done = 0,
+    Next = 1,
+    NumericNext = 2,
+    Newline = 3,
+    Search = 4,
+}
+
+pub(crate) fn editor_hint(hint: EditorHint, reopen: bool) {
+    with_activity(|env, activity| {
+        env.call_method(
+            activity,
+            jni_str!(jni = jni22, "gpuiEditorHint"),
+            jni_sig!(jni = jni22, "(I)V"),
+            &[JValue::Int(hint as i32)],
+        )?
+        .v()
+    });
+    if reopen {
+        // Run through the host so the dismissed session is retired and
+        // subsequent compositions can only reach the new input.
+        jni::show_keyboard_android(gpui_mobile::KeyboardType::Default);
+    }
 }
 
 pub(crate) fn clear_clipboard() {

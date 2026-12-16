@@ -9,7 +9,7 @@ use std::sync::{
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Gesture {
-    Start,
+    Start { right: bool },
     Progress(f32),
     Cancel,
     Commit,
@@ -30,15 +30,10 @@ impl Tracker {
             self.active = None;
         }
         match (self.active, gesture) {
-            (None, Gesture::Start) => {
+            (_, Gesture::Start { .. }) => {
                 self.active = Some(epoch);
                 self.progress = 0.;
-                Some(Gesture::Start)
-            }
-            // Android can report a new start without ending the last one.
-            (Some(_), Gesture::Start) => {
-                self.progress = 0.;
-                Some(Gesture::Start)
+                Some(gesture)
             }
             (Some(_), Gesture::Progress(value)) => {
                 let value = if value.is_finite() {
@@ -79,7 +74,7 @@ pub(crate) fn gesture(gesture: Gesture) -> bool {
                 PENDING.fetch_add(1, Ordering::AcqRel);
             }
             // Locking drops queued events unseen. Start a fresh count per gesture.
-            Gesture::Start => PENDING.store(0, Ordering::Release),
+            Gesture::Start { .. } => PENDING.store(0, Ordering::Release),
             Gesture::Cancel | Gesture::Commit => {}
         }
         post(Event::Predictive(gesture));
@@ -101,7 +96,7 @@ pub(super) fn deliver(gesture: Gesture) -> Option<Gesture> {
 
 #[cfg(test)]
 mod tests {
-    use super::Gesture::{Cancel, Commit, Progress, Start};
+    use super::Gesture::{Cancel, Commit, Progress};
     use super::{Gesture, Tracker, deliver, gesture};
 
     fn run(steps: &[(Gesture, u64)]) -> Vec<Option<Gesture>> {
@@ -116,13 +111,13 @@ mod tests {
     fn gesture_runs_start_progress_commit() {
         assert_eq!(
             run(&[
-                (Start, 1),
+                (Gesture::Start { right: false }, 1),
                 (Progress(0.2), 1),
                 (Progress(0.6), 1),
                 (Commit, 1)
             ]),
             [
-                Some(Start),
+                Some(Gesture::Start { right: false }),
                 Some(Progress(0.2)),
                 Some(Progress(0.6)),
                 Some(Commit)
@@ -136,7 +131,7 @@ mod tests {
             run(&[
                 (Progress(0.3), 1),
                 (Commit, 1),
-                (Start, 1),
+                (Gesture::Start { right: false }, 1),
                 (Progress(0.3), 1),
                 (Progress(0.3), 1),
                 (Cancel, 1),
@@ -146,7 +141,7 @@ mod tests {
             [
                 None,
                 None,
-                Some(Start),
+                Some(Gesture::Start { right: false }),
                 Some(Progress(0.3)),
                 None,
                 Some(Cancel),
@@ -160,12 +155,17 @@ mod tests {
     fn progress_is_clamped_and_finite() {
         assert_eq!(
             run(&[
-                (Start, 1),
+                (Gesture::Start { right: false }, 1),
                 (Progress(2.), 1),
                 (Progress(f32::NAN), 1),
                 (Progress(-1.), 1)
             ]),
-            [Some(Start), Some(Progress(1.)), None, Some(Progress(0.))]
+            [
+                Some(Gesture::Start { right: false }),
+                Some(Progress(1.)),
+                None,
+                Some(Progress(0.))
+            ]
         );
     }
 
@@ -173,19 +173,25 @@ mod tests {
     fn locking_ends_the_gesture() {
         assert_eq!(
             run(&[
-                (Start, 1),
+                (Gesture::Start { right: false }, 1),
                 (Progress(0.5), 2),
                 (Commit, 2),
-                (Start, 2),
+                (Gesture::Start { right: true }, 2),
                 (Commit, 2)
             ]),
-            [Some(Start), None, None, Some(Start), Some(Commit)]
+            [
+                Some(Gesture::Start { right: false }),
+                None,
+                None,
+                Some(Gesture::Start { right: true }),
+                Some(Commit)
+            ]
         );
     }
 
     #[test]
     fn only_the_newest_queued_progress_is_drawn() {
-        gesture(Start);
+        gesture(Gesture::Start { right: false });
         gesture(Progress(0.2));
         gesture(Progress(0.4));
         assert_eq!(deliver(Progress(0.2)), None);

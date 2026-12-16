@@ -139,7 +139,7 @@ fn bits(options: Options) -> u32 {
     bits
 }
 
-fn strength_label(strength: Strength) -> &'static str {
+pub(super) fn strength_label(strength: Strength) -> &'static str {
     match strength {
         Strength::Weak => "Weak",
         Strength::Good => "Good",
@@ -224,7 +224,7 @@ impl Mobile {
         let Some(password) = self.generated_password(target) else {
             return;
         };
-        if self.try_copy(&password) {
+        if self.copy(&password, None) {
             let preview = match (target, &mut self.page) {
                 (Target::Settings, _) => self.generated.as_mut(),
                 (Target::Field, Page::Item(page)) => page.generator_preview_mut(),
@@ -232,9 +232,6 @@ impl Mobile {
             };
             if let Some(preview) = preview {
                 preview.copied = Some(Instant::now());
-            }
-            if target == Target::Field {
-                self.notice = None;
             }
         }
     }
@@ -504,7 +501,9 @@ impl Mobile {
         let copy = self
             .button(
                 ("copy-generated", target as usize),
-                if target == Target::Settings {
+                if copied {
+                    "Copied".to_owned()
+                } else if target == Target::Settings {
                     format!("Copy {noun}")
                 } else {
                     "Copy".to_owned()
@@ -541,7 +540,11 @@ impl Mobile {
             Target::Field => row.child(copy.px_4().aria_disabled(!ready)).child(
                 self.primary(
                     "use-generated",
-                    format!("Use {noun}"),
+                    if self.replacing_password(cx) {
+                        format!("Replace {noun}")
+                    } else {
+                        format!("Use {noun}")
+                    },
                     Self::use_generated,
                     cx,
                 )

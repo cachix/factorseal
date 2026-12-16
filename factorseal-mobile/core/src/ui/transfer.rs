@@ -4,6 +4,7 @@ use super::*;
 use data_encoding::BASE64;
 use factorseal::transfer::{
     MAX_TRANSFER_FILE_BYTES, UnusableData,
+    cxf::{self, HybridIdentity, HybridRecipient},
     import_plan::{ImportChange, ImportChoice, ImportSummary},
 };
 
@@ -36,24 +37,97 @@ fn direction_format(format: Format, import: bool) -> Format {
     }
 }
 
+// A file picker can return any document. Check the role of the key before
+// enabling the next step, and never derive a display label from private data.
+struct SelectedKey {
+    key: Secret,
+    label: String,
+}
+
+impl SelectedKey {
+    fn parse(data: &[u8], import: bool) -> Result<Self, &'static str> {
+        if data.is_empty() || data.len() > 64 * 1024 {
+            return Err("Choose a nonempty key file up to 64 KiB.");
+        }
+        let text = std::str::from_utf8(data).map_err(|_| "Choose an age key in a text file.")?;
+        let label = if import {
+            cxf::parse_key_file::<HybridIdentity>(data)
+                .map_err(|_| "Choose one private post-quantum age key.")?;
+            "Private key selected".to_owned()
+        } else {
+            cxf::parse_key_file::<HybridRecipient>(data)
+                .map_err(|_| "Choose one public post-quantum age key.")?;
+            let public = text
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty() && !line.starts_with('#'))
+                .ok_or("No public key found.")?;
+            // The validated public recipient is ASCII. Exclude file comments
+            // and show both ends so a mistaken selection is visible.
+            format!(
+                "Public key: {}…{}",
+                &public[..14],
+                &public[public.len() - 10..]
+            )
+        };
+        Ok(Self {
+            key: Secret(Zeroizing::new(text.to_owned())),
+            label,
+        })
+    }
+}
+
 enum Pick {
     Key,
     Import(Option<TransferKey>),
 }
 
 pub(super) struct Transfer {
-    pub(super) reveal: Option<&'static str>,
+    pub(super) reveal: Option<(&'static str, Instant)>,
+    pub(super) validation: Option<&'static str>,
     format: Format,
     import: bool,
     use_key: bool,
-    key: Option<Secret>,
+    key: Option<SelectedKey>,
     plaintext: bool,
     pending: Option<Pick>,
     review: Option<Review>,
+
     summary: Option<ImportSummary>,
 }
 
 impl Transfer {
+    pub(super) fn title(&self) -> &'static str {
+        match (self.format == Format::FactorSeal, self.review.is_some()) {
+            (true, true) => "Review restore",
+            (false, true) => "Review import",
+            (true, false) => "Vault backup",
+            (false, false) => "Transfer credentials",
+        }
+    }
+
+    pub(super) fn hide_expired(&mut self) -> bool {
+        let hidden = self
+            .reveal
+            .take_if(|(_, at)| at.elapsed() >= REVEAL_TIME)
+            .is_some();
+        if let Some(details) = self.review.as_mut().and_then(|r| r.details.as_mut())
+            && let Some((row, _)) = details
+                .revealed
+                .take_if(|(_, at)| at.elapsed() >= REVEAL_TIME)
+            && let Some(pair) = details.comparisons.get_mut(row)
+        {
+            // Keep the comparison in place but drop the revealed strings.
+            for value in [&mut pair.current, &mut pair.incoming] {
+                if value.concealed {
+                    value.value = None;
+                }
+            }
+            return true;
+        }
+        hidden
+    }
+
     pub(super) fn returns_to_settings(&self) -> bool {
         self.review.is_none()
     }
@@ -61,6 +135,7 @@ impl Transfer {
     pub(super) fn new(backup: bool) -> Self {
         Self {
             reveal: None,
+            validation: None,
             format: if backup {
                 Format::FactorSeal
             } else {
@@ -72,6 +147,7 @@ impl Transfer {
             plaintext: false,
             pending: None,
             review: None,
+
             summary: None,
         }
     }
@@ -85,14 +161,14 @@ impl Transfer {
             Format::CxfAge if self.use_key => self
                 .key
                 .take()
-                .map(|key| Some(TransferKey::KeyFile(key)))
+                .map(|selected| Some(TransferKey::KeyFile(selected.key)))
                 .ok_or("Choose a key file first."),
             Format::CxfAge | Format::FactorSeal => {
                 if passphrase.is_empty() {
                     return Err("Enter a passphrase.");
                 }
                 if !self.import && passphrase.as_str() != confirm {
-                    return Err("The passphrases differ.");
+                    return Err("Passphrases don’t match. Confirm again.");
                 }
                 Ok(Some(TransferKey::Passphrase(Secret(passphrase))))
             }
@@ -135,7 +211,7 @@ impl Group {
 struct Details {
     item: usize,
     comparisons: Vec<ImportComparison>,
-    revealed: Option<usize>,
+    revealed: Option<(usize, Instant)>,
 }
 
 struct Review {
@@ -148,19 +224,31 @@ struct Review {
 }
 
 impl Review {
+    fn initial_choice(item: &ImportItem) -> ImportChoice {
+        if item.existing {
+            ImportChoice::Skip
+        } else {
+            ImportChoice::Add
+        }
+    }
+
+    fn counts(&self) -> (usize, usize) {
+        (
+            self.choices
+                .iter()
+                .filter(|&&c| c == ImportChoice::Add)
+                .count(),
+            self.choices
+                .iter()
+                .filter(|&&c| c == ImportChoice::Replace)
+                .count(),
+        )
+    }
+
     fn new(id: u64, items: Vec<ImportItem>) -> Self {
         let mut order: Vec<_> = (0..items.len()).collect();
         order.sort_by_cached_key(|&i| items[i].title.to_lowercase());
-        let choices = items
-            .iter()
-            .map(|i| {
-                if i.existing {
-                    ImportChoice::Skip
-                } else {
-                    ImportChoice::Add
-                }
-            })
-            .collect();
+        let choices = items.iter().map(Self::initial_choice).collect();
         Self {
             id,
             items,
@@ -169,6 +257,13 @@ impl Review {
             details: None,
             shown: [PAGE_SIZE, PAGE_SIZE, 0],
         }
+    }
+
+    fn changed(&self) -> bool {
+        self.items
+            .iter()
+            .zip(&self.choices)
+            .any(|(item, choice)| *choice != Self::initial_choice(item))
     }
 
     fn matches(&self, group: Group, query: &str) -> Vec<usize> {
@@ -249,46 +344,73 @@ impl Mobile {
         let Page::Transfer(page) = &mut self.page else {
             return;
         };
+        if let Some(review) = &mut page.review {
+            if review.details.take().is_some() {
+                cx.notify();
+            } else if review.changed() {
+                self.menu = Some(Menu::DiscardReview);
+                cx.notify();
+            } else {
+                self.cancel_review(cx);
+            }
+        } else {
+            self.clear_page_inputs();
+            self.page = Page::More;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn cancel_review(&mut self, cx: &mut Context<Self>) {
+        let Page::Transfer(page) = &mut self.page else {
+            return;
+        };
+        self.menu = None;
         if let Some(review) = page.review.take() {
-            self.clear_inputs();
+            self.clear_page_inputs();
             self.scroll = ScrollHandle::new();
             self.request(
                 Request::ImportCancel { review: review.id },
                 cx,
                 |_, _, _, cx| cx.notify(),
             );
-        } else {
-            self.clear_inputs();
-            self.page = Page::More;
-            cx.notify();
         }
     }
 
-    fn transfer_start(&mut self, cx: &mut Context<Self>) {
+    fn transfer_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let passphrase = Zeroizing::new(self.value("archive-passphrase", cx));
         let confirm = Zeroizing::new(self.value("archive-confirm", cx));
         let Page::Transfer(page) = &mut self.page else {
             return;
         };
+        let field = if passphrase.is_empty() {
+            "archive-passphrase"
+        } else {
+            "archive-confirm"
+        };
+        page.reveal = None;
         let key = match page.key(passphrase, &confirm) {
             Ok(key) => key,
             Err(error) => {
-                self.message(error);
+                page.validation = Some(error);
+                self.correct_input(field, window, cx);
+                cx.notify();
                 return;
             }
         };
+        window.blur(cx);
         if page.import {
             page.pending = Some(Pick::Import(key));
-            self.clear_inputs();
+            self.clear_page_inputs();
             native::pick_file();
         } else {
             let format = page.format;
             page.plaintext = false;
-            self.clear_inputs();
+            page.validation = None;
             self.request(
                 Request::Export { format, key },
                 cx,
                 |this, response, _, _| {
+                    this.clear_page_inputs();
                     if let Response::File { name, data } = response {
                         let Ok(bytes) = BASE64.decode(data.0.as_bytes()).map(Zeroizing::new) else {
                             this.message("Could not read the export.");
@@ -303,27 +425,31 @@ impl Mobile {
         }
     }
 
-    pub(super) fn transfer_file(&mut self, data: Zeroizing<Vec<u8>>, cx: &mut Context<Self>) {
+    pub(super) fn transfer_file(
+        &mut self,
+        data: Option<Zeroizing<Vec<u8>>>,
+        cx: &mut Context<Self>,
+    ) {
         let Page::Transfer(page) = &mut self.page else {
             return;
         };
-        let Some(pending) = page.pending.take() else {
+        // Drop the pending key on cancellation too, without treating Back as an error.
+        let (Some(pending), Some(data)) = (page.pending.take(), data) else {
             return;
         };
-        if data.is_empty() || data.len() as u64 > MAX_TRANSFER_FILE_BYTES {
-            self.message("Choose a readable, nonempty file up to 256 MB.");
-            return;
-        }
         match pending {
             Pick::Key => {
-                if let Ok(key) = std::str::from_utf8(&data) {
-                    page.key = Some(Secret(Zeroizing::new(key.to_owned())));
-                    cx.notify();
-                } else {
-                    self.message("The key file must be UTF-8 text.");
+                match SelectedKey::parse(&data, page.import) {
+                    Ok(key) => page.key = Some(key),
+                    Err(message) => page.validation = Some(message),
                 }
+                cx.notify();
             }
             Pick::Import(key) => {
+                if data.is_empty() || data.len() as u64 > MAX_TRANSFER_FILE_BYTES {
+                    self.message("Choose a readable, nonempty file up to 256 MB.");
+                    return;
+                }
                 let file = Secret(Zeroizing::new(BASE64.encode(&data)));
                 drop(data);
                 let format = page.format;
@@ -344,15 +470,55 @@ impl Mobile {
         }
     }
 
+    pub(super) fn confirm_replacements(
+        &self,
+        page: &Transfer,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let (added, replaced) = page.review.as_ref().map_or((0, 0), Review::counts);
+        let noun = if replaced == 1 { "item" } else { "items" };
+        let question = if added == 0 {
+            format!("Replace {replaced} saved {noun}?")
+        } else {
+            let new = if added == 1 { "item" } else { "items" };
+            format!("Add {added} {new} and replace {replaced} saved {noun}?")
+        };
+        self.discard_sheet(
+            question,
+            if page.format == Format::FactorSeal {
+                "Restore and replace"
+            } else {
+                "Import and replace"
+            },
+            "Keep reviewing",
+            Self::import_commit,
+            cx,
+        )
+    }
+
     fn import_commit(&mut self, cx: &mut Context<Self>) {
         let Page::Transfer(page) = &mut self.page else {
             return;
         };
+        let Some(review) = page.review.as_mut() else {
+            return;
+        };
+        let (added, replaced) = review.counts();
+        if added + replaced == 0 {
+            return;
+        }
+        if replaced > 0 && self.menu != Some(Menu::ReplaceImport) {
+            review.details = None;
+            self.menu = Some(Menu::ReplaceImport);
+            cx.notify();
+            return;
+        }
+        self.menu = None;
         // The core consumes the review even if the vault changed while reviewing.
         let Some(review) = page.review.take() else {
             return;
         };
-        self.clear_inputs();
+        self.clear_page_inputs();
         self.scroll = ScrollHandle::new();
         let request = Request::ImportCommit {
             review: review.id,
@@ -466,8 +632,9 @@ impl Mobile {
             cx.notify();
             return;
         }
-        let revealed = reveal
-            .filter(|row| !previous.is_some_and(|d| d.item == item && d.revealed == Some(*row)));
+        let revealed = reveal.filter(|row| {
+            !previous.is_some_and(|d| d.item == item && d.revealed.is_some_and(|(i, _)| i == *row))
+        });
         let request = Request::ImportDetails {
             review: id,
             item,
@@ -480,7 +647,7 @@ impl Mobile {
                 review.details = Some(Details {
                     item,
                     comparisons,
-                    revealed,
+                    revealed: revealed.map(|row| (row, Instant::now())),
                 });
                 cx.notify();
             }
@@ -540,7 +707,7 @@ impl Mobile {
                             next.import = current.import;
                             **current = next;
                             window.blur(cx);
-                            this.clear_inputs();
+                            this.clear_page_inputs();
                         }
                         this.dismiss_sheet(cx);
                     },
@@ -597,7 +764,7 @@ impl Mobile {
                 next.format = direction_format(format, next.import);
                 this.page = Page::Transfer(Box::new(next));
                 window.blur(cx);
-                this.clear_inputs();
+                this.clear_page_inputs();
             },
             cx,
         ));
@@ -635,6 +802,9 @@ impl Mobile {
                     "",
                     |this, window, cx| {
                         window.blur(cx);
+                        if let Page::Transfer(page) = &mut this.page {
+                            page.reveal = None;
+                        }
                         this.menu = Some(Menu::Format);
                     },
                     cx,
@@ -680,7 +850,7 @@ impl Mobile {
                         page.pending = None;
                         page.key = None;
                         window.blur(cx);
-                        this.clear_inputs();
+                        this.clear_page_inputs();
                     }
                 },
                 cx,
@@ -692,10 +862,11 @@ impl Mobile {
                 (true, true) => "Choose the private age key that unlocks this file.",
             }));
         if page.use_key {
-            let choose = if page.import {
-                "Choose private key"
-            } else {
-                "Choose public key"
+            let choose = match (page.import, page.key.is_some()) {
+                (true, false) => "Choose private key",
+                (false, false) => "Choose public key",
+                (true, true) => "Change private key",
+                (false, true) => "Change public key",
             };
             body = body.child(self.button(
                 "key-file",
@@ -703,17 +874,16 @@ impl Mobile {
                 |this, _, _| {
                     if let Page::Transfer(page) = &mut this.page {
                         page.key = None;
+                        page.validation = None;
                         page.pending = Some(Pick::Key);
                         native::pick_file();
                     }
                 },
                 cx,
             ));
-            body = body.child(muted().child(if page.key.is_some() {
-                "Key file selected"
-            } else {
-                "No key selected"
-            }));
+            if let Some(selected) = &page.key {
+                body = body.child(muted().child(breakable(&selected.label)));
+            }
         }
         body
     }
@@ -724,7 +894,7 @@ impl Mobile {
         } else {
             ("archive-passphrase", "Passphrase", "Enter passphrase")
         };
-        let visible = matches!(&self.page, Page::Transfer(page) if page.reveal == Some(key));
+        let visible = matches!(&self.page, Page::Transfer(page) if page.reveal.is_some_and(|(field, _)| field == key));
         let input = self.input(key, "", prompt, !visible, window, cx);
         div()
             .flex()
@@ -753,7 +923,7 @@ impl Mobile {
                         },
                         move |this, _, _| {
                             if let Page::Transfer(page) = &mut this.page {
-                                page.reveal = (!visible).then_some(key);
+                                page.reveal = (!visible).then(|| (key, Instant::now()));
                             }
                         },
                         cx,
@@ -770,34 +940,17 @@ impl Mobile {
         let format = page.format;
         let key = page.use_key;
         let plaintext = page.plaintext;
-        let section = div()
+        let mut body = div()
             .flex()
             .flex_col()
             .gap_3()
             .when(window.viewport_size().width <= px(350.), |body| {
                 body.gap_2()
             });
-        let mut body = section.child(self.back_header(
-            if backup {
-                "Vault backup"
-            } else {
-                "Transfer credentials"
-            },
-            |this, window, cx| {
-                window.blur(cx);
-                this.transfer_back(cx);
-            },
-            cx,
-        ));
         if let Some(summary) = page.summary {
             return body.child(self.import_summary(summary, backup, cx));
         }
         if let Some(review) = &page.review {
-            body = body.child(div().text_xl().child(if backup {
-                "Review restore"
-            } else {
-                "Review import"
-            }));
             if review.items.len() > 10 {
                 body =
                     body.child(self.input("import-query", "", "Find an item", false, window, cx));
@@ -821,13 +974,10 @@ impl Mobile {
                         .text_color(self.colors.red)
                         .child("Anyone with this file can read your secrets."),
                 )
-                .child(self.button(
+                .child(self.check_option(
                     "allow-plaintext",
-                    if plaintext {
-                        "Plaintext allowed. Undo"
-                    } else {
-                        "Allow plaintext export"
-                    },
+                    "Allow unencrypted export",
+                    plaintext,
                     |this, _, cx| {
                         if let Page::Transfer(page) = &mut this.page {
                             page.plaintext = !page.plaintext;
@@ -841,40 +991,86 @@ impl Mobile {
     }
 
     pub(super) fn transfer_action(&self, page: &Transfer, cx: &mut Context<Self>) -> Option<Div> {
-        if page.summary.is_some() || page.review.is_some() {
+        if page.summary.is_some() {
             return None;
         }
+        if let Some(review) = &page.review {
+            let (added, replaced) = review.counts();
+            let count = added + replaced;
+            if count == 0 {
+                return None;
+            }
+            let action = if page.format == Format::FactorSeal {
+                "Restore"
+            } else {
+                "Import"
+            };
+            return Some(
+                div().flex_none().px_4().py_3().child(
+                    self.primary(
+                        "commit",
+                        format!("{action} {count} selected"),
+                        |this, window, cx| {
+                            window.blur(cx);
+                            this.import_commit(cx);
+                        },
+                        cx,
+                    )
+                    .rounded_xl()
+                    .min_h(px(54.))
+                    .w_full(),
+                ),
+            );
+        }
         let import = page.import;
+        let enabled = match page.format {
+            Format::CxfAge if page.use_key => page.key.is_some(),
+            Format::CxfAge | Format::FactorSeal => true,
+            _ => import || page.plaintext,
+        };
         let action = match (page.format == Format::FactorSeal, import) {
             (true, true) => "Choose backup",
             (true, false) => "Save backup",
             (false, true) => "Choose file to review",
+            (false, false) if page.format != Format::CxfAge => "Export unencrypted file",
             (false, false) => "Export file",
         };
         Some(
-            div().flex_none().px_4().py_3().child(
-                self.primary(
-                    "start-transfer",
-                    action,
-                    |this, _, cx| this.transfer_start(cx),
-                    cx,
-                )
-                .rounded_xl()
-                .w_full()
-                .min_h(px(54.))
-                .flex_row_reverse()
-                .gap_2()
+            div()
+                .flex_none()
+                .px_4()
+                .py_3()
+                .when_some(page.validation, |footer, message| {
+                    footer.child(
+                        div()
+                            .text_sm()
+                            .text_color(self.colors.red)
+                            .pb_2()
+                            .child(message),
+                    )
+                })
                 .child(
-                    svg()
-                        .data(if import {
-                            controls::FILE
-                        } else {
-                            controls::SAVE_FILE
-                        })
-                        .size(px(20.))
-                        .text_color(self.colors.bg),
+                    self.primary_when(enabled, "start-transfer", action, Self::transfer_start, cx)
+                        .rounded_xl()
+                        .w_full()
+                        .min_h(px(54.))
+                        .flex_row_reverse()
+                        .gap_2()
+                        .child(
+                            svg()
+                                .data(if import {
+                                    controls::FILE
+                                } else {
+                                    controls::SAVE_FILE
+                                })
+                                .size(px(20.))
+                                .text_color(if enabled {
+                                    self.colors.bg
+                                } else {
+                                    self.colors.muted
+                                }),
+                        ),
                 ),
-            ),
         )
     }
 
@@ -890,16 +1086,7 @@ impl Mobile {
             return body.child("No items in this file.");
         }
         let query = self.value("import-query", cx).trim().to_lowercase();
-        let added = review
-            .choices
-            .iter()
-            .filter(|&&c| c == ImportChoice::Add)
-            .count();
-        let replaced = review
-            .choices
-            .iter()
-            .filter(|&&c| c == ImportChoice::Replace)
-            .count();
+        let (added, replaced) = review.counts();
         body = body.child(div().text_sm().text_color(self.colors.muted).child(format!(
             "{added} to add, {replaced} to replace across all results"
         )));
@@ -928,7 +1115,11 @@ impl Mobile {
                 let members = indices.clone();
                 header = header.child(self.button(
                     ("group", group as usize),
-                    if select { "Select all" } else { "Clear all" },
+                    if select {
+                        format!("Select {n}")
+                    } else {
+                        format!("Clear {n}")
+                    },
                     move |this, _, cx| {
                         if let Some(review) = this.review_mut() {
                             review.select(&members, select);
@@ -959,25 +1150,7 @@ impl Mobile {
         if !found {
             body = body.child("No matching items.");
         }
-        if added + replaced > 0 {
-            let action = if page.format == Format::FactorSeal {
-                "Restore"
-            } else {
-                "Import"
-            };
-            body = body.child(self.primary(
-                "commit",
-                format!("{action} {} selected", added + replaced),
-                |this, _, cx| this.import_commit(cx),
-                cx,
-            ));
-        }
-        body.child(self.button(
-            "cancel-import",
-            "Cancel",
-            |this, _, cx| this.transfer_back(cx),
-            cx,
-        ))
+        body
     }
 
     fn review_row(&self, review: &Review, i: usize, cx: &mut Context<Self>) -> Div {
@@ -992,12 +1165,16 @@ impl Mobile {
             .p_3()
             .rounded_lg()
             .bg(self.colors.panel)
-            .child(div().truncate().child(item.title.clone()));
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(breakable(&item.title)),
+            );
         for detail in [item.username.as_ref(), item.website.as_ref()]
             .into_iter()
             .flatten()
         {
-            row = row.child(muted().truncate().child(detail.clone()));
+            row = row.child(muted().child(breakable(detail)));
         }
         if group == Group::Changed {
             let fields = item
@@ -1067,19 +1244,19 @@ impl Mobile {
         let mut row = div().flex().flex_col().gap_2();
         for (index, pair) in details.comparisons.iter().enumerate() {
             if let Some(section) = &pair.section {
-                row = row.child(muted().child(section.clone()));
+                row = row.child(muted().child(breakable(section)));
             }
             row = row
-                .child(change_label(&pair.change).to_owned())
+                .child(breakable(change_label(&pair.change)))
                 .child(muted().child("Saved"))
-                .child(comparison_text(&pair.current))
+                .child(breakable(&comparison_text(&pair.current)))
                 .child(muted().child("Incoming"))
-                .child(comparison_text(&pair.incoming));
+                .child(breakable(&comparison_text(&pair.incoming)));
             if [&pair.current, &pair.incoming]
                 .iter()
                 .any(|v| v.concealed && v.filled)
             {
-                let label = if details.revealed == Some(index) {
+                let label = if details.revealed.is_some_and(|(i, _)| i == index) {
                     "Hide"
                 } else {
                     "Reveal"
@@ -1099,8 +1276,9 @@ impl Mobile {
 #[cfg(test)]
 mod tests {
     use super::{
-        FORMAT_OPTIONS, Format, Group, ImportChange, ImportChoice, ImportItem, Kind, Review,
-        Secret, Transfer, TransferKey, Zeroizing, controls, direction_format, format_icon,
+        Details, FORMAT_OPTIONS, Format, Group, ImportChange, ImportChoice, ImportComparison,
+        ImportItem, ImportValue, Instant, Kind, REVEAL_TIME, Review, SelectedKey, Transfer,
+        TransferKey, Zeroizing, controls, direction_format, format_icon,
     };
 
     #[test]
@@ -1129,6 +1307,65 @@ mod tests {
             kind: Kind::Login,
             retained: Vec::new(),
         }
+    }
+
+    #[test]
+    fn expiring_sensitive_comparisons_keeps_the_review_and_nonsecret_values() {
+        use crate::api::Revealed;
+        let mut page = Transfer::new(false);
+        let mut review = Review::new(7, vec![record("Mail", true, vec![ImportChange::Notes])]);
+        let value = |concealed| ImportValue {
+            concealed,
+            filled: true,
+            context: None,
+            value: Some(Revealed(Zeroizing::new("demo".to_owned()))),
+        };
+        review.details = Some(Details {
+            item: 0,
+            revealed: Some((0, Instant::now().checked_sub(REVEAL_TIME).unwrap())),
+            comparisons: vec![ImportComparison {
+                change: ImportChange::Notes,
+                section: None,
+                current: value(true),
+                incoming: value(false),
+            }],
+        });
+        page.review = Some(review);
+        assert!(page.hide_expired());
+        let details = page.review.as_ref().unwrap().details.as_ref().unwrap();
+        assert!(details.revealed.is_none());
+        assert!(details.comparisons[0].current.value.is_none());
+        assert!(details.comparisons[0].incoming.value.is_some());
+        assert!(!page.hide_expired());
+        let mut backup = Transfer::new(true);
+        backup.reveal = Some(("archive-passphrase", Instant::now()));
+        assert!(!backup.hide_expired());
+        backup.reveal = Some((
+            "archive-passphrase",
+            Instant::now().checked_sub(REVEAL_TIME).unwrap(),
+        ));
+        assert!(backup.hide_expired());
+        assert!(backup.reveal.is_none());
+    }
+
+    #[test]
+    fn only_modified_import_choices_need_discard_confirmation() {
+        let mut review = Review::new(
+            1,
+            vec![
+                record("New", false, vec![]),
+                record("Changed", true, vec![ImportChange::Notes]),
+            ],
+        );
+        assert!(!review.changed());
+        review.select(&[0], false);
+        assert!(review.changed());
+        assert_eq!(review.counts(), (0, 0));
+        review.select(&[0, 1], true);
+        assert!(review.changed());
+        assert_eq!(review.counts(), (1, 1));
+        review.select(&[1], false);
+        assert!(!review.changed());
     }
 
     #[test]
@@ -1186,13 +1423,31 @@ mod tests {
         assert!(matches!(page.key(pass(), ""), Ok(None)));
     }
 
+    const PUBLIC_KEY: &[u8] =
+        include_bytes!("../../../../tests/fixtures/transfer/cxf/hybrid-recipient.txt");
+
+    #[test]
+    fn an_export_recipient_is_not_an_import_identity() {
+        let mut commented = b"# ignored-comment\n".to_vec();
+        commented.extend_from_slice(PUBLIC_KEY);
+        let selected = SelectedKey::parse(&commented, false).unwrap();
+        assert!(selected.label.starts_with("Public key: age1"));
+        assert!(!selected.label.contains("ignored-comment"));
+        assert!(SelectedKey::parse(&commented, true).is_err());
+        assert!(SelectedKey::parse(b"not a key", false).is_err());
+        assert!(SelectedKey::parse(&vec![b'x'; 65_537], true).is_err());
+        commented.push(b'\n');
+        commented.extend_from_slice(PUBLIC_KEY);
+        assert!(SelectedKey::parse(&commented, false).is_err());
+    }
+
     #[test]
     fn encrypted_transfers_never_fall_back_when_a_key_file_is_missing() {
         let mut page = Transfer::new(false);
         page.use_key = true;
         let pass = || Zeroizing::new("passphrase".to_owned());
         assert!(page.key(pass(), "passphrase").is_err());
-        page.key = Some(Secret(pass()));
+        page.key = Some(SelectedKey::parse(PUBLIC_KEY, false).unwrap());
         assert!(matches!(
             page.key(pass(), ""),
             Ok(Some(TransferKey::KeyFile(_)))

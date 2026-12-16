@@ -1,7 +1,7 @@
 //! One Android autofill request. The destination comes from the system form,
 //! never from a selected login or the app-supplied display name.
 use super::*;
-use crate::api::{FillConsent, Login, Site};
+use crate::api::{FillConsent, Login, SaveTarget, Site};
 use crate::autofill::Target;
 use serde::Deserialize;
 
@@ -19,9 +19,15 @@ struct Form {
 
 enum Flow {
     Choose,
-    Confirm(String),
+    Confirm { id: String, remember: bool },
     Save { username: Secret, password: Secret },
     Done,
+}
+
+enum SaveChoice<'a> {
+    New,
+    Update(&'a Login),
+    Ambiguous,
 }
 
 struct Accounts {
@@ -67,6 +73,7 @@ impl Autofill {
                     .trim();
                 let safe = !name.is_empty()
                     && name.chars().count() <= 60
+                    && activity::visible_text(name) == name
                     && !name.chars().any(|c| {
                         c.is_control()
                             || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
@@ -103,39 +110,60 @@ impl Autofill {
                 if accounts.linked.iter().any(|login| login.id == id) => {}
             (Flow::Choose, FillConsent::Linked) => {
                 if accounts.others.iter().any(|login| login.id == id) {
-                    self.flow = Flow::Confirm(id.to_owned());
+                    self.flow = Flow::Confirm {
+                        id: id.to_owned(),
+                        remember: false,
+                    };
                 }
                 return None;
             }
-            (Flow::Confirm(chosen), FillConsent::Once | FillConsent::Remember) if chosen == id => {}
+            (
+                Flow::Confirm {
+                    id: chosen,
+                    remember,
+                },
+                FillConsent::Once | FillConsent::Remember,
+            ) if chosen == id && *remember == (consent == FillConsent::Remember) => {}
             _ => return None,
         }
+        let login = accounts
+            .linked
+            .iter()
+            .chain(&accounts.others)
+            .find(|l| l.id == id)?;
         Some(Request::Fill {
+            version: Some(login.version),
             id: id.to_owned(),
             site: self.site.clone(),
             consent,
         })
     }
 
-    fn matching_login(&self, username: &str) -> Option<usize> {
-        Some(
-            self.accounts
-                .as_ref()?
-                .linked
-                .iter()
-                .filter(|item| item.username == username)
-                .count(),
-        )
+    fn save_choice(&self, username: &str) -> Option<SaveChoice<'_>> {
+        let mut matches = self
+            .accounts
+            .as_ref()?
+            .linked
+            .iter()
+            .filter(|item| item.username == username);
+        Some(match (matches.next(), matches.next()) {
+            (None, _) => SaveChoice::New,
+            (Some(login), None) => SaveChoice::Update(login),
+            _ => SaveChoice::Ambiguous,
+        })
     }
 
     fn save_request(&self) -> Option<Request> {
         let Flow::Save { username, password } = &self.flow else {
             return None;
         };
-        if self.matching_login(&username.0)? > 1 {
-            return None;
-        }
+        let expected = match self.save_choice(&username.0)? {
+            SaveChoice::New => SaveTarget::New,
+            SaveChoice::Update(login) => SaveTarget::Update(login.version),
+            SaveChoice::Ambiguous => return None,
+        };
         Some(Request::SaveLogin {
+            expected: Some(expected),
             site: self.site.clone(),
             title: self.title.clone(),
             username: Secret(username.0.clone()),
@@ -193,6 +221,19 @@ impl Mobile {
         });
     }
 
+    pub(super) fn refresh_autofill(&mut self, cx: &mut Context<Self>) {
+        if let Some(form) = &mut self.autofill {
+            form.accounts = None;
+            form.picker_scroll = None;
+            if matches!(form.flow, Flow::Confirm { .. }) {
+                form.flow = Flow::Choose;
+            }
+        }
+        self.scroll = ScrollHandle::new();
+        self.start_autofill(cx);
+        self.message("Logins changed. Review the request again.");
+    }
+
     fn finish_form(&mut self, username: Option<&str>, password: Option<&str>) {
         if let Some(form) = &mut self.autofill {
             if matches!(form.flow, Flow::Done) {
@@ -206,13 +247,18 @@ impl Mobile {
 
     pub(super) fn autofill_back(&mut self, cx: &mut Context<Self>) {
         if let Some(form) = &mut self.autofill
-            && matches!(form.flow, Flow::Confirm(_))
+            && matches!(form.flow, Flow::Confirm { .. })
         {
             form.flow = Flow::Choose;
             if let Some(scroll) = form.picker_scroll.take() {
                 self.scroll = scroll;
             }
             self.notice = None;
+        } else if matches!(&self.autofill, Some(form) if matches!(form.flow,Flow::Choose))
+            && !self.value(SEARCH, cx).is_empty()
+        {
+            self.inputs.remove(SEARCH);
+            self.scroll.set_offset(Point::default());
         } else {
             self.finish_form(None, None);
         }
@@ -233,7 +279,7 @@ impl Mobile {
                     this.finish_form(Some(&username.0), Some(&password.0));
                 }
             });
-        } else if matches!(form.flow, Flow::Confirm(_)) {
+        } else if matches!(form.flow, Flow::Confirm { .. }) {
             form.picker_scroll = Some(std::mem::take(&mut self.scroll));
         }
         cx.notify();
@@ -253,7 +299,7 @@ impl Mobile {
         let title = if login.title.trim().is_empty() {
             "Login".to_owned()
         } else {
-            login.title.clone()
+            activity::visible_text(&login.title)
         };
         div()
             .flex()
@@ -261,13 +307,17 @@ impl Mobile {
             .flex_1()
             .min_w_0()
             .gap_1()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(breakable(&title)),
+            )
             .when(!login.username.is_empty(), |row| {
                 row.child(
                     div()
                         .text_sm()
                         .text_color(self.colors.muted)
-                        .child(login.username.clone()),
+                        .child(breakable(&activity::visible_text(&login.username))),
                 )
             })
             .when_some(login.related_origin.as_ref(), |row, site| {
@@ -275,7 +325,7 @@ impl Mobile {
                     div()
                         .text_sm()
                         .text_color(self.colors.muted)
-                        .child(format!("Saved for {site}")),
+                        .child(breakable(&format!("Saved for {site}"))),
                 )
             })
     }
@@ -327,7 +377,6 @@ impl Mobile {
                         .aria_label(format!("{}, {}, {heading}", login.title, login.username))
                         .flex()
                         .items_center()
-                        .min_h(px(60.))
                         .py_2()
                         .px_3()
                         .rounded_xl()
@@ -370,9 +419,9 @@ impl Mobile {
         rows
     }
 
-    fn confirm_login(&self, login: &Login, cx: &mut Context<Self>) -> Div {
-        let once = login.id.clone();
-        let link = login.id.clone();
+    fn confirm_login(&self, login: &Login, remember: bool, cx: &mut Context<Self>) -> Div {
+        let chosen = login.id.clone();
+        let toggle = chosen.clone();
         div()
             .flex()
             .flex_col()
@@ -388,39 +437,47 @@ impl Mobile {
                     .child(self.item_tile(Kind::Login).bg(self.colors.bg))
                     .child(self.account_label(login)),
             )
-            .child(div().text_sm().text_color(self.colors.muted).child(
+            .child(self.caption(
                 "This login isn’t linked here. Check the destination before sharing your password.",
             ))
+            .child(self.check_option(
+                "link-login",
+                "Link for future fills",
+                remember,
+                move |this, _, _| {
+                    if let Some(form) = &mut this.autofill
+                        && let Flow::Confirm { id, remember } = &mut form.flow
+                        && *id == toggle
+                    {
+                        *remember = !*remember;
+                    }
+                },
+                cx,
+            ))
             .child(self.primary(
-                "fill-once",
-                "Fill once",
-                move |this, _, cx| this.choose_login(&once, FillConsent::Once, cx),
+                "confirm-fill",
+                if remember {
+                    "Link and fill"
+                } else {
+                    "Fill once"
+                },
+                move |this, _, cx| {
+                    this.choose_login(
+                        &chosen,
+                        if remember {
+                            FillConsent::Remember
+                        } else {
+                            FillConsent::Once
+                        },
+                        cx,
+                    );
+                },
                 cx,
             ))
-            .child(self.button(
-                "fill-link",
-                "Fill and link",
-                move |this, _, cx| this.choose_login(&link, FillConsent::Remember, cx),
-                cx,
-            ))
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(self.colors.muted)
-                    .child("Linking adds this destination to the saved login for future fills."),
-            )
-            .child(
-                self.button(
-                    "choose-another",
-                    "Choose another login",
-                    |this, _, cx| this.autofill_back(cx),
-                    cx,
-                )
-                .bg(gpui::transparent_black()),
-            )
     }
 
     fn confirm_save(&self, form: &Autofill, username: &str, cx: &mut Context<Self>) -> Div {
+        let choice = form.save_choice(username);
         let account = if username.is_empty() {
             "No username"
         } else {
@@ -434,93 +491,122 @@ impl Mobile {
                 .gap_1()
                 .rounded_xl()
                 .bg(self.colors.panel)
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(self.colors.muted)
-                        .child("Username"),
+                .when_some(
+                    match choice {
+                        Some(SaveChoice::Update(login)) if !login.title.is_empty() => {
+                            Some(&login.title)
+                        }
+                        _ => None,
+                    },
+                    |d, title| {
+                        d.child(
+                            div()
+                                .pb_2()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(breakable(&activity::visible_text(title))),
+                        )
+                    },
                 )
-                .child(account.to_owned())
-                .child(
-                    div()
-                        .pt_2()
-                        .text_sm()
-                        .text_color(self.colors.muted)
-                        .child("Password"),
-                )
+                .child(self.caption("Username"))
+                .child(breakable(&activity::visible_text(account)))
+                .child(self.caption("Password").pt_2())
                 .child("••••••••"),
         );
-        match form.matching_login(username) {
-            Some(0) => panel.child(self.primary("save-login", "Save login", Self::save_login, cx)),
-            Some(1) => panel.child("A linked login already uses this username. Update its saved password?")
+        match choice {
+            Some(SaveChoice::New) => panel.child(self.primary("save-login", "Save login", Self::save_login, cx)),
+            Some(SaveChoice::Update(_)) => panel
+                .child("This will replace the saved password for this login.")
                 .child(self.primary("update-login", "Update password", Self::save_login, cx)),
             _ => panel.child("Several linked logins use this username. Open FactorSeal to choose which one to edit."),
         }
+    }
+
+    pub(super) fn autofill_header(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let form = self.autofill.as_ref()?;
+        let flow = &form.flow;
+        let title = match flow {
+            Flow::Choose => "Choose a login",
+            Flow::Confirm { .. } => "Share login?",
+            Flow::Save { username, .. }
+                if matches!(form.save_choice(&username.0), Some(SaveChoice::Update(_))) =>
+            {
+                "Update password?"
+            }
+            Flow::Save { .. } => "Save login?",
+            Flow::Done => return None,
+        };
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .flex_none()
+                .mt_3()
+                .min_h(px(56.))
+                .pl_4()
+                .pr_2()
+                .gap_1()
+                .when(matches!(flow, Flow::Confirm { .. }), |bar| {
+                    bar.child(self.icon_button(
+                        "choose-another",
+                        "Back to logins",
+                        controls::BACK,
+                        |this, _, cx| this.autofill_back(cx),
+                        cx,
+                    ))
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .child(
+                    self.button(
+                        "cancel-autofill",
+                        "Cancel",
+                        |this, _, _| this.finish_form(None, None),
+                        cx,
+                    )
+                    .bg(gpui::transparent_black()),
+                ),
+        )
     }
 
     pub(super) fn autofill_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let Some(form) = self.autofill.as_ref() else {
             return div();
         };
-        let heading = match form.flow {
-            Flow::Choose => "Choose a login",
-            Flow::Confirm(_) => "Share this login?",
-            Flow::Save { .. } => "Save login?",
-            Flow::Done => return div(),
-        };
-        let panel = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .w_full()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_xl()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(heading),
-                    )
-                    .child(
-                        self.button(
-                            "cancel-autofill",
-                            "Cancel",
-                            |this, _, _| this.finish_form(None, None),
-                            cx,
+        if matches!(form.flow, Flow::Done) {
+            return div();
+        }
+        let panel = div().flex().flex_col().gap_3().w_full().child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .py_2()
+                .child(self.symbol_tile(controls::SHIELD))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(self.colors.muted)
+                                .child("Requested by"),
                         )
-                        .bg(gpui::transparent_black()),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .py_2()
-                    .child(self.symbol_tile(controls::SHIELD))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(self.colors.muted)
-                                    .child("Requested by"),
-                            )
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(form.destination()),
-                            ),
-                    ),
-            );
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(breakable(&form.destination())),
+                        ),
+                ),
+        );
         let Some(accounts) = &form.accounts else {
             return if self.busy {
                 panel.child(div().text_color(self.colors.muted).child("Loading logins…"))
@@ -543,9 +629,9 @@ impl Mobile {
                     })
                     .child(rows)
             }
-            Flow::Confirm(id) => panel.when_some(
+            Flow::Confirm { id, remember } => panel.when_some(
                 accounts.others.iter().find(|login| login.id == *id),
-                |p, login| p.child(self.confirm_login(login, cx)),
+                |p, login| p.child(self.confirm_login(login, *remember, cx)),
             ),
             Flow::Save { username, .. } => panel.child(self.confirm_save(form, &username.0, cx)),
             Flow::Done => div(),
@@ -559,6 +645,7 @@ mod tests {
 
     fn login(id: &str, related: Option<&str>) -> Login {
         Login {
+            version: [7; 32],
             id: id.into(),
             title: "Sample".into(),
             username: "test@example.org".into(),
@@ -630,10 +717,17 @@ mod tests {
             let mut form = choices();
             assert!(form.select(id, permission).is_none());
             assert!(form.select(id, FillConsent::Linked).is_none());
-            assert!(matches!(&form.flow, Flow::Confirm(chosen) if chosen == id));
+            assert!(matches!(&form.flow, Flow::Confirm{id:chosen, remember:false} if chosen == id));
+            assert!(form.select(id, FillConsent::Remember).is_none());
+            if permission == FillConsent::Remember {
+                if let Flow::Confirm { remember, .. } = &mut form.flow {
+                    *remember = true;
+                }
+                assert!(form.select(id, FillConsent::Once).is_none());
+            }
             assert!(form.select("linked", permission).is_none());
             assert!(matches!(form.select(id, permission),
-                Some(Request::Fill { id: chosen, site: Site::Web(origin), consent }) if chosen == id && origin == "https://login.example.org" && consent == permission));
+                Some(Request::Fill { id: chosen, site: Site::Web(origin), consent, version: Some(version) }) if version == [7; 32] && chosen == id && origin == "https://login.example.org" && consent == permission));
             form.clear();
             assert!(form.select(id, permission).is_none());
         }
@@ -648,7 +742,7 @@ mod tests {
             others: Vec::new(),
         });
         assert!(
-            matches!(form.save_request(), Some(Request::SaveLogin { title, username, .. }) if title == "Example" && username.0.is_empty())
+            matches!(form.save_request(), Some(Request::SaveLogin { title, username, expected: Some(SaveTarget::New), .. }) if title == "Example" && username.0.is_empty())
         );
         assert!(form.select("linked", FillConsent::Linked).is_none());
         form.clear();
@@ -659,7 +753,9 @@ mod tests {
             username: Secret(Zeroizing::new("test@example.org".into())),
             password: Secret(Zeroizing::new("new value".into())),
         };
-        assert!(update.save_request().is_some());
+        assert!(
+            matches!(update.save_request(), Some(Request::SaveLogin {expected: Some(SaveTarget::Update(version)),..}) if version == [7; 32])
+        );
         update
             .accounts
             .as_mut()

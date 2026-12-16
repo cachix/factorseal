@@ -38,6 +38,33 @@ fn biometric_only(groups: &[Vec<Factor>]) -> bool {
         .iter()
         .any(|factors| factors.as_slice() == [Factor::Biometric])
 }
+
+// A password in a two-factor group is not a fallback for biometrics.
+fn password_fallback(groups: &[Vec<Factor>]) -> bool {
+    biometric_only(groups) && groups.iter().any(|g| g.as_slice() == [Factor::Password])
+}
+
+fn access_error(code: ErrorCode, setup: bool, fallback: bool) -> Option<&'static str> {
+    Some(match code {
+        ErrorCode::PasswordRejected => "Incorrect password. Try again.",
+        ErrorCode::HardwareUnavailable if setup => {
+            "This device can’t provide the hardware key needed to create a vault."
+        }
+        ErrorCode::HardwareUnavailable => "The vault’s hardware key is unavailable on this device.",
+        ErrorCode::PolicyUnsupported => "This device doesn’t support that unlock method.",
+        ErrorCode::SessionLocked => "Unlock your device and try again.",
+        ErrorCode::Denied => "Biometric verification failed. Try again.",
+        ErrorCode::CredentialInvalidated if fallback => {
+            "The biometric key is no longer valid. Use your vault password."
+        }
+        ErrorCode::CredentialInvalidated => "The required device key is no longer valid.",
+        ErrorCode::UiUnavailable if fallback => {
+            "Biometrics are unavailable. Use your vault password."
+        }
+        ErrorCode::UiUnavailable => "Biometrics are unavailable. Try again later.",
+        _ => return None,
+    })
+}
 #[derive(Clone, Copy)]
 pub(super) enum Pane {
     Security,
@@ -45,7 +72,7 @@ pub(super) enum Pane {
     Generator,
 }
 impl Pane {
-    fn title(self) -> &'static str {
+    pub(super) fn title(self) -> &'static str {
         match self {
             Self::Security => "Security",
             Self::Appearance => "Appearance",
@@ -54,6 +81,32 @@ impl Pane {
     }
 }
 impl Mobile {
+    pub(super) fn access_failed(&mut self, error: crate::core::Failure, biometric_unlock: bool) {
+        if error.code == ErrorCode::Cancelled {
+            self.notice = None;
+            return;
+        }
+        let message = self.status.as_ref().and_then(|status| {
+            let fallback = biometric_unlock
+                && status.vault == VaultState::Sealed
+                && password_fallback(&status.groups);
+            if status.vault == VaultState::Sealed && error.code == ErrorCode::CredentialInvalidated
+            {
+                // A permanently invalid key is not a retry option. This affects
+                // only this screen, never the policy or the factors we submit.
+                if fallback {
+                    self.unlock_step = UnlockStep::PasswordFallback;
+                } else if status.groups.len() == 1
+                    || self.unlock_step == UnlockStep::PasswordFallback
+                {
+                    self.unlock_step = UnlockStep::KeyInvalidated;
+                }
+            }
+            access_error(error.code, status.vault == VaultState::Absent, fallback)
+        });
+        self.message(message.map_or(error.message, str::to_owned));
+    }
+
     pub(super) fn offer_biometrics(&mut self, cx: &mut Context<Self>) {
         if matches!(self.page, Page::Starting) {
             return;
@@ -83,10 +136,6 @@ impl Mobile {
             settings["automaticBiometrics"].as_bool().unwrap_or(false);
         self.preferences.dark = settings["dark"].as_bool();
         self.preferences.system_colors = settings["systemColors"].as_bool().unwrap_or(false);
-        #[cfg(target_os = "android")]
-        {
-            self.preferences.offer_autofill = settings["offerAutofill"].as_bool().unwrap_or(true);
-        }
         self.preferences.reduced_motion = settings["reducedMotion"].as_bool().unwrap_or(false);
         if let Ok(options) = serde_json::from_value::<factorseal::personal::generator::Options>(
             settings["generator"].clone(),
@@ -120,10 +169,6 @@ impl Mobile {
         settings["automaticBiometrics"] = self.preferences.automatic_biometrics.into();
         settings["dark"] = self.preferences.dark.into();
         settings["systemColors"] = self.preferences.system_colors.into();
-        #[cfg(target_os = "android")]
-        {
-            settings["offerAutofill"] = self.preferences.offer_autofill.into();
-        }
         settings["reducedMotion"] = self.preferences.reduced_motion.into();
         settings["generator"] = serde_json::json!(self.generator);
         let path = settings_path(&self.directory);
@@ -217,12 +262,7 @@ impl Mobile {
         let password = if groups.iter().any(|g| g.contains(&Factor::Password)) {
             let first = Zeroizing::new(self.value("password", cx));
             if first.is_empty() || first != Zeroizing::new(self.value("confirm", cx)) {
-                if let Some(confirm) = self.inputs.get("confirm") {
-                    confirm.update(cx, |field, cx| {
-                        field.focus(window, cx);
-                        field.select_all(cx);
-                    });
-                }
+                self.correct_input("confirm", window, cx);
                 self.message("Passwords don’t match. Confirm your password again.");
                 return;
             }
@@ -230,7 +270,7 @@ impl Mobile {
         } else {
             None
         };
-        self.password_visible = false;
+        self.password_visible = None;
         window.blur(cx);
         self.request(
             Request::Create {
@@ -574,6 +614,18 @@ impl Mobile {
                 });
         };
         let setup = status.vault == VaultState::Absent;
+        if !setup && self.unlock_step == UnlockStep::KeyInvalidated {
+            return page
+                .pt(px(height * 0.28))
+                .child(self.access_title(
+                    false,
+                    "Can’t unlock this vault",
+                    "A required device key is no longer valid. Open FactorSeal on another paired device or restore a backup in another vault.",
+                ))
+                .when(self.autofill.is_some(), |d| {
+                    d.child(self.button("cancel-autofill", "Cancel", |this, _, cx| this.autofill_back(cx), cx))
+                });
+        }
         #[cfg(target_os = "android")]
         let can_choose = setup && native::biometric_available();
         #[cfg(not(target_os = "android"))]
@@ -586,11 +638,11 @@ impl Mobile {
         } else {
             status.groups.clone()
         };
-        self.access_form(page, height, setup, can_choose, &groups, window, cx)
+        self.access_form(page, height, setup, &groups, window, cx)
     }
 
     fn password_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let visible = self.password_visible;
+        let visible = self.password_visible.is_some();
         let field = self.input("password", "", "Vault password", !visible, window, cx);
         self.input_group("password", window, cx)
             .child(div().min_w_0().flex_1().child(field))
@@ -606,18 +658,32 @@ impl Mobile {
                 } else {
                     controls::EYE
                 },
-                |this, _, _| this.password_visible = !this.password_visible,
+                |this, _, _| {
+                    this.password_visible = this.password_visible.is_none().then(Instant::now);
+                },
                 cx,
             ))
     }
 
-    fn setup_header(
-        &self,
-        mut page: Div,
-        can_choose: bool,
-        compact: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    pub(super) fn setup_back(&self, cx: &mut Context<Self>) -> Div {
+        div().flex_none().pt_4().px_6().flex().child(
+            self.button("access-back", "Unlock method", Self::choose_method, cx)
+                .aria_label("Change unlock method")
+                .flex_row_reverse()
+                .gap_2()
+                .px_0()
+                .self_start()
+                .bg(gpui::transparent_black())
+                .child(
+                    svg()
+                        .data(controls::BACK)
+                        .size(px(20.))
+                        .text_color(self.colors.fg),
+                ),
+        )
+    }
+
+    fn setup_header(&self, page: Div, compact: bool, available: f32) -> Div {
         let index = self.setup_mode.unwrap_or_default();
         let (method, _) = SETUP[index];
         let (icon, hint) = match index {
@@ -638,23 +704,6 @@ impl Mobile {
                 "You’ll need this password every time you unlock your vault.",
             ),
         };
-        if can_choose {
-            page = page.child(
-                self.button("access-back", "Unlock method", Self::choose_method, cx)
-                    .aria_label("Change unlock method")
-                    .flex_row_reverse()
-                    .gap_2()
-                    .px_0()
-                    .self_start()
-                    .bg(gpui::transparent_black())
-                    .child(
-                        svg()
-                            .data(controls::BACK)
-                            .size(px(20.))
-                            .text_color(self.colors.fg),
-                    ),
-            );
-        }
         page.when(!compact, |p| {
             p.child(
                 div()
@@ -689,23 +738,24 @@ impl Mobile {
                     .when(index != 3, |r| {
                         r.child(div().font_weight(FontWeight::SEMIBOLD).child(method))
                     })
-                    .child(div().text_color(self.colors.muted).child(hint)),
+                    .when(index == 3 || available >= 470., |r| {
+                        r.child(div().text_color(self.colors.muted).child(hint))
+                    }),
             )
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn access_form(
         &mut self,
         mut page: Div,
         height: f32,
         setup: bool,
-        can_choose: bool,
         groups: &[Vec<Factor>],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let compact = height < 520.;
+        let available = f32::from(self.available_height(window));
         let password = groups.iter().any(|g| g.contains(&Factor::Password));
         let biometric = biometric_only(groups);
         let both = password && !biometric && groups.iter().any(|g| g.contains(&Factor::Biometric));
@@ -715,12 +765,12 @@ impl Mobile {
             ""
         };
         page = if setup {
-            self.setup_header(page, can_choose, compact, cx)
+            self.setup_header(page, compact, available)
         } else if compact && !self.busy {
             page.child(self.access_title(compact, "Unlock your vault", hint))
         } else {
-            page.min_h(px((height - 40.).max(0.)))
-                .child(self.unlock_brand(height))
+            page.min_h(px((available - 40.).max(0.)))
+                .child(self.unlock_brand(available))
                 .child(div().flex_1().min_h(px(12.)))
                 .when(!hint.is_empty(), |d| {
                     d.child(
@@ -738,38 +788,57 @@ impl Mobile {
                     .text_sm()
                     .text_center()
                     .text_color(self.colors.muted)
-                    .child(form.destination()),
+                    .child(breakable(&form.destination())),
             );
         }
         if !setup && password && biometric && self.unlock_step == UnlockStep::Choose {
             return self.unlock_choices(page, cx);
         }
+        let mut fields = div().w_full().flex().flex_col().gap_3().flex_none();
         if password {
-            page = page.child(div().mt_2().child(self.password_field(window, cx)));
+            fields = fields.child(div().mt_2().child(self.password_field(window, cx)));
             if setup {
                 let field = self.input("confirm", "", "Confirm vault password", true, window, cx);
-                page = page.child(self.input_group("confirm", window, cx).child(field));
+                fields = fields.child(self.input_group("confirm", window, cx).child(field));
             }
         }
         if setup || password {
             let label = match (self.busy, setup, both) {
                 (true, true, _) => "Creating vault…",
                 (true, false, _) => "Unlocking…",
+                (_, true, _) if !password => "Create without a password",
                 (_, true, _) => "Create vault",
                 (_, false, true) => "Continue to biometrics",
                 _ => "Unlock",
             };
-            page = page.when(setup, |p| p.child(div().h(px(8.)))).child(
+            fields = fields.when(setup, |p| p.child(div().h(px(8.)))).child(
                 self.primary("access-submit", label, Self::submit_password, cx)
                     .min_h(px(52.))
                     .rounded_xl()
                     .when(self.busy, |b| b.opacity(0.65)),
             );
         }
-        if !setup && biometric {
-            page = page.child(self.biometric_button(password, cx));
+        if !setup && biometric && self.unlock_step != UnlockStep::PasswordFallback {
+            fields = fields.child(self.biometric_button(password, cx));
         }
-        page.child(self.access_feedback())
+        let fields = fields.child(self.access_feedback().when(setup, |d| d.min_h(px(44.))));
+        // Keep the submit action and validation with the inputs, without changing
+        // the screen layout abruptly as the keyboard crosses a height threshold.
+        if self.viewport_height > self.available_height(window) && self.room_for_access_form(window)
+        {
+            page.child(reveal_field(
+                fields.into_any_element(),
+                self.scroll.clone(),
+                false,
+            ))
+        } else {
+            page.child(fields)
+        }
+    }
+
+    pub(super) fn room_for_access_form(&self, window: &Window) -> bool {
+        let header = if self.setup_mode.is_some() { 64. } else { 0. };
+        self.available_height(window) >= px(header + 294.)
     }
 
     fn unlock_choices(&self, page: Div, cx: &mut Context<Self>) -> Div {
@@ -880,7 +949,9 @@ impl Mobile {
 
 #[cfg(test)]
 mod tests {
-    use super::{Factor, biometric_only, policy, read_settings};
+    use super::{
+        ErrorCode, Factor, access_error, biometric_only, password_fallback, policy, read_settings,
+    };
     #[test]
     fn automatic_prompts_require_an_independent_biometric_unlock_method() {
         assert!(!biometric_only(&policy(0)));
@@ -909,5 +980,28 @@ mod tests {
             policy(1),
             vec![vec![Factor::Password], vec![Factor::Biometric]]
         );
+    }
+
+    #[test]
+    fn access_errors_never_offer_a_password_in_place_of_a_required_factor() {
+        for code in [ErrorCode::CredentialInvalidated, ErrorCode::UiUnavailable] {
+            for mode in 0..=3 {
+                let fallback = password_fallback(&policy(mode));
+                assert_eq!(fallback, mode == 1);
+                let message = access_error(code, false, fallback).unwrap();
+                assert_eq!(message.contains("Use your vault password"), mode == 1);
+                assert!(
+                    !access_error(code, true, false)
+                        .unwrap()
+                        .contains("password")
+                );
+            }
+        }
+        assert!(
+            access_error(ErrorCode::HardwareUnavailable, true, false)
+                .unwrap()
+                .contains("hardware key")
+        );
+        assert_eq!(access_error(ErrorCode::WeakPassword, true, false), None);
     }
 }

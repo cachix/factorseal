@@ -43,6 +43,27 @@ impl Timer {
     }
 }
 
+fn unlock_method(groups: &[Vec<Factor>]) -> Option<&'static str> {
+    use Factor::{Biometric, Password};
+    match groups {
+        [one] => match one.as_slice() {
+            [Password] => Some("Password only"),
+            [Biometric] => Some("Biometrics only"),
+            [Password, Biometric] | [Biometric, Password] => Some("Password and biometrics"),
+            _ => None,
+        },
+        [a, b]
+            if matches!(
+                (a.as_slice(), b.as_slice()),
+                ([Password], [Biometric]) | ([Biometric], [Password])
+            ) =>
+        {
+            Some("Password or biometrics")
+        }
+        _ => None,
+    }
+}
+
 fn duration_label(seconds: u64) -> String {
     for (unit, name) in [(3600, "hour"), (60, "minute"), (1, "second")] {
         if seconds.is_multiple_of(unit) {
@@ -175,6 +196,11 @@ impl Mobile {
     }
 
     fn security(&self, mut page: Div, cx: &mut Context<Self>) -> Div {
+        if let Some(method) = self.status.as_ref().and_then(|s| unlock_method(&s.groups)) {
+            page = page
+                .child(self.section_title("Unlock"))
+                .child(self.caption(method));
+        }
         if self
             .status
             .as_ref()
@@ -190,9 +216,7 @@ impl Mobile {
                 },
                 cx,
             );
-            page = page
-                .child(self.section_title("Unlock"))
-                .child(self.group([prompt], cx));
+            page = page.child(self.group([prompt], cx));
         }
         page = page
             .child(self.section_title("Seal automatically"))
@@ -203,43 +227,9 @@ impl Mobile {
                 ],
                 cx,
             ))
-            .child(self.caption("Changes take effect the next time you unlock."))
+            .child(self.caption("Timer changes apply on next unlock. Leaving the app or turning off the screen also seals the vault."))
             .child(self.section_title("Clipboard"))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .rounded_xl()
-                    .bg(self.colors.panel)
-                    .px_4()
-                    .gap_3()
-                    .min_h(px(56.))
-                    .child(
-                        svg()
-                            .data(controls::COPY)
-                            .size(px(20.))
-                            .flex_none()
-                            .text_color(self.colors.fg),
-                    )
-                    .child(div().flex_1().child("Clear after"))
-                    .child(self.caption("30 seconds")),
-            );
-        #[cfg(target_os = "android")]
-        {
-            page = page.child(self.section_title("Autofill")).child(self.group(
-                [self.setting_row(
-                    if native::autofill_enabled() {
-                        "Autofill is on"
-                    } else {
-                        "Set up autofill"
-                    },
-                    controls::KEY,
-                    |_, _| native::enable_autofill(),
-                    cx,
-                )],
-                cx,
-            ));
-        }
+            .child(self.caption("FactorSeal tries to clear copied values after 30 seconds or when the vault seals."));
         page
     }
 
@@ -259,9 +249,10 @@ impl Mobile {
             .size(px(20.))
             .rounded_full()
             .bg(self.colors.bg)
-            .when(!self.preferences.reduced_motion, |v| {
-                v.transitions(|t| t.left(Duration::from_millis(180)))
-            });
+            .when(
+                !self.preferences.reduced_motion && !cx.reduce_motion(),
+                |v| v.transitions(|t| t.left(Duration::from_millis(180))),
+            );
         let track = div()
             .id(format!("track-{title}"))
             .w(px(44.))
@@ -276,9 +267,10 @@ impl Mobile {
             } else {
                 self.colors.muted.opacity(0.42)
             })
-            .when(!self.preferences.reduced_motion, |v| {
-                v.transitions(|t| t.bg(Duration::from_millis(160)))
-            })
+            .when(
+                !self.preferences.reduced_motion && !cx.reduce_motion(),
+                |v| v.transitions(|t| t.bg(Duration::from_millis(160))),
+            )
             .child(thumb);
         self.preference(
             title,
@@ -353,42 +345,8 @@ impl Mobile {
             .child(self.group([motion], cx))
     }
 
-    pub(in crate::ui) fn settings_header(
-        &self,
-        title: &'static str,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                self.button("back", "Settings", |this, _, _| this.page = Page::More, cx)
-                    .flex_row_reverse()
-                    .gap_2()
-                    .px_0()
-                    .self_start()
-                    .bg(gpui::transparent_black())
-                    .child(
-                        svg()
-                            .data(controls::BACK)
-                            .size(px(20.))
-                            .text_color(self.colors.fg),
-                    ),
-            )
-            .child(
-                div()
-                    .text_3xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
-            )
-    }
     pub(in crate::ui) fn settings_screen(&self, pane: Pane, cx: &mut Context<Self>) -> Div {
-        let body = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(self.settings_header(pane.title(), cx));
+        let body = div().flex().flex_col().gap_3();
         match pane {
             Pane::Security => self.security(body, cx),
             Pane::Appearance => self.appearance(body, cx),
@@ -400,7 +358,7 @@ impl Mobile {
         body.child(self.generator_panel(super::super::generator::Target::Settings, cx))
     }
 
-    fn preference(
+    pub(in crate::ui) fn preference(
         &self,
         name: &'static str,
         icon: &'static [u8],
@@ -418,9 +376,10 @@ impl Mobile {
             .gap_3()
             .min_h(px(56.))
             .bg(self.colors.panel)
-            .when(!self.preferences.reduced_motion, |row| {
-                row.transitions(|t| t.bg(Duration::from_millis(125)))
-            })
+            .when(
+                !self.preferences.reduced_motion && !cx.reduce_motion(),
+                |row| row.transitions(|t| t.bg(Duration::from_millis(125))),
+            )
             .active(move |style| style.bg(line))
             .child(
                 svg()
@@ -431,6 +390,7 @@ impl Mobile {
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.busy && this.epoch == EPOCH.load(Ordering::Acquire) {
+                    this.last_input = Instant::now();
                     action(this, cx);
                     cx.notify();
                 }
@@ -457,40 +417,6 @@ impl Mobile {
             .child(self.chevron())
     }
 
-    #[cfg(target_os = "android")]
-    fn autofill_offer(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if !self.preferences.offer_autofill || native::autofill_enabled() {
-            return None;
-        }
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .pl_3()
-                .rounded_xl()
-                .bg(self.colors.panel)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_sm()
-                        .py_2()
-                        .child("Turn on Autofill to use saved logins in other apps."),
-                )
-                .child(self.icon_button(
-                    "hide-offer",
-                    "Dismiss autofill tip",
-                    controls::CLOSE,
-                    |this, _, _| {
-                        this.preferences.offer_autofill = false;
-                        this.save_settings();
-                    },
-                    cx,
-                )),
-        )
-    }
-
     pub(in crate::ui) fn more_screen(&self, cx: &mut Context<Self>) -> Div {
         let mut pane_row = |pane: Pane, icon| {
             self.setting_row(
@@ -500,30 +426,52 @@ impl Mobile {
                 cx,
             )
         };
-        let preferences = self.group(
-            [
-                pane_row(Pane::Security, controls::SHIELD),
-                pane_row(Pane::Appearance, controls::PALETTE),
-                #[cfg(target_os = "android")]
-                self.setting_row(
-                    "Autofill",
+        let security = pane_row(Pane::Security, controls::SHIELD);
+        let appearance = pane_row(Pane::Appearance, controls::PALETTE);
+        let generator = pane_row(Pane::Generator, controls::DICE);
+        let rows = [security, appearance, generator];
+        #[cfg(target_os = "android")]
+        let preferences = if native::autofill_enabled() {
+            // A status is not a setting. Keep the same slot and height but
+            // remove the link icon, button semantics and press feedback.
+            self.group(rows, cx)
+                .child(div().ml(px(48.)).mr_4().h(px(1.)).bg(self.colors.line))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .min_h(px(56.))
+                        .px_4()
+                        .gap_3()
+                        .child(
+                            svg()
+                                .data(controls::KEY)
+                                .size(px(20.))
+                                .text_color(self.colors.fg),
+                        )
+                        .child(div().flex_1().child("Autofill"))
+                        .child(self.caption("On")),
+                )
+        } else {
+            let [security, appearance, generator] = rows;
+            let setup = self
+                .preference(
+                    "Set up autofill",
                     controls::KEY,
                     |_, _| native::enable_autofill(),
                     cx,
-                ),
-                self.setting_row(
-                    "Password generator",
-                    controls::DICE,
-                    |this, _| this.page = Page::Settings(Pane::Generator),
-                    cx,
-                ),
-            ],
-            cx,
-        );
-        #[cfg(target_os = "android")]
-        let offer = self.autofill_offer(cx);
+                )
+                .child(div().flex_1().child("Set up autofill"))
+                .child(
+                    svg()
+                        .data(controls::EXTERNAL)
+                        .size(px(17.))
+                        .text_color(self.colors.muted),
+                );
+            self.group([security, appearance, generator, setup], cx)
+        };
         #[cfg(not(target_os = "android"))]
-        let offer = None::<Div>;
+        let preferences = self.group(rows, cx);
         let tools = self.group(
             [
                 self.setting_row(
@@ -553,32 +501,37 @@ impl Mobile {
             ],
             cx,
         );
-        let device = self
-            .preference("This device", controls::MOBILE, Self::devices, cx)
-            .aria_label(format!("Devices, {}", self.device_name))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(self.device_name.clone()),
-            )
-            .child(self.chevron());
         div()
             .flex()
             .flex_col()
             .gap_3()
             .child(preferences)
-            .children(offer)
             .child(self.section_title("Your vault"))
             .child(tools)
-            .child(self.section_title("This device"))
-            .child(self.group([device], cx))
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn security_shows_the_actual_unlock_policy() {
+        for (i, label) in [
+            "Password only",
+            "Password or biometrics",
+            "Password and biometrics",
+            "Biometrics only",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let mut groups = policy(i);
+            assert_eq!(unlock_method(&groups), Some(*label));
+            groups.reverse();
+            assert_eq!(unlock_method(&groups), Some(*label));
+        }
+        assert_eq!(unlock_method(&[]), None);
+    }
 
     #[test]
     fn timer_choices_always_fit_the_other_limit() {

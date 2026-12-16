@@ -80,6 +80,48 @@ fn detail<'a>(item: &'a Summary, terms: &[&str]) -> &'a str {
     username.or(website).unwrap_or_else(|| label(item.kind))
 }
 
+// Identify the actual item being acted on, not a possibly stale search result.
+fn action_hint(item: &Item) -> Option<String> {
+    match item.kind {
+        Kind::Card => item::template_field(item, "number")?
+            .2
+            .ending
+            .as_ref()
+            .map(|tail| format!("•••• {tail}")),
+        Kind::Login => item::template_field(item, "username")
+            .filter(|(_, _, f)| !f.concealed)
+            .and_then(|(_, _, f)| f.value.as_ref()?.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+            .or_else(|| item.website.clone()),
+        _ => None,
+    }
+}
+
+fn shortcuts(item: &Item) -> Vec<(&Section, &Field, &'static str)> {
+    let mut buttons = Vec::new();
+    let primary = match item.kind {
+        Kind::Card => &[("number", "Copy card number")][..],
+        Kind::Generic => &[("password", "Copy secret value")],
+        Kind::Login => &[("username", "Copy username"), ("password", "Copy password")],
+        _ => &[("username", "Copy username")],
+    };
+    for &(id, action) in primary {
+        if let Some((_, section, field)) = item::template_field(item, id)
+            && field.filled
+            && field.kind != FieldType::Totp
+        {
+            buttons.push((section, field, action));
+        }
+    }
+    if let Some((_, section, field)) =
+        item::unique_field(item, |f| f.kind == FieldType::Totp && f.filled)
+    {
+        buttons.push((section, field, "Copy one-time password"));
+    }
+    buttons
+}
+
 impl Mobile {
     pub(super) fn item_tile(&self, kind: Kind) -> Div {
         div()
@@ -133,9 +175,10 @@ impl Mobile {
             .px_2()
             .relative()
             .bg(self.colors.bg)
-            .when(!self.preferences.reduced_motion, |row| {
-                row.transitions(|t| t.bg(gpui::Motion::new(Duration::from_millis(115))))
-            })
+            .when(
+                !self.preferences.reduced_motion && !cx.reduce_motion(),
+                |row| row.transitions(|t| t.bg(gpui::Motion::new(Duration::from_millis(115)))),
+            )
             .active(move |s| s.bg(panel))
             .when(
                 !self.preferences.reduced_motion && !cx.reduce_motion(),
@@ -201,6 +244,50 @@ impl Mobile {
         });
     }
 
+    pub(super) fn action_header(
+        &self,
+        item: &Item,
+        title: &str,
+        dismiss: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(self.item_tile(item.kind))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(breakable(&activity::visible_text(title))),
+                    )
+                    .when_some(action_hint(item), |d, hint| {
+                        d.child(
+                            div()
+                                .text_sm()
+                                .text_color(self.colors.muted)
+                                .child(breakable(&activity::visible_text(&hint))),
+                        )
+                    }),
+            )
+            .when(dismiss, |d| {
+                d.child(self.icon_button(
+                    "dismiss",
+                    "Close actions",
+                    controls::CLOSE,
+                    |this, _, cx| this.dismiss_sheet(cx),
+                    cx,
+                ))
+            })
+    }
+
     pub(super) fn quick_actions(&self, item: &Item, cx: &mut Context<Self>) -> Stateful<Div> {
         let mut sheet = div()
             .id("actions")
@@ -216,81 +303,68 @@ impl Mobile {
             .px_4()
             .pb_4()
             .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(self.item_tile(item.kind))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_xl()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(item.title.clone()),
-                    )
-                    .child(self.icon_button(
-                        "dismiss",
-                        "Dismiss actions",
-                        controls::CLOSE,
-                        |this, _, cx| this.dismiss_sheet(cx),
-                        cx,
-                    )),
-            );
+            .child(self.action_header(item, &item.title, true, cx));
         sheet = self.quick_copies(sheet, item, cx);
-        sheet = sheet
-            .child(div().h(px(1.)).bg(self.colors.line).mx_2())
-            .child(
-                self.button(
-                    "quick-open",
-                    "View item",
-                    |this, _, cx| {
-                        if let Some(item) = this.quick.take() {
-                            this.open_item(item.id.clone(), cx);
-                        }
-                    },
-                    cx,
-                )
-                .flex_row_reverse()
-                .justify_start()
-                .gap_3()
-                .bg(self.colors.bg)
-                .child(
-                    svg()
-                        .data(controls::EYE)
-                        .size(px(19.))
-                        .text_color(self.colors.fg),
-                ),
+        sheet = sheet.child(
+            self.button(
+                "quick-favorite",
+                if item.favorite {
+                    "Remove from favorites"
+                } else {
+                    "Add to favorites"
+                },
+                |this, _, cx| {
+                    if let Some(item) = this.quick.take() {
+                        this.request(
+                            Request::Favorite {
+                                id: item.id.clone(),
+                                favorite: !item.favorite,
+                            },
+                            cx,
+                            |this, _, _, cx| this.refresh_list(cx),
+                        );
+                    }
+                },
+                cx,
             )
+            .flex_row_reverse()
+            .justify_start()
+            .gap_3()
+            .bg(self.colors.bg)
             .child(
-                self.button(
-                    "quick-edit",
-                    "Edit item",
-                    |this, _, cx| {
-                        if let Some(item) = this.quick.take() {
-                            this.edit_item(
-                                Request::Edit {
-                                    id: item.id.clone(),
-                                },
-                                cx,
-                            );
-                        }
-                    },
-                    cx,
-                )
-                .flex_row_reverse()
-                .justify_start()
-                .gap_3()
-                .bg(self.colors.bg)
-                .child(
-                    svg()
-                        .data(controls::PENCIL)
-                        .size(px(19.))
-                        .text_color(self.colors.fg),
-                ),
-            );
+                svg()
+                    .data(if item.favorite { STAR } else { controls::STAR })
+                    .size(px(19.))
+                    .text_color(self.colors.fg),
+            ),
+        );
+        sheet = sheet.child(
+            self.button(
+                "quick-edit",
+                "Edit item",
+                |this, _, cx| {
+                    if let Some(item) = this.quick.take() {
+                        this.edit_item(
+                            Request::Edit {
+                                id: item.id.clone(),
+                            },
+                            cx,
+                        );
+                    }
+                },
+                cx,
+            )
+            .flex_row_reverse()
+            .justify_start()
+            .gap_3()
+            .bg(self.colors.bg)
+            .child(
+                svg()
+                    .data(controls::PENCIL)
+                    .size(px(19.))
+                    .text_color(self.colors.fg),
+            ),
+        );
         self.sheet(sheet, cx)
     }
     fn quick_copies(
@@ -299,91 +373,98 @@ impl Mobile {
         item: &Item,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        for section in &item.sections {
-            for field in &section.fields {
-                if !field.filled
-                    || !matches!(field.id.as_str(), "username" | "password")
-                        && !matches!(field.kind, FieldType::CardNumber | FieldType::Totp)
-                {
-                    continue;
-                }
-                let section_id = section.id.clone();
-                let field_id = field.id.clone();
-                let code = field.kind == FieldType::Totp;
-                sheet = sheet.child(
-                    self.button(
-                        format!("quick-{section_id}-{field_id}"),
-                        format!("Copy {}", field.label.to_lowercase()),
-                        move |this, _, cx| {
-                            if let Some(item) = this.quick.take() {
-                                this.copy_quick(
-                                    item.id.clone(),
-                                    section_id.clone(),
-                                    field_id.clone(),
-                                    code,
-                                    cx,
-                                );
-                            }
-                        },
-                        cx,
-                    )
-                    .flex_row_reverse()
-                    .justify_start()
-                    .gap_3()
-                    .bg(self.colors.bg)
-                    .child(
-                        svg()
-                            .data(controls::COPY)
-                            .size(px(19.))
-                            .text_color(self.colors.fg),
-                    ),
-                );
-            }
+        for (section, field, label) in shortcuts(item) {
+            let section_id = section.id.clone();
+            let field_id = field.id.clone();
+            let code = field.kind == FieldType::Totp;
+            sheet = sheet.child(
+                self.button(
+                    format!("quick-{section_id}-{field_id}"),
+                    label,
+                    move |this, _, cx| {
+                        if let Some(item) = this.quick.take() {
+                            this.copy_quick(&item, section_id.clone(), field_id.clone(), code, cx);
+                        }
+                    },
+                    cx,
+                )
+                .flex_row_reverse()
+                .justify_start()
+                .gap_3()
+                .bg(self.colors.bg)
+                .child(
+                    svg()
+                        .data(controls::COPY)
+                        .size(px(19.))
+                        .text_color(self.colors.fg),
+                ),
+            );
         }
         sheet
     }
 
     fn copy_quick(
         &mut self,
-        id: String,
+        item: &Item,
         section: String,
         field: String,
         code: bool,
         cx: &mut Context<Self>,
     ) {
         if code {
-            self.request(Request::Codes { id }, cx, move |this, response, _, _| {
-                if let Response::Codes { codes } = response {
-                    if let Some(code) = codes
-                        .iter()
-                        .find(|c| c.section == section && c.field == field && c.remaining > 0)
-                    {
-                        this.copy(&code.value.0);
-                    } else {
-                        this.message("Verification code unavailable.");
-                    }
-                }
-            });
+            self.copy_code(item, section, field, None, cx);
         } else {
+            let id = item.id.clone();
+            let feedback = match field.as_str() {
+                "username" => "Username copied",
+                "password" if item.kind == Kind::Generic => "Secret value copied",
+                "password" => "Password copied",
+                _ => "Card number copied",
+            };
             self.request(
-                Request::Reveal { id, section, field },
+                Request::Reveal {
+                    id,
+                    section,
+                    field,
+                    version: item.version.clone(),
+                },
                 cx,
-                |this, response, _, _| {
+                move |this, response, _, _| {
                     if let Response::Value { value } = response {
-                        this.copy(&value.0);
+                        this.copy(&value.0, Some(feedback));
                     }
                 },
             );
         }
     }
 
-    pub(super) fn home_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let search = self.input("search", "", "Search secrets", false, window, cx);
-        self.vault_list(search, window, cx)
+    pub(super) fn searching(&self, cx: &App) -> bool {
+        self.inputs
+            .get("search")
+            .is_some_and(|s| !s.read(cx).value().is_empty())
     }
 
-    pub(super) fn vault_preview(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let query = self.value("search", cx);
+    pub(super) fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_value("search", "", window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn home_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let search = self.input("search", "", "Search secrets", false, window, cx);
+        self.vault_list(search, &self.value("search", cx), window, cx)
+    }
+
+    pub(super) fn vault_preview(
+        &self,
+        window: &Window,
+        clear: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let query = if clear {
+            String::new()
+        } else {
+            self.value("search", cx)
+        };
         let search = div()
             .truncate()
             .px_3()
@@ -391,14 +472,23 @@ impl Mobile {
             .child(if query.is_empty() {
                 "Search secrets".to_owned()
             } else {
-                query
+                query.clone()
             });
-        self.vault_list(search.into_any_element(), window, cx)
+        self.vault_list(search.into_any_element(), &query, window, cx)
     }
 
-    fn vault_list(&self, search: AnyElement, window: &Window, cx: &mut Context<Self>) -> Div {
-        let query = self.value("search", cx).to_lowercase();
-        let search = self.search_bar(search, &query, window, cx);
+    fn vault_list(
+        &self,
+        search: AnyElement,
+        query: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let query = query.to_lowercase();
+        if self.items.is_empty() && query.is_empty() {
+            return self.empty_results(false, cx);
+        }
+        let search = self.vault_actions(search, &query, window, cx);
         let terms: Vec<_> = query.split_whitespace().collect();
         let limit = self.home_offset + BATCH;
         let Results {
@@ -463,6 +553,43 @@ impl Mobile {
         screen
     }
 
+    fn vault_actions(
+        &self,
+        search: AnyElement,
+        query: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let search = self.search_bar(search, query, window, cx);
+        let new = self
+            .button_surface(
+                "add-item",
+                "New item",
+                gpui::Corners::all(0.75),
+                Self::show_picker,
+                cx,
+            )
+            .h(px(54.))
+            .px_3()
+            .gap_1()
+            .border_1()
+            .border_color(self.colors.line)
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(
+                svg()
+                    .data(controls::PLUS)
+                    .size(px(20.))
+                    .text_color(self.colors.fg),
+            )
+            .child("New");
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1().min_w_0().child(search))
+            .child(new)
+    }
+
     fn search_bar(
         &self,
         search: AnyElement,
@@ -500,7 +627,7 @@ impl Mobile {
                     "reset-query",
                     "Clear search",
                     controls::CLOSE,
-                    |this, window, cx| this.set_value("search", "", window, cx),
+                    Self::clear_search,
                     cx,
                 ))
             })
@@ -515,16 +642,7 @@ impl Mobile {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child("No matching items"),
                 )
-                .child(self.button(
-                    "reset-filter",
-                    "Clear search",
-                    |this, window, cx| {
-                        this.set_value("search", "", window, cx);
-                        this.home_offset = 0;
-                        this.scroll.set_offset(Point::default());
-                    },
-                    cx,
-                ));
+                .child(self.button("reset-filter", "Clear search", Self::clear_search, cx));
         }
         empty = empty.child(
             div()
@@ -573,6 +691,10 @@ impl Mobile {
     }
 
     pub(super) fn new_sheet(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let current = match &self.page {
+            Page::Item(page) => Some(page.kind()),
+            _ => None,
+        };
         let mut sheet = div()
             .id("new-item")
             .occlude()
@@ -594,7 +716,7 @@ impl Mobile {
                     .items_center()
                     .justify_between()
                     .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(
-                        if matches!(self.page, Page::Item(_)) {
+                        if current.is_some() {
                             "Change item type"
                         } else {
                             "New item"
@@ -612,31 +734,17 @@ impl Mobile {
             let mut row = div().flex().flex_none().items_stretch().gap_2();
             for &kind in pair {
                 row = row.child(
-                    self.button_surface(
+                    self.choice_tile(
                         label(kind),
-                        label(kind),
-                        gpui::Corners::all(0.75),
+                        glyph(kind),
+                        current.map(|value| value == kind),
                         move |this, _, cx| {
                             this.menu = None;
                             this.new_item(kind, cx);
                         },
                         cx,
                     )
-                    .flex_1()
-                    .min_w_0()
-                    .min_h(px(60.))
-                    .px_3()
-                    .py_2()
-                    .justify_start()
-                    .gap_2()
-                    .child(
-                        svg()
-                            .data(glyph(kind))
-                            .size(px(20.))
-                            .flex_none()
-                            .text_color(self.colors.fg),
-                    )
-                    .child(div().flex_1().min_w_0().text_sm().child(label(kind))),
+                    .min_h(px(60.)),
                 );
             }
             sheet = sheet.child(row);
@@ -648,6 +756,40 @@ impl Mobile {
 #[cfg(test)]
 mod tests {
     use super::{KINDS, Kind, Summary, detail, glyph, label, results};
+
+    #[test]
+    fn shortcuts_never_guess_between_two_credentials_or_use_a_field_label_as_an_action() {
+        use factorseal::personal::{
+            PersonalField, PersonalFieldType as T, PersonalSecret, PersonalSection,
+        };
+        let mut login = PersonalSecret::login("Test".into(), "https://example.invalid", "alex");
+        login.set_password("sample");
+        login.sections[0].fields[1].label = "Username".into();
+        login.set_one_time_password("JBSWY3DPEHPK3PXP");
+        let view = crate::items::view(&login, None, false);
+        let labels = |i| {
+            super::shortcuts(i)
+                .into_iter()
+                .map(|(_, _, label)| label)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            labels(&view),
+            ["Copy username", "Copy password", "Copy one-time password"]
+        );
+        login.sections.push(PersonalSection {
+            id: "custom".into(),
+            label: "Extra".into(),
+            fields: vec![
+                PersonalField::new("password", "Other", T::Concealed, "another"),
+                PersonalField::new("totp-2", "Other code", T::Totp, "another"),
+            ],
+        });
+        assert_eq!(
+            labels(&crate::items::view(&login, None, false)),
+            ["Copy username"]
+        );
+    }
 
     fn summary() -> Summary {
         Summary {

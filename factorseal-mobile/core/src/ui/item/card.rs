@@ -63,6 +63,37 @@ impl Mobile {
         }
     }
 
+    // The eye is inset from the right edge. Reserve the inset, half of
+    // its 18 px glyph and another 27 px to the left of its center.
+    fn card_holds(row: Row, padding: gpui::Pixels, shown: bool, cx: &Context<Self>) -> Div {
+        let eye_space = padding + px(9. + 27.);
+        div()
+            .absolute()
+            .inset_0()
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .right(eye_space)
+                    .child(Self::hold_action(
+                        false,
+                        move |this, cx| this.copy_card_number(row, cx),
+                        cx,
+                    )),
+            )
+            .when(!shown, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .bottom_0()
+                        .w(eye_space)
+                        .child(Self::tap_only(cx)),
+                )
+            })
+    }
+
     fn card_number_line(
         &self,
         page: &ItemPage,
@@ -70,6 +101,7 @@ impl Mobile {
         small: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let padding = px(if small { 16. } else { 20. });
         let mut line = div()
             .flex()
             .items_center()
@@ -77,12 +109,12 @@ impl Mobile {
             .flex_none()
             .h(px(56.))
             .gap_2()
-            .px(px(if small { 16. } else { 20. }))
+            .px(padding)
             .font_family("IBM Plex Mono");
         let mut number = card_number("", false, None);
         let mut toggle = None;
         if let Some((row, _, field)) = field {
-            let shown = page.shown.get(&row);
+            let shown = page.revealed(row);
             if page.editing {
                 let draft = self
                     .inputs
@@ -110,6 +142,9 @@ impl Mobile {
             .child(div().min_w_0().flex_1().truncate().child(number));
         if let Some((row, shown, empty)) = toggle {
             line.id("card-number")
+                .when(self.preferences.reduced_motion || cx.reduce_motion(), |d| {
+                    d.active(|s| s.opacity(0.7))
+                })
                 .role(Role::Button)
                 .aria_label(if empty {
                     "Enter card number"
@@ -143,6 +178,9 @@ impl Mobile {
                         .flex_none()
                         .text_color(gpui::white()),
                 )
+                .when(!empty, |d| {
+                    d.child(Self::card_holds(row, padding, shown, cx))
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     if !this.busy && this.epoch == EPOCH.load(Ordering::Acquire) {
@@ -155,29 +193,12 @@ impl Mobile {
         }
     }
 
-    fn card_edge(
-        id: &'static str,
-        small: bool,
-        editing: bool,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        // Only the bands above and below the number open the editor.
-        // A press near either end of the number must never start editing.
+    fn card_edge(small: bool) -> Div {
         div()
-            .id(id)
             .flex()
             .flex_1()
             .items_center()
             .px(px(if small { 16. } else { 20. }))
-            .when(!editing, |d| {
-                d.role(Role::Button)
-                    .aria_label("Edit card")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if !this.busy && this.epoch == EPOCH.load(Ordering::Acquire) {
-                            this.begin_edit(cx);
-                        }
-                    }))
-            })
     }
 
     pub(super) fn card_preview(
@@ -187,9 +208,8 @@ impl Mobile {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let find = |id: &str| {
-            rows(&page.item).find(|(row, section, f)| {
-                f.id == id
-                    && !custom(section, f)
+            template_field(&page.item, id).filter(|(row, _, field)| {
+                field.kind != FieldType::Totp
                     && !page.removed.contains(row)
                     && !page.hidden.contains(row)
             })
@@ -248,7 +268,7 @@ impl Mobile {
                     .object_fit(gpui::ObjectFit::Fill),
             )
             .child(
-                Self::card_edge("card-title", small, page.editing, cx).child(
+                Self::card_edge(small).child(
                     div()
                         .mr(px(36.))
                         .text_lg()
@@ -263,19 +283,12 @@ impl Mobile {
             )
             .child(line)
             .child(
-                Self::card_edge("card-details", small, page.editing, cx)
+                Self::card_edge(small)
                     .justify_between()
                     .gap_2()
                     .child(div().flex_1().min_w_0().truncate().child(holder))
                     .child(div().max_w(px(86.)).truncate().child(expires)),
             )
-            .when_some(number, |d, (row, _, _)| {
-                d.child(Self::hold_action(
-                    false,
-                    move |this, cx| this.copy_card_number(row, cx),
-                    cx,
-                ))
-            })
     }
 }
 

@@ -66,10 +66,36 @@ impl ItemPage {
         Creation::layout(self).is_some_and(|layout| layout.order().iter().any(|name| name == key))
     }
 
-    pub(in crate::ui) fn creation_next(&self, key: &str) -> Option<String> {
-        let mut keys = Creation::layout(self)?.order().into_iter();
+    // Resolve from the visible editor, never from insertion order in the input map.
+    // Removed fields may still have a buffer so the user can undo the removal.
+    pub(in crate::ui) fn next_field(&self, key: &str) -> Option<String> {
+        let layout = Creation::layout(self);
+        let mut keys = layout.map_or_else(|| vec!["item-title".to_owned()], Creation::order);
+        for (row, section, field) in rows(&self.item) {
+            if layout.is_some_and(|l| l.includes(row))
+                || self.hidden.contains(&row)
+                || self.removed.contains(&row)
+            {
+                continue;
+            }
+            if custom(section, field) {
+                keys.push(row.key("label"));
+            }
+            keys.push(row.key("value"));
+        }
+        let mut keys = keys.into_iter();
         keys.find(|s| s == key)?;
         keys.next()
+    }
+
+    #[cfg(any(test, target_os = "android"))]
+    pub(in crate::ui) fn numeric_input(&self, key: &str) -> bool {
+        let Some(Creation::Card([number, expiry, code, _])) = Creation::layout(self) else {
+            return false;
+        };
+        [number, expiry, code]
+            .iter()
+            .any(|row| row.key("value") == key)
     }
 }
 
@@ -138,7 +164,7 @@ impl Mobile {
             )
         };
         let masked = secret
-            && matches!(&self.page,Page::Item(p) if !row.is_some_and(|r|p.shown.contains_key(&r)));
+            && matches!(&self.page,Page::Item(p) if row.is_none_or(|r|p.revealed(r).is_none()));
         let input = self.input(key.clone(), &initial, hint, masked, window, cx);
         let handle = self.inputs[&key].focus_handle(cx);
         let mut field = self.input_group(&key, window, cx).min_w_0().flex_1().child(
@@ -157,7 +183,14 @@ impl Mobile {
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(self.colors.muted)
-                        .child(label),
+                        .child(label)
+                        .when_some(row.and_then(|r| self.password_rating(r)), |d, rating| {
+                            d.flex()
+                                .gap_2()
+                                .items_center()
+                                .justify_between()
+                                .child(rating)
+                        }),
                 )
                 .child(div().mt(-px(9.)).child(input)),
         );
@@ -302,6 +335,32 @@ mod tests {
     }
 
     #[test]
+    fn next_skips_removed_rows_and_reaches_both_custom_field_inputs() {
+        let template = templates::new_item(PersonalSecretKind::Login);
+        let mut page = ItemPage::new(crate::items::draft(&template, None), true);
+        let Creation::Login([_, _, password]) = Creation::layout(&page).unwrap() else {
+            panic!("expected login form");
+        };
+        page.add(FieldType::Concealed, false);
+        let label = page.focus.take().unwrap();
+        let value = label.replacen("label-", "value-", 1);
+        assert_eq!(page.next_field(&password.key("value")), Some(label.clone()));
+        assert_eq!(page.next_field(&label), Some(value.clone()));
+        assert_eq!(page.next_field(&value), None);
+        assert!(!page.numeric_input(&value));
+
+        let mut edit = ItemPage::new(crate::items::draft(&template, Some(&[1; 32])), true);
+        edit.hidden.clear();
+        edit.removed.insert(Row(0, 0));
+        assert_eq!(edit.next_field("item-title"), Some(Row(0, 1).key("value")));
+        assert_eq!(edit.next_field(&Row(0, 0).key("value")), None);
+        assert_eq!(
+            edit.next_field(&Row(0, 1).key("value")),
+            Some(Row(0, 2).key("value"))
+        );
+    }
+
+    #[test]
     fn creation_order_keeps_field_ids_and_persisted_order() {
         for (kind, expected) in [
             (
@@ -325,10 +384,16 @@ mod tests {
                 })
                 .collect();
             assert_eq!(fields, expected);
-            for pair in order.windows(2) {
-                assert_eq!(page.creation_next(&pair[0]).as_ref(), Some(&pair[1]));
+            for (id, key) in fields.iter().zip(&order) {
+                assert_eq!(
+                    page.numeric_input(key),
+                    matches!(*id, "number" | "expiry" | "code")
+                );
             }
-            assert!(page.creation_next(order.last().unwrap()).is_none());
+            for pair in order.windows(2) {
+                assert_eq!(page.next_field(&pair[0]).as_ref(), Some(&pair[1]));
+            }
+            assert!(page.next_field(order.last().unwrap()).is_none());
             assert!(
                 Creation::layout(&ItemPage::new(
                     crate::items::draft(&template, Some(&[1; 32])),

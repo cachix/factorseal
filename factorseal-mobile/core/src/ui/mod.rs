@@ -6,6 +6,7 @@ use crate::api::{
     ImportItem, ImportValue, Item, Kind, Lease, Request, Response, Scan, Secret, Section, Status,
     Summary, SyncView, TransferKey, VaultState,
 };
+use controls::breakable;
 use gpui::Focusable as _;
 use gpui::{
     AnyElement, App, Bounds, Div, ElementId, Entity, FontWeight, Global, Hsla, MouseButton,
@@ -78,18 +79,46 @@ struct Colors {
 }
 impl Global for Colors {}
 
-fn expired(lease: Lease, idle: Duration, open: Duration, absolute: Option<u64>, now: u64) -> bool {
-    idle.as_secs() >= lease.idle_seconds
-        || open.as_secs() >= lease.maximum_seconds
-        || absolute.is_some_and(|deadline| now >= deadline)
+// The warning, last safe save and lock use the same deadlines. User activity
+// can reset the idle timer, never the session limit or the vault deadline.
+struct SealClock {
+    idle: u64,
+    session: u64,
+}
+
+impl SealClock {
+    fn new(lease: Lease, idle: Duration, open: Duration, absolute: Option<u64>, now: u64) -> Self {
+        let limit = lease.maximum_seconds.saturating_sub(open.as_secs());
+        Self {
+            idle: lease.idle_seconds.saturating_sub(idle.as_secs()),
+            session: absolute.map_or(limit, |deadline| limit.min(deadline.saturating_sub(now))),
+        }
+    }
+
+    fn seconds(&self) -> u64 {
+        self.idle.min(self.session)
+    }
+
+    fn warning(&self) -> Option<u64> {
+        let seconds = self.seconds();
+        (1..=20).contains(&seconds).then_some(seconds)
+    }
+
+    fn save_due(&self) -> bool {
+        self.idle <= 3 || self.session <= 15
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Menu {
+    DiscardReview,
+    ReplaceImport,
+    DiscardField,
     New,
     Timer(access::Timer),
     Item,
     Format,
+    Device(devices::Input),
 }
 
 enum Page {
@@ -101,18 +130,33 @@ enum Page {
     More,
     Settings(access::Pane),
     Devices(Box<SyncView>),
+    Pairing { view: Box<SyncView>, matched: bool },
     Activity(activity::Log),
     Transfer(Box<Transfer>),
 }
+// A stale operation should take the user back to the decision they made,
+// not retry a write against the latest version.
+enum Recovery {
+    StartSync,
+    BiometricUnlock,
+    SaveEdits,
+    Reveal,
+    Autofill,
+    Item,
+    Restore,
+    Other,
+}
+
 enum Event {
     Foreground,
     Lock,
     Scan(Scan),
-    File(Zeroizing<Vec<u8>>),
+    File(Option<Zeroizing<Vec<u8>>>),
     Back,
     Predictive(predictive::Gesture),
     Keyboard(f32),
 }
+const REVEAL_TIME: Duration = Duration::from_secs(30);
 static EVENTS: Mutex<Option<async_channel::Sender<(u64, Event)>>> = Mutex::new(None);
 static EPOCH: AtomicU64 = AtomicU64::new(1);
 static LOCKED_FRAME: AtomicU64 = AtomicU64::new(0);
@@ -128,8 +172,8 @@ fn post(event: Event) {
 pub(crate) fn scanned(result: Scan) {
     post(Event::Scan(result));
 }
-pub(crate) fn file_picked(bytes: Vec<u8>) {
-    post(Event::File(Zeroizing::new(bytes)));
+pub(crate) fn file_picked(bytes: Option<Vec<u8>>) {
+    post(Event::File(bytes.map(Zeroizing::new)));
 }
 pub(crate) fn keyboard_inset(bottom: f32) {
     post(Event::Keyboard(bottom));
@@ -173,15 +217,20 @@ struct Preferences {
     system_colors: bool,
     reduced_motion: bool,
     automatic_biometrics: bool,
-    #[cfg(target_os = "android")]
-    offer_autofill: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum UnlockStep {
     Choose,
     Password,
+    PasswordFallback,
+    KeyInvalidated,
 }
+
+const DEFAULT_LEASE: Lease = Lease {
+    idle_seconds: 300,
+    maximum_seconds: 28_800,
+};
 
 struct Mobile {
     directory: String,
@@ -194,12 +243,12 @@ struct Mobile {
     quick: Option<Item>,
     menu: Option<Menu>,
     home_offset: usize,
+    unfiltered: Option<ScrollHandle>,
     setup_mode: Option<usize>,
     motion: motion::Motion,
     unseal_motion: Option<UnsealMotion>,
-    password_visible: bool,
+    password_visible: Option<Instant>,
     unlock_step: UnlockStep,
-    pairing_input: bool,
     device_name: String,
     preferences: Preferences,
     generator: factorseal::personal::generator::Options,
@@ -209,6 +258,8 @@ struct Mobile {
     status: Option<Status>,
     lease: Lease,
     busy: bool,
+    // A foreground action can take this handle and supersede a passive read.
+    poll: Option<async_channel::Receiver<()>>,
     notice: Option<(String, Instant)>,
     epoch: u64,
     last_input: Instant,
@@ -223,6 +274,9 @@ struct Mobile {
     page_id: std::mem::Discriminant<Page>,
     tab_scroll: [ScrollHandle; 3],
     viewport_height: gpui::Pixels,
+    reveal_next: Option<gpui::EntityId>,
+    #[cfg(target_os = "android")]
+    editor: Option<(gpui::EntityId, native::EditorHint)>,
     keyboard: gpui::Pixels,
     keyboard_anchor: Option<gpui::Pixels>,
 }
@@ -247,10 +301,6 @@ pub(crate) fn launch(
     platform: api::Platform,
     request: Option<Zeroizing<String>>,
 ) {
-    let standard = Lease {
-        idle_seconds: 300,
-        maximum_seconds: 28_800,
-    };
     let autofill = if let Some(json) = request {
         let Some(form) = autofill::Autofill::parse(&json) else {
             finish_autofill(None, None);
@@ -279,12 +329,12 @@ pub(crate) fn launch(
                 quick: None,
                 menu: None,
                 home_offset: 0,
+                unfiltered: None,
                 setup_mode: None,
                 motion: motion::Motion::default(),
                 unseal_motion: None,
-                password_visible: false,
+                password_visible: None,
                 unlock_step: UnlockStep::Choose,
-                pairing_input: false,
                 device_name: String::new(),
                 preferences: Preferences::default(),
                 generator: factorseal::personal::generator::Options::default(),
@@ -292,8 +342,9 @@ pub(crate) fn launch(
                 slider: None,
                 undo_delete: None,
                 status: None,
-                lease: standard,
+                lease: DEFAULT_LEASE,
                 busy: false,
+                poll: None,
                 notice: None,
                 epoch: EPOCH.load(Ordering::Acquire),
                 last_input: now,
@@ -303,11 +354,14 @@ pub(crate) fn launch(
                 resume_item: None,
                 last_exchange: None,
                 sync_poll: now,
-                active_lease: standard,
+                active_lease: DEFAULT_LEASE,
                 scroll: ScrollHandle::new(),
                 page_id: std::mem::discriminant(&Page::Starting),
                 tab_scroll: Default::default(),
                 viewport_height: px(0.),
+                reveal_next: None,
+                #[cfg(target_os = "android")]
+                editor: None,
                 keyboard: px(0.),
                 keyboard_anchor: None,
             };
@@ -387,6 +441,11 @@ impl Mobile {
                     self.choose_method(window, cx);
                 }
                 Page::Starting | Page::Access => {}
+                Page::Pairing { .. } => self.back_to_devices(),
+                Page::Home if self.searching(cx) => {
+                    window.blur(cx);
+                    self.clear_search(window, cx);
+                }
                 Page::Home => lock(),
                 _ => self.return_to_vault(cx),
             },
@@ -407,6 +466,7 @@ impl Mobile {
         self.status = None;
         self.motion = motion::Motion::default();
         self.tab_scroll = Default::default();
+        self.unfiltered = None;
         self.unseal_motion = None;
         self.notice = None;
         self.setup_mode = None;
@@ -423,10 +483,32 @@ impl Mobile {
         }
         cx.notify();
     }
+    fn seal_clock(&self) -> SealClock {
+        SealClock::new(
+            self.active_lease,
+            self.last_input.elapsed(),
+            self.opened.elapsed(),
+            self.status.as_ref().and_then(|s| s.absolute_deadline),
+            factorseal::personal::totp::unix_now(),
+        )
+    }
+
     fn tick(&mut self, cx: &mut Context<Self>) {
         if self.epoch != EPOCH.load(Ordering::Acquire) {
             self.reset(cx);
             return;
+        }
+        let masked = match &mut self.page {
+            Page::Item(page) => page.hide_expired(),
+            Page::Transfer(page) => page.hide_expired(),
+            Page::Access => self
+                .password_visible
+                .take_if(|at| at.elapsed() >= REVEAL_TIME)
+                .is_some(),
+            _ => false,
+        };
+        if masked {
+            cx.notify();
         }
         if self
             .undo_delete
@@ -445,26 +527,25 @@ impl Mobile {
             cx.notify();
         }
         if self.unsealed() {
-            if expired(
-                self.active_lease,
-                self.last_input.elapsed(),
-                self.opened.elapsed(),
-                self.status.as_ref().and_then(|s| s.absolute_deadline),
-                factorseal::personal::totp::unix_now(),
-            ) {
+            let clock = self.seal_clock();
+            if clock.seconds() == 0 {
                 lock();
                 return;
             }
-            if !self.busy && self.save_before_timeout(cx) {
+            if clock.warning().is_some() && matches!(&self.page, Page::Item(page) if page.editing) {
+                cx.notify();
+            }
+            if !self.busy && clock.save_due() && self.save_before_timeout(cx) {
                 return;
             }
             // Only genuine input renews the lease. Pairing and code refreshes are passive.
             if !self.busy
+                && self.poll.is_none()
                 && self.last_input > self.last_touch
                 && self.last_touch.elapsed().as_secs() >= 10
             {
                 self.last_touch = Instant::now();
-                self.request(Request::Touch, cx, |this, response, _, _| {
+                self.poll(Request::Touch, cx, |this, response, _| {
                     if let Response::Status(status) = response {
                         if status.vault == VaultState::Unsealed {
                             this.status = Some(status);
@@ -479,15 +560,16 @@ impl Mobile {
         if !self.busy {
             match self.page {
                 Page::Item(_) => self.tick_item(cx),
-                Page::Devices(_) => self.tick_devices(cx),
+                Page::Devices(_) | Page::Pairing { .. } => self.tick_devices(cx),
                 Page::Home
                     if self.sync_poll.elapsed().as_secs() >= 3
                         && self.last_input.elapsed().as_secs() < 30
                         && self.status.as_ref().is_some_and(|s| s.paired) =>
                 {
                     self.sync_poll = Instant::now();
-                    self.request(Request::SyncView, cx, |this, response, _, cx| {
-                        if let Response::Sync(view) = response
+                    self.poll(Request::SyncView, cx, |this, response, cx| {
+                        if matches!(this.page, Page::Home)
+                            && let Response::Sync(view) = response
                             && view.last_exchange != this.last_exchange
                         {
                             this.last_exchange = view.last_exchange;
@@ -504,6 +586,73 @@ impl Mobile {
             .as_ref()
             .is_some_and(|s| s.vault == VaultState::Unsealed)
     }
+    fn dispatch(epoch: u64, request: Request) -> Option<crate::core::Outcome<Response>> {
+        if epoch != EPOCH.load(Ordering::Acquire) {
+            return None;
+        }
+        let result = crate::dispatch(request);
+        if epoch != EPOCH.load(Ordering::Acquire) {
+            crate::seal();
+            return None;
+        }
+        Some(result)
+    }
+
+    fn poll(
+        &mut self,
+        request: Request,
+        cx: &mut Context<Self>,
+        on_ok: impl FnOnce(&mut Self, Response, &mut Context<Self>) + 'static,
+    ) {
+        debug_assert!(matches!(
+            request,
+            Request::SyncView | Request::Codes { .. } | Request::Touch
+        ));
+        if self.busy || self.poll.is_some() || self.epoch != EPOCH.load(Ordering::Acquire) {
+            return;
+        }
+        let refreshing_codes = matches!(request, Request::Codes { .. });
+        // Keep dispatch serialized without disabling the UI. Closing the sender
+        // releases a queued command before the UI thread receives the poll result.
+        let (finished, pending) = async_channel::bounded(1);
+        self.poll = Some(pending.clone());
+        let epoch = self.epoch;
+        let job = cx.background_executor().spawn(async move {
+            let result = Self::dispatch(epoch, request);
+            drop(finished);
+            result
+        });
+        cx.spawn(async move |this, cx| {
+            let response = job.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.poll.take_if(|p| p.same_channel(&pending)).is_none() {
+                    return;
+                }
+                let Some(response) = response.filter(|_| epoch == EPOCH.load(Ordering::Acquire))
+                else {
+                    return;
+                };
+                match response {
+                    Ok(response) => on_ok(this, response, cx),
+                    Err(error)
+                        if matches!(error.code, ErrorCode::Sealed | ErrorCode::SessionLocked) =>
+                    {
+                        lock();
+                    }
+                    Err(_) if refreshing_codes => {
+                        // Do not reopen the vault item and renew the idle timer.
+                        if let Page::Item(page) = &mut this.page {
+                            page.invalidate_codes();
+                        }
+                    }
+                    Err(error) => this.message(error.message),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn request(
         &mut self,
         request: Request,
@@ -519,25 +668,42 @@ impl Mobile {
         {
             self.unseal_motion = Some(UnsealMotion::at_speed(2.5));
         }
+        let pending = self.poll.take();
         self.busy = true;
         let epoch = self.epoch;
-        let starting_sync =
-            matches!(request, Request::SyncStart { .. }) && matches!(self.page, Page::Home);
-        let job = cx.background_executor().spawn(async move {
-            let result = crate::dispatch(request);
-            if epoch != EPOCH.load(Ordering::Acquire) {
-                crate::seal();
+        let recovery = match request {
+            Request::Unlock { ref group, .. } if group.as_slice() == [Factor::Biometric] => {
+                Recovery::BiometricUnlock
             }
-            result
+            Request::SyncStart { .. } if matches!(self.page, Page::Home) => Recovery::StartSync,
+            Request::Save {
+                version: Some(_), ..
+            } => Recovery::SaveEdits,
+            Request::Fill { .. } | Request::SaveLogin { .. } => Recovery::Autofill,
+            Request::Reveal { .. } => Recovery::Reveal,
+            Request::Item { .. }
+            | Request::Edit { .. }
+            | Request::Codes { .. }
+            | Request::Delete { .. }
+            | Request::Favorite { .. } => Recovery::Item,
+            Request::Restore => Recovery::Restore,
+            _ => Recovery::Other,
+        };
+        let job = cx.background_executor().spawn(async move {
+            if let Some(pending) = pending {
+                let _ = pending.recv().await;
+            }
+            Self::dispatch(epoch, request)
         });
         cx.spawn(async move |this, cx| {
             let response = job.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
-                if epoch != EPOCH.load(Ordering::Acquire) {
+                let Some(response) = response.filter(|_| epoch == EPOCH.load(Ordering::Acquire))
+                else {
                     this.reset(cx);
                     return;
-                }
+                };
                 match response {
                     Ok(response) => on_ok(this, response, window, cx),
                     Err(error)
@@ -546,29 +712,7 @@ impl Mobile {
                     {
                         lock();
                     }
-                    Err(error) => {
-                        if starting_sync {
-                            this.home(cx);
-                        }
-                        if matches!(this.page, Page::Access) {
-                            if let Some(motion) = &mut this.unseal_motion {
-                                if matches!(error.code, ErrorCode::Cancelled) {
-                                    this.unseal_motion = None;
-                                } else {
-                                    motion.refuse();
-                                }
-                            }
-                            match error.code {
-                                ErrorCode::PasswordRejected => {
-                                    this.message("Incorrect password. Try again.");
-                                }
-                                ErrorCode::Cancelled => this.notice = None,
-                                _ => this.message(error.message),
-                            }
-                        } else {
-                            this.message(error.message);
-                        }
-                    }
+                    Err(error) => this.request_error(error, recovery, window, cx),
                 }
                 cx.notify();
             });
@@ -576,28 +720,115 @@ impl Mobile {
         .detach();
         cx.notify();
     }
+    fn request_error(
+        &mut self,
+        error: crate::core::Failure,
+        recovery: Recovery,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if error.code == ErrorCode::WeakPassword {
+            // The core, not the UI, enforces the policy for new passwords.
+            // Return to the first field, not to a now-stale confirmation.
+            if let Page::Transfer(page) = &mut self.page {
+                self.inputs.remove("archive-confirm");
+                page.validation = Some("Use a stronger passphrase. Try several unrelated words.");
+                self.correct_input("archive-passphrase", window, cx);
+                return;
+            }
+            if matches!(self.page, Page::Access) {
+                self.inputs.remove("confirm");
+                self.correct_input("password", window, cx);
+            }
+        }
+        let biometric_unlock = matches!(recovery, Recovery::BiometricUnlock);
+        match (recovery, error.code) {
+            (Recovery::StartSync, _) => self.home(cx),
+            (Recovery::SaveEdits, ErrorCode::Changed | ErrorCode::NotFound) => {
+                self.save_conflict(error.code == ErrorCode::NotFound);
+                return;
+            }
+            (Recovery::Autofill, ErrorCode::Changed | ErrorCode::NotFound) => {
+                self.refresh_autofill(cx);
+                return;
+            }
+            (Recovery::Item | Recovery::Reveal, ErrorCode::Changed)
+            | (Recovery::Reveal, ErrorCode::NotFound) => {
+                self.message(if error.code == ErrorCode::NotFound {
+                    "Value unavailable. Review the item again."
+                } else {
+                    "Item changed. Review it again."
+                });
+                if let Some(id) = self.saved_item_id() {
+                    self.open_item(id, cx);
+                } else {
+                    self.refresh_list(cx);
+                }
+                return;
+            }
+            (Recovery::Item, ErrorCode::NotFound) => {
+                if matches!(self.page, Page::Item(_)) {
+                    self.return_to_list(cx);
+                } else if matches!(self.page, Page::Home) {
+                    self.refresh_list(cx);
+                }
+                self.message("That item is no longer available.");
+                return;
+            }
+            (Recovery::Restore, _) => self.undo_delete = None,
+            _ => {}
+        }
+        if matches!(self.page, Page::Access) {
+            if let Some(motion) = &mut self.unseal_motion {
+                if matches!(error.code, ErrorCode::Cancelled) {
+                    self.unseal_motion = None;
+                } else {
+                    motion.refuse();
+                }
+            }
+            self.access_failed(error, biometric_unlock);
+        } else {
+            self.message(error.message);
+        }
+    }
+
     fn message(&mut self, text: impl Into<String>) {
         self.notice = Some((text.into(), Instant::now()));
     }
-    fn copy(&mut self, value: &str) {
-        self.try_copy(value);
-    }
-    fn try_copy(&mut self, value: &str) -> bool {
-        let copied = native::copy(value);
-        self.message(if copied {
-            "Copied. Clears in 30 seconds."
+    fn copy(&mut self, value: &str, feedback: Option<&'static str>) -> bool {
+        if native::copy(value) {
+            self.notice = feedback.map(|message| (message.to_owned(), Instant::now()));
+            true
         } else {
-            "Could not copy to the clipboard."
-        });
-        copied
-    }
-    fn clear_inputs(&mut self) {
-        self.password_visible = false;
-        if let Page::Transfer(page) = &mut self.page {
-            page.reveal = None;
+            self.message("Could not copy to the clipboard.");
+            false
         }
+    }
+
+    fn clear_inputs(&mut self) {
+        self.clear_page_inputs();
         self.inputs.clear();
     }
+    // Keep Vault search across tab and nested page changes, never across sealing.
+    fn clear_page_inputs(&mut self) {
+        self.reveal_next = None;
+        self.password_visible = None;
+        if let Page::Transfer(page) = &mut self.page {
+            page.reveal = None;
+            page.validation = None;
+        }
+        self.inputs.retain(|key, _| key == "search");
+    }
+    fn correct_input(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(input) = self.inputs.get(key) {
+            self.reveal_next = Some(input.entity_id());
+            input.update(cx, |field, cx| {
+                field.focus(window, cx);
+                field.select_all(cx);
+            });
+        }
+    }
+
     fn value(&self, key: &str, cx: &App) -> String {
         self.inputs
             .get(key)
@@ -624,19 +855,45 @@ impl Mobile {
     }
     // Template switches and inserting a custom field can move the same
     // protected input to a different row. Resolve its current key on Enter.
-    fn next_input(&self, source: &Entity<SecretInputState>) -> Option<&Entity<SecretInputState>> {
-        let (key, _) = self
+    fn next_key(&self, key: &str) -> Option<String> {
+        match key {
+            "password"
+                if matches!(self.page, Page::Access) && self.inputs.contains_key("confirm") =>
+            {
+                Some("confirm".into())
+            }
+            "pending-label" => Some("pending-value".into()),
+            "archive-passphrase" if self.inputs.contains_key("archive-confirm") => {
+                Some("archive-confirm".into())
+            }
+            _ if let Page::Item(page) = &self.page => page.next_field(key),
+            _ => None,
+        }
+    }
+
+    fn advance_input(
+        &mut self,
+        source: &Entity<SecretInputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let next = self
             .inputs
             .iter()
-            .find(|(_, i)| i.entity_id() == source.entity_id())?;
-        let next = match key.as_str() {
-            "pending-label" => "pending-value".to_owned(),
-            "archive-passphrase" => "archive-confirm".to_owned(),
-            _ if let Some(index) = key.strip_prefix("label-") => format!("value-{index}"),
-            _ if let Page::Item(page) = &self.page => page.creation_next(key)?,
-            _ => return None,
-        };
-        self.inputs.get(&next)
+            .find(|(_, input)| input.entity_id() == source.entity_id())
+            .and_then(|(key, _)| self.next_key(key));
+        if let Some(next) = next
+            && let Some(field) = self.inputs.get(&next)
+        {
+            // Move focus before rendering. A transfer during layout can leave
+            // the previous input handler attached for one more keystroke.
+            field.update(cx, |input, cx| input.focus(window, cx));
+            if !self.has_sheet() {
+                self.reveal_next = Some(field.entity_id());
+            }
+        } else {
+            window.blur(cx);
+        }
     }
 
     fn input_multiline(
@@ -663,6 +920,14 @@ impl Mobile {
     ) -> AnyElement {
         let is_label = key.starts_with("label-");
         let requested = matches!(&self.page,Page::Item(page) if page.focus.as_ref()==Some(&key));
+        let validation = match &self.page {
+            Page::Item(page) => page
+                .validation
+                .as_ref()
+                .filter(|(k, _)| k == &key)
+                .map(|(_, error)| error.clone()),
+            _ => None,
+        };
         let first_password = key == "password";
         let grouped = matches!(&self.page, Page::Item(p) if p.creation_input(&key))
             || matches!(
@@ -687,33 +952,7 @@ impl Mobile {
                 &input,
                 window,
                 move |this, source, event: &input_style::InputEvent, window, cx| {
-                    this.last_input = Instant::now();
-                    if matches!(this.page, Page::Access)
-                        && !this.busy
-                        && this.epoch == EPOCH.load(Ordering::Acquire)
-                    {
-                        match event {
-                            input_style::InputEvent::PressEnter { .. } => {
-                                if first_password && let Some(confirm) = this.inputs.get("confirm")
-                                {
-                                    confirm.update(cx, |field, cx| field.focus(window, cx));
-                                } else {
-                                    this.submit_password(window, cx);
-                                }
-                            }
-                            input_style::InputEvent::Change => this.notice = None,
-                            input_style::InputEvent::Blur => {}
-                        }
-                    } else if matches!(event, input_style::InputEvent::Blur) {
-                        this.finish_creation_input(source, window, cx);
-                    } else if matches!(event, input_style::InputEvent::PressEnter { .. }) {
-                        if let Some(input) = this.next_input(source) {
-                            input.update(cx, |field, cx| field.focus(window, cx));
-                        } else {
-                            window.blur(cx);
-                        }
-                    }
-                    cx.notify();
+                    this.field_event(source, event, first_password, window, cx);
                 },
             )
             .detach();
@@ -728,15 +967,94 @@ impl Mobile {
         let input = input.clone();
         if requested && let Page::Item(page) = &mut self.page {
             page.focus = None;
-            input.update(cx, |field, cx| field.focus(window, cx));
-            return reveal_field(input, self.scroll.clone(), is_label);
+            if !input.focus_handle(cx).is_focused(window) {
+                input.update(cx, |field, cx| field.focus(window, cx));
+            }
         }
-        if self.viewport_height > self.available_height(window)
-            && input.read(cx).focus_handle(cx).is_focused(window)
+        let reveal = requested
+            || self
+                .reveal_next
+                .take_if(|id| *id == input.entity_id())
+                .is_some()
+            || (self.viewport_height > self.available_height(window)
+                && input.read(cx).focus_handle(cx).is_focused(window)
+                && !(matches!(self.page, Page::Access) && self.room_for_access_form(window)));
+        let field = if let Some(error) = validation {
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .child(input)
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(self.colors.red)
+                        .px_2()
+                        .py_1()
+                        .child(error),
+                )
+                .into_any_element()
+        } else {
+            input.into_any_element()
+        };
+        if reveal {
+            reveal_field(field, self.scroll.clone(), is_label)
+        } else {
+            field
+        }
+    }
+
+    fn field_event(
+        &mut self,
+        source: &Entity<SecretInputState>,
+        event: &input_style::InputEvent,
+        first_password: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.last_input = Instant::now();
+        if matches!(self.page, Page::Access)
+            && !self.busy
+            && self.epoch == EPOCH.load(Ordering::Acquire)
         {
-            return reveal_field(input, self.scroll.clone(), is_label);
+            match event {
+                input_style::InputEvent::PressEnter { .. } => {
+                    if first_password && let Some(confirm) = self.inputs.get("confirm") {
+                        confirm.update(cx, |field, cx| field.focus(window, cx));
+                    } else {
+                        self.submit_password(window, cx);
+                    }
+                }
+                input_style::InputEvent::Change => self.notice = None,
+                input_style::InputEvent::Blur => {}
+            }
+        } else if matches!(event, input_style::InputEvent::Change) {
+            if matches!(self.menu, Some(Menu::Device(_))) {
+                self.notice = None;
+            }
+            self.clear_field_error(source);
+            self.rate_login_password(source, cx);
+        } else if matches!(event, input_style::InputEvent::Blur) {
+            self.finish_creation_input(source, window, cx);
+        } else if matches!(event, input_style::InputEvent::PressEnter { .. }) {
+            self.advance_input(source, window, cx);
         }
-        input.into_any_element()
+        cx.notify();
+    }
+
+    fn clear_field_error(&mut self, source: &Entity<SecretInputState>) {
+        if let Page::Transfer(page) = &mut self.page {
+            page.validation = None;
+        }
+        if let Page::Item(page) = &mut self.page
+            && let Some((key, _)) = &page.validation
+            && self
+                .inputs
+                .get(key)
+                .is_some_and(|input| input.entity_id() == source.entity_id())
+        {
+            page.validation = None;
+        }
     }
     fn button(
         &self,
@@ -751,13 +1069,11 @@ impl Mobile {
             .child(text)
     }
 
-    fn button_surface(
+    fn button_base(
         &self,
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,
         radii: gpui::Corners<f32>,
-        action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         div()
             .id(id)
@@ -776,6 +1092,17 @@ impl Mobile {
             .text_color(self.colors.fg)
             .bg(self.colors.panel)
             .font_weight(FontWeight::MEDIUM)
+    }
+
+    fn button_surface(
+        &self,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        radii: gpui::Corners<f32>,
+        action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        self.button_base(id, label, radii)
             .when(
                 self.preferences.reduced_motion || cx.reduce_motion(),
                 |button| button.active(|style| style.opacity(0.78)),
@@ -785,7 +1112,10 @@ impl Mobile {
                 |r| r.relative().child(self.contact_with_corners(cx, radii)),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
-                if !this.busy && this.epoch == EPOCH.load(Ordering::Acquire) {
+                if !this.busy
+                    && this.motion.accepts_tap()
+                    && this.epoch == EPOCH.load(Ordering::Acquire)
+                {
                     this.last_input = Instant::now();
                     action(this, window, cx);
                     cx.notify();
@@ -803,12 +1133,27 @@ impl Mobile {
             .bg(self.colors.fg)
             .text_color(self.colors.bg)
     }
-    fn leave_tab(&mut self) {
-        self.inputs.retain(|id, _| id == "search");
+    fn primary_when(
+        &self,
+        enabled: bool,
+        id: &'static str,
+        label: &'static str,
+        action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        if enabled {
+            return self.primary(id, label, action, cx);
+        }
+        // A disabled action must not respond to taps, including press feedback.
+        self.button_base(id, label, gpui::Corners::all(0.5))
+            .px_3()
+            .text_color(self.colors.muted)
+            .aria_disabled(true)
+            .child(label)
     }
 
     fn return_to_vault(&mut self, cx: &mut Context<Self>) {
-        self.leave_tab();
+        self.clear_page_inputs();
         self.menu = None;
         self.page = Page::Home;
         self.refresh_list(cx);
@@ -818,6 +1163,7 @@ impl Mobile {
         self.clear_inputs();
         self.menu = None;
         self.page = Page::Home;
+        self.unfiltered = None;
         self.home_offset = 0;
         self.refresh_list(cx);
     }
@@ -848,7 +1194,8 @@ impl Mobile {
             Page::Autofill => self.autofill_screen(window, cx),
             Page::Item(_) => self.item_screen(window, cx),
             Page::Transfer(_) => self.transfer_screen(window, cx),
-            Page::Devices(_) => self.devices_screen(window, cx),
+            Page::Devices(view) => self.device_list(view, cx),
+            Page::Pairing { view, matched } => self.pairing_screen(view, *matched, cx),
             Page::More => self.more_screen(cx),
             Page::Settings(pane) => self.settings_screen(*pane, cx),
             Page::Activity(entries) => self.activity_screen(entries, cx),
@@ -865,6 +1212,21 @@ impl Mobile {
         if cx.try_global::<Colors>().is_none_or(|c| *c != self.colors) {
             cx.set_global(self.colors);
         }
+    }
+
+    fn page_header(&self, page: &Page, cx: &mut Context<Self>) -> Option<Div> {
+        let title = match page {
+            Page::Home | Page::Item(_) | Page::Devices(_) | Page::More => {
+                return Some(self.header(page, cx));
+            }
+            Page::Settings(settings) => settings.title(),
+            Page::Activity(_) => "Activity",
+            Page::Transfer(page) => page.title(),
+            Page::Pairing { view, .. } => devices::pairing_title(view)?,
+            Page::Autofill => return self.autofill_header(cx),
+            Page::Starting | Page::Access => return None,
+        };
+        Some(self.back_header(title, cx))
     }
 
     fn header(&self, page: &Page, cx: &mut Context<Self>) -> Div {
@@ -894,6 +1256,9 @@ impl Mobile {
             .child(
                 div()
                     .id("seal")
+                    .when(self.preferences.reduced_motion || cx.reduce_motion(), |d| {
+                        d.active(|s| s.opacity(0.7))
+                    })
                     .role(Role::Button)
                     .aria_label("Seal vault")
                     .flex()
@@ -956,17 +1321,26 @@ impl Mobile {
                 cx,
             ))
     }
-    fn back_header(
-        &self,
-        title: &'static str,
-        action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    // Keep a single, stationary Up target. The same route handles the system gesture.
+    fn back_header(&self, title: &'static str, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
+            .flex_none()
+            .mt_3()
+            .px_3()
+            .min_h(px(56.))
             .items_center()
             .gap_1()
-            .child(self.icon_button("back", "Back", controls::BACK, action, cx))
+            .child(self.icon_button(
+                "back",
+                "Back",
+                controls::BACK,
+                |this, window, cx| {
+                    window.blur(cx);
+                    this.handle(Event::Back, window, cx);
+                },
+                cx,
+            ))
             .child(
                 div()
                     .text_xl()
@@ -1023,6 +1397,9 @@ impl Mobile {
             bar = bar.child(
                 div()
                     .id(("tab", index))
+                    .when(self.preferences.reduced_motion || cx.reduce_motion(), |d| {
+                        d.active(|s| s.opacity(0.7))
+                    })
                     .role(Role::Button)
                     .aria_label(label)
                     .aria_toggled(if active {
@@ -1057,7 +1434,7 @@ impl Mobile {
                                 0 => this.return_to_vault(cx),
                                 1 => this.devices(cx),
                                 _ => {
-                                    this.leave_tab();
+                                    this.clear_page_inputs();
                                     this.page = Page::More;
                                 }
                             }
@@ -1066,24 +1443,46 @@ impl Mobile {
                     })),
             );
         }
-        bar.child(
-            self.button("add-item", "", Self::show_picker, cx)
-                .aria_label("Add item")
-                .p_0()
-                .mx_2()
-                .rounded_xl()
-                .bg(self.colors.fg)
-                .child(
-                    svg()
-                        .data(controls::PLUS)
-                        .size(px(24.))
-                        .text_color(self.colors.bg),
-                ),
-        )
-        .items_center()
+        bar.items_center()
     }
 }
 impl Mobile {
+    // GPUI keeps a single Android text editor across focus changes. Only send
+    // the action and keyboard layout to the host, never the field contents.
+    #[cfg(target_os = "android")]
+    fn sync_editor(&mut self, window: &Window, cx: &App) {
+        use native::EditorHint;
+        let Some((key, input)) = self
+            .inputs
+            .iter()
+            .find(|(_, input)| input.focus_handle(cx).is_focused(window))
+        else {
+            self.editor = None;
+            return;
+        };
+        let hint = if input.read(cx).is_multiline() {
+            EditorHint::Newline
+        } else if matches!(key.as_str(), "search" | "import-query" | "autofill-search") {
+            EditorHint::Search
+        } else if matches!(&self.page, Page::Item(page) if page.numeric_input(key)) {
+            EditorHint::NumericNext
+        } else if self.next_key(key).is_some() {
+            EditorHint::Next
+        } else {
+            EditorHint::Done
+        };
+        let editor = (input.entity_id(), hint);
+        if self.editor != Some(editor) {
+            // Android Back can hide the IME without clearing GPUI focus.
+            // GPUI reopens it on a retap of the same field, but a direct
+            // handoff between two fields sends no platform FocusGained.
+            let reopen =
+                self.keyboard == px(0.) && self.editor.is_some_and(|(id, _)| id != editor.0);
+            self.editor = Some(editor);
+            native::editor_hint(hint, reopen);
+        }
+    }
+
     // Undo only the scroll that revealed an input. A pan or page change
     // hands the position back to the user, even halfway through a gesture.
     fn move_keyboard(&mut self, bottom: gpui::Pixels) {
@@ -1122,11 +1521,7 @@ impl Mobile {
 
 // Wait for the resized scroll container to lay out before accommodating the
 // keyboard. Subsequent swipes are free to move the field out of view.
-fn reveal_field(
-    input: Entity<SecretInputState>,
-    scroll: ScrollHandle,
-    is_label: bool,
-) -> AnyElement {
+fn reveal_field(input: AnyElement, scroll: ScrollHandle, is_label: bool) -> AnyElement {
     div()
         .w_full()
         .child(input)
@@ -1154,7 +1549,19 @@ fn reveal_field(
 }
 
 impl Mobile {
-    fn restore_tab_scroll(&mut self) {
+    fn sync_back_target(&self, vault: bool, cx: &App) {
+        let nested = self.has_sheet()
+            || matches!(self.page, Page::Home) && self.searching(cx)
+            || self.setup_mode.is_some()
+            || self.unlock_step == UnlockStep::Password
+            || vault && !matches!(self.page, Page::Home);
+        if NESTED.swap(nested, Ordering::AcqRel) != nested {
+            #[cfg(target_os = "android")]
+            native::sync_back_target();
+        }
+    }
+
+    fn restore_tab_scroll(&mut self, cx: &App) {
         let id = std::mem::discriminant(&self.page);
         let tab = match self.page {
             Page::Home => Some(0),
@@ -1166,6 +1573,13 @@ impl Mobile {
             self.keyboard_anchor = None;
             self.scroll = tab.map(|i| self.tab_scroll[i].clone()).unwrap_or_default();
             self.page_id = id;
+        }
+        if matches!(self.page, Page::Home) {
+            match (self.searching(cx), self.unfiltered.is_some()) {
+                (true, false) => self.unfiltered = Some(std::mem::take(&mut self.scroll)),
+                (false, true) => self.scroll = self.unfiltered.take().unwrap_or_default(),
+                _ => {}
+            }
         }
         if let Some(i) = tab {
             self.tab_scroll[i] = self.scroll.clone();
@@ -1191,13 +1605,61 @@ impl Mobile {
             )
     }
 
+    fn discard_sheet(
+        &self,
+        question: impl Into<SharedString>,
+        discard: &'static str,
+        keep: &'static str,
+        confirm: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let sheet = div()
+            .id("discard-sheet")
+            .occlude()
+            .flex()
+            .flex_col()
+            .w_full()
+            .max_h(gpui::relative(0.9))
+            .overflow_y_scroll()
+            .bg(self.colors.bg)
+            .rounded_t_2xl()
+            .px_4()
+            .pb_4()
+            .gap_2()
+            .child(self.grip(cx))
+            .child(
+                div()
+                    .text_xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(question.into()),
+            )
+            .child(
+                self.button("discard", discard, move |this, _, cx| confirm(this, cx), cx)
+                    .text_color(self.colors.red),
+            )
+            .child(
+                self.button("keep", keep, |this, _, cx| this.dismiss_sheet(cx), cx)
+                    .bg(self.colors.bg),
+            );
+        self.sheet(sheet, cx)
+    }
+
     fn finish_dismiss(&mut self, cx: &mut Context<Self>) {
         self.quick = None;
+        if matches!(self.menu, Some(Menu::Device(_))) {
+            self.notice = None;
+        }
         self.menu = None;
+        self.inputs.remove("device-name");
+        self.inputs.remove("pairing-ticket");
         self.inputs.remove("pending-label");
         self.inputs.remove("pending-value");
         if let Page::Item(page) = &mut self.page {
+            let return_to_item = page.picker.as_ref().is_some_and(|p| p.from_detail);
             page.dismiss_actions();
+            if return_to_item {
+                self.leave_item(cx);
+            }
         }
         cx.notify();
     }
@@ -1212,18 +1674,33 @@ impl Mobile {
         let insets = self.insets(window);
         let overlay = match &self.page {
             Page::Item(page)
-                if page.adding_field
+                if page.picker.is_some()
                     && let Some(kind) = page.pending_field.clone() =>
             {
                 Some(self.new_field_sheet(&kind, window, cx))
             }
             _ if self.menu == Some(Menu::New) => Some(self.new_sheet(cx)),
-            Page::Item(page) if page.adding_field => Some(self.field_picker(page, cx)),
+            Page::Item(page) if page.picker.is_some() => Some(self.field_picker(page, cx)),
             Page::Item(page) if page.has_actions() || self.menu == Some(Menu::Item) => {
                 Some(self.item_menu(page, cx))
             }
+            Page::Transfer(page) if self.menu == Some(Menu::ReplaceImport) => {
+                Some(self.confirm_replacements(page, cx))
+            }
+            Page::Transfer(_) if self.menu == Some(Menu::DiscardReview) => {
+                Some(self.discard_sheet(
+                    "Discard import choices?",
+                    "Discard choices",
+                    "Keep reviewing",
+                    Self::cancel_review,
+                    cx,
+                ))
+            }
             Page::Transfer(page) if self.menu == Some(Menu::Format) => {
                 Some(self.format_picker(page, cx))
+            }
+            Page::Devices(_) if let Some(Menu::Device(form)) = self.menu => {
+                Some(self.device_sheet(form, window, cx))
             }
             Page::Settings(access::Pane::Security) => match self.menu {
                 Some(Menu::Timer(timer)) => Some(self.timer_picker(timer, cx)),
@@ -1273,18 +1750,10 @@ impl Render for Mobile {
         }
         self.step_back_gesture(window, cx);
         self.update_colors(window, cx);
-        let insets = self.insets(window);
-        self.restore_tab_scroll();
+        self.restore_tab_scroll(cx);
         self.sync_generator();
         let vault = self.unsealed();
-        let nested = self.has_sheet()
-            || self.setup_mode.is_some()
-            || self.unlock_step == UnlockStep::Password
-            || vault && !matches!(self.page, Page::Home);
-        if NESTED.swap(nested, Ordering::AcqRel) != nested {
-            #[cfg(target_os = "android")]
-            native::sync_back_target();
-        }
+        self.sync_back_target(vault, cx);
         let mut screen = self.screen(window, cx);
         // Fetch the inventory during the turn. Never defer sealing or authentication.
         if vault && let Some(motion) = self.unseal_motion {
@@ -1298,13 +1767,10 @@ impl Render for Mobile {
             }
             self.unseal_motion = None;
         }
-        if vault
-            && matches!(
-                self.page,
-                Page::Home | Page::Item(_) | Page::Devices(_) | Page::More
-            )
-        {
-            screen = screen.child(self.header(&self.page, cx));
+        if vault && let Some(header) = self.page_header(&self.page, cx) {
+            screen = screen.child(header);
+        } else if matches!(self.page, Page::Access) && self.setup_mode.is_some() {
+            screen = screen.child(self.setup_back(cx));
         }
         let slide = self.animate(window, cx);
         let edge = self.edge_offset(window);
@@ -1312,8 +1778,12 @@ impl Render for Mobile {
             .page_content(window, cx)
             .relative()
             .top(px(edge))
-            .left(px(26. * slide))
-            .opacity(1. - 0.36 * slide.abs());
+            .left(px(if self.motion.tab_change {
+                0.
+            } else {
+                26. * slide
+            }))
+            .opacity(1. - (if self.motion.tab_change { 0.68 } else { 0.36 }) * slide.abs());
         self.viewport_height = self.available_height(window);
         screen = screen.child(
             div()
@@ -1340,15 +1810,7 @@ impl Render for Mobile {
             screen = screen.child(action.opacity(1. - slide.abs()));
         }
         if self.undo_delete.is_some() && matches!(self.page, Page::Home) {
-            screen = screen.child(
-                self.undo(cx)
-                    .absolute()
-                    .bottom(insets.bottom + px(82.))
-                    .left_4()
-                    .right_4()
-                    .rounded_xl()
-                    .occlude(),
-            );
+            screen = screen.child(self.undo(cx).flex_none().mx_4().mb_2().rounded_xl());
         }
         if matches!(self.page, Page::Home | Page::Devices(_) | Page::More) {
             screen = screen.child(self.navigation(&self.page, slide, cx));
@@ -1356,6 +1818,8 @@ impl Render for Mobile {
         screen = self.overlays(screen, window, vault, cx);
         screen = self.back_layers(screen, window, cx);
         screen = screen.child(Self::watch_gestures(cx));
+        #[cfg(target_os = "android")]
+        self.sync_editor(window, cx);
         if !vault {
             let epoch = self.epoch;
             window.on_next_frame(move |_, _| {
@@ -1370,7 +1834,7 @@ impl Render for Mobile {
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, Lease, expired};
+    use super::{Duration, Lease, SealClock};
     #[test]
     fn active_input_cannot_extend_the_absolute_lease() {
         let lease = Lease {
@@ -1378,9 +1842,37 @@ mod tests {
             maximum_seconds: 900,
         };
         let seconds = Duration::from_secs;
-        assert!(!expired(lease, seconds(59), seconds(899), Some(100), 99));
-        assert!(expired(lease, seconds(60), seconds(60), None, 0));
-        assert!(expired(lease, seconds(0), seconds(900), None, 0));
-        assert!(expired(lease, seconds(0), seconds(0), Some(100), 100));
+        let clock = |idle, open, absolute, now| {
+            SealClock::new(lease, seconds(idle), seconds(open), absolute, now)
+        };
+        assert_eq!(clock(59, 899, Some(100), 99).seconds(), 1);
+        assert_eq!(clock(60, 60, None, 0).seconds(), 0);
+        assert_eq!(clock(0, 900, None, 0).seconds(), 0);
+        assert_eq!(clock(0, 0, Some(100), 100).seconds(), 0);
+        assert_eq!(clock(0, 0, Some(90), 100).seconds(), 0);
+    }
+
+    #[test]
+    fn the_editor_warns_before_either_save_window() {
+        let lease = Lease {
+            idle_seconds: 60,
+            maximum_seconds: 900,
+        };
+        let at = |idle, open, end| {
+            SealClock::new(
+                lease,
+                Duration::from_secs(idle),
+                Duration::from_secs(open),
+                end,
+                100,
+            )
+        };
+        assert_eq!(at(0, 0, None).warning(), None);
+        assert_eq!(at(40, 40, None).warning(), Some(20));
+        assert!(!at(40, 40, None).save_due());
+        assert!(at(57, 57, None).save_due());
+        assert_eq!(at(0, 883, Some(120)).warning(), Some(17));
+        assert_eq!(at(0, 0, Some(108)).warning(), Some(8));
+        assert!(at(0, 0, Some(108)).save_due());
     }
 }

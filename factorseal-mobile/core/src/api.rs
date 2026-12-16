@@ -58,6 +58,28 @@ pub enum FillConsent {
     Remember,
 }
 
+// The GPUI flow binds consent to a specific snapshot. These checks stay in
+// process; the existing platform JSON protocol never transports login hashes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SaveTarget {
+    New,
+    Update([u8; 32]),
+}
+
+// Platform JSON callers retain the original read-through behavior. The app
+// distinguishes a passive refresh from an explicit request to copy a code.
+#[derive(Default)]
+#[cfg_attr(
+    not(any(test, feature = "gpui")),
+    expect(dead_code, reason = "only the GPUI client sends a version for codes")
+)]
+pub enum CodeAction {
+    #[default]
+    Read,
+    Refresh(String),
+    Copy(String),
+}
+
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Lease {
@@ -93,11 +115,15 @@ pub enum Request {
         id: String,
     },
     Reveal {
+        #[serde(skip)]
+        version: Option<String>,
         id: String,
         section: String,
         field: String,
     },
     Codes {
+        #[serde(skip)]
+        action: CodeAction,
         id: String,
     },
     Template {
@@ -172,12 +198,16 @@ pub enum Request {
         site: Site,
     },
     Fill {
+        #[serde(skip)]
+        version: Option<[u8; 32]>,
         id: String,
         site: Site,
         #[serde(default)]
         consent: FillConsent,
     },
     SaveLogin {
+        #[serde(skip)]
+        expected: Option<SaveTarget>,
         site: Site,
         title: String,
         username: Secret,
@@ -363,6 +393,8 @@ pub struct Summary {
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct Login {
+    #[serde(skip)]
+    pub version: [u8; 32],
     pub id: String,
     pub title: String,
     pub username: String,
@@ -371,6 +403,7 @@ pub struct Login {
 
 impl Drop for Login {
     fn drop(&mut self) {
+        self.version.zeroize();
         self.title.zeroize();
         self.username.zeroize();
         self.related_origin.zeroize();
@@ -449,6 +482,9 @@ pub struct Field {
     pub label: String,
     #[serde(rename = "type")]
     pub kind: FieldType,
+    // For an in-process conflict copy only. Never trust a type name from JSON.
+    #[serde(skip)]
+    pub(crate) source_type: Option<String>,
     pub concealed: bool,
     #[serde(default)]
     pub filled: bool,
@@ -462,6 +498,7 @@ pub struct Field {
 
 impl Drop for Field {
     fn drop(&mut self) {
+        self.source_type.zeroize();
         self.label.zeroize();
         self.link.zeroize();
         self.ending.zeroize();
@@ -535,7 +572,7 @@ pub struct SyncView {
     pub error: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct Device {
     pub name: String,
@@ -551,7 +588,7 @@ pub struct Invitation {
     pub expires: u64,
 }
 
-#[derive(Serialize)]
+#[derive(PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct Review {
     pub request: String,

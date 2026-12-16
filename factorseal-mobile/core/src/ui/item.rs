@@ -1,7 +1,10 @@
 //! Keep read-only views redacted. Editing is an explicit, versioned request.
 use super::*;
 mod picker;
+mod review;
+use factorseal::personal::generator::Strength;
 use picker::type_name;
+use review::{Confirmation, Save};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -13,7 +16,7 @@ use creation::Creation;
 
 // Rows keep their index until Save, even after Remove or Undo.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-struct Row(usize, usize);
+pub(super) struct Row(usize, usize);
 
 impl Row {
     fn key(self, name: &str) -> String {
@@ -21,20 +24,38 @@ impl Row {
     }
 }
 
+struct Reveal {
+    row: Row,
+    value: Zeroizing<String>,
+    at: Instant,
+}
+
+enum CodeState {
+    Loading,
+    Fetched(Instant),
+    Stale,
+}
+
 pub(super) struct ItemPage {
     item: Rc<Item>,
     list_scroll: Option<ScrollHandle>,
+    // Only editors opened from a detail page have a detail page to go back to.
+    detail_scroll: Option<ScrollHandle>,
+    pub(super) activity: Option<(activity::Log, ScrollHandle)>,
+
     pub(super) editing: bool,
-    pub(super) confirm: bool,
+    confirm: Option<Confirmation>,
     removed: HashSet<Row>,
-    shown: HashMap<Row, Zeroizing<String>>,
+    shown: Option<Reveal>,
     scan: Option<Row>,
     // The target row and its preview. Dropping either zeroizes the password.
     generate: Option<(Row, Option<super::generator::Preview>)>,
+    rating: Option<(Row, Strength)>,
+    rating_job: Option<gpui::Task<()>>,
     codes: Vec<Code>,
-    fetched: Option<Instant>,
+    code_state: CodeState,
     copied: Option<(Row, Instant)>,
-    pub(super) adding_field: bool,
+    pub(super) picker: Option<picker::FieldPicker>,
     pub(super) pending_field: Option<FieldType>,
     hidden: HashSet<Row>,
     added: HashSet<Row>,
@@ -43,6 +64,7 @@ pub(super) struct ItemPage {
     original: HashMap<Row, (FieldType, bool)>,
     template_ids: HashMap<Row, String>,
     pub(super) focus: Option<String>,
+    pub(super) validation: Option<(String, String)>,
 }
 
 fn text(field: &Field) -> Zeroizing<String> {
@@ -82,6 +104,24 @@ fn rows(item: &Item) -> impl Iterator<Item = (Row, &Section, &Field)> {
     })
 }
 
+// A shortcut must identify exactly one field. Imported items can repeat
+// field IDs in different sections. A custom field must not shadow a template.
+pub(super) fn unique_field(
+    item: &Item,
+    matches: impl Fn(&Field) -> bool,
+) -> Option<(Row, &Section, &Field)> {
+    let mut matching = rows(item).filter(|(_, _, field)| matches(field));
+    let first = matching.next()?;
+    matching.next().is_none().then_some(first)
+}
+
+pub(super) fn template_field<'a>(
+    item: &'a Item,
+    id: &str,
+) -> Option<(Row, &'a Section, &'a Field)> {
+    unique_field(item, |f| f.id == id).filter(|(_, section, f)| !custom(section, f))
+}
+
 fn visible(field: &Field) -> Option<&str> {
     (!field.concealed)
         .then_some(field.value.as_ref()?.as_str()?.trim())
@@ -92,11 +132,12 @@ fn expiry(item: &Item) -> Option<(Row, Row, String)> {
     if item.kind != Kind::Card {
         return None;
     }
-    let find = |id: &str| {
-        rows(item).find_map(|(row, _, field)| (field.id == id).then_some((row, visible(field)?)))
-    };
-    let (month, m) = find("expMonth")?;
-    let (year, y) = find("expYear")?;
+    let (month, _, month_field) = template_field(item, "expMonth")?;
+    let (year, _, year_field) = template_field(item, "expYear")?;
+    if month.0 != year.0 {
+        return None;
+    }
+    let (m, y) = (visible(month_field)?, visible(year_field)?);
     Some((month, year, short_expiry(m, y)))
 }
 
@@ -118,6 +159,7 @@ fn empty_field(id: String, label: &str, kind: FieldType) -> Field {
             FieldType::Concealed | FieldType::Totp | FieldType::CardNumber
         ),
         kind,
+        source_type: None,
         filled: false,
         value: None,
         link: None,
@@ -146,20 +188,76 @@ fn missing_fields(item: &Item) -> Vec<(String, String, Field)> {
 }
 
 impl ItemPage {
+    pub(super) fn kind(&self) -> Kind {
+        self.item.kind
+    }
+
+    fn revealed(&self, row: Row) -> Option<&Zeroizing<String>> {
+        self.shown
+            .as_ref()
+            .filter(|shown| shown.row == row)
+            .map(|shown| &shown.value)
+    }
+
+    fn reveal(&mut self, row: Row, value: Zeroizing<String>) {
+        self.shown = Some(Reveal {
+            row,
+            value,
+            at: Instant::now(),
+        });
+    }
+
+    pub(super) fn hide_expired(&mut self) -> bool {
+        self.shown
+            .take_if(|shown| shown.at.elapsed() >= REVEAL_TIME)
+            .is_some()
+    }
+
     fn toggle_reveal(&mut self, row: Row) {
-        if self.shown.remove(&row).is_none() {
-            self.shown.insert(row, Zeroizing::new(String::new()));
+        if self.revealed(row).is_some() {
+            self.shown = None;
+        } else {
+            self.reveal(row, Zeroizing::new(String::new()));
         }
     }
 
+    fn primary_copy(&self) -> Option<(Row, &'static str, &'static str)> {
+        Some(match self.item.kind {
+            Kind::Login => {
+                let (row, _, _) = template_field(&self.item, "password")
+                    .filter(|(_, _, f)| f.filled && f.concealed && f.kind != FieldType::Totp)?;
+                (row, "Copy password", "Password copied")
+            }
+            Kind::Card => (
+                self.card_number_row()?,
+                "Copy card number",
+                "Card number copied",
+            ),
+            _ => return None,
+        })
+    }
+
+    fn card_number_row(&self) -> Option<Row> {
+        if self.item.kind != Kind::Card {
+            return None;
+        }
+        template_field(&self.item, "number")
+            .filter(|(_, _, f)| f.filled && f.concealed && f.kind != FieldType::Totp)
+            .map(|(row, _, _)| row)
+    }
+
+    pub(super) fn nested_field_choice(&self) -> bool {
+        self.pending_field.is_some() || self.make_visible.is_some()
+    }
+
     pub(super) fn has_actions(&self) -> bool {
-        self.confirm || self.generate.is_some()
+        self.confirm.is_some() || self.generate.is_some()
     }
 
     pub(super) fn dismiss_actions(&mut self) {
-        self.adding_field = false;
+        self.picker = None;
         self.pending_field = None;
-        self.confirm = false;
+        self.confirm = None;
         self.generate = None;
     }
 
@@ -224,18 +322,24 @@ impl ItemPage {
             original: HashMap::new(),
             template_ids: HashMap::new(),
             focus: None,
+            validation: None,
             item: Rc::new(item),
             list_scroll: None,
+            detail_scroll: None,
+            activity: None,
+
             editing,
-            confirm: false,
+            confirm: None,
             removed: HashSet::new(),
-            shown: HashMap::new(),
+            shown: None,
             scan: None,
             generate: None,
+            rating: None,
+            rating_job: None,
             codes: Vec::new(),
-            fetched: None,
+            code_state: CodeState::Loading,
             copied: None,
-            adding_field: false,
+            picker: None,
             pending_field: None,
         }
     }
@@ -339,17 +443,78 @@ impl ItemPage {
         }));
         self.added.insert(row);
         item.sections[index].fields.push(field);
-        self.adding_field = false;
+        self.picker = None;
+    }
+
+    pub(super) fn invalidate_codes(&mut self) {
+        self.codes.clear();
+        self.code_state = CodeState::Stale;
     }
 
     fn code(&self, section: &Section, field: &Field) -> Option<(&str, u64, u64)> {
-        let elapsed = self.fetched?.elapsed().as_secs();
+        let CodeState::Fetched(at) = self.code_state else {
+            return None;
+        };
+        let elapsed = at.elapsed().as_secs();
         let code = self
             .codes
             .iter()
             .find(|c| c.section == section.id && c.field == field.id)?;
         let left = code.remaining.saturating_sub(elapsed);
         (left > 0).then_some((&code.value.0, left, code.period))
+    }
+
+    fn parse_value(
+        &self,
+        row: Row,
+        field: &Field,
+        label: &str,
+        input: &str,
+    ) -> Result<Option<Value>, (String, String)> {
+        let changed = text(field).as_str() != input;
+        // A concealed imported URL must not be exposed in the review
+        // sheet or silently grant Autofill to a different destination.
+        if self.item.kind == Kind::Login
+            && field.kind == FieldType::Url
+            && field.concealed
+            && changed
+            && crate::autofill::linked_destination(input).is_some()
+        {
+            return Err((
+                row.key("value"),
+                "Use a visible Website field to link this login.".into(),
+            ));
+        }
+        let present = !input.is_empty();
+        if self.added.contains(&row) && !present {
+            return Err((
+                row.key("value"),
+                format!("Enter a value for {label} or remove the field."),
+            ));
+        }
+        if field.kind == FieldType::Totp
+            && present
+            && (changed || self.original.contains_key(&row))
+            && factorseal::personal::totp::stored(input).is_none()
+        {
+            return Err((
+                row.key("value"),
+                "Check the setup key or scan a QR code.".into(),
+            ));
+        }
+
+        let parsed = if !changed {
+            field.value.clone()
+        } else if matches!(field.value, Some(Value::Array(_) | Value::Object(_))) {
+            Some(
+                serde_json::from_str(input)
+                    .map_err(|_| (row.key("value"), format!("Enter valid JSON for {label}.")))?,
+            )
+        } else {
+            Some(Value::String(input.to_string()))
+        };
+
+        Ok(parsed)
     }
 
     fn draft(&self, value: impl Fn(&str) -> String) -> Result<Draft, (String, String)> {
@@ -398,37 +563,14 @@ impl ItemPage {
                 {
                     *input = date;
                 }
+                let parsed = self.parse_value(row, field, &label, &input)?;
                 let present = !input.is_empty();
-                if self.added.contains(&row) && !present {
-                    return Err((
-                        row.key("value"),
-                        format!("Enter a value for {label} or remove the field."),
-                    ));
-                }
-                if field.kind == FieldType::Totp
-                    && present
-                    && (text(field) != input || self.original.contains_key(&row))
-                    && factorseal::personal::totp::stored(&input).is_none()
-                {
-                    return Err((
-                        row.key("value"),
-                        "Check the setup key or scan a QR code.".into(),
-                    ));
-                }
                 filled |= present;
-                let parsed = if text(field) == input {
-                    field.value.clone()
-                } else if matches!(field.value, Some(Value::Array(_) | Value::Object(_))) {
-                    Some(serde_json::from_str(&input).map_err(|_| {
-                        (row.key("value"), format!("Enter valid JSON for {label}."))
-                    })?)
-                } else {
-                    Some(Value::String(input.to_string()))
-                };
                 fields.push(Field {
                     id: field.id.clone(),
                     label,
                     kind: field.kind.clone(),
+                    source_type: field.source_type.clone(),
                     concealed: field.concealed,
                     filled: present,
                     value: parsed,
@@ -464,25 +606,44 @@ impl Mobile {
         cx: &mut Context<Self>,
     ) {
         let mut next = ItemPage::new(item, editing);
-        next.list_scroll = match &self.page {
-            Page::Home => Some(self.scroll.clone()),
-            Page::Item(page) => page.list_scroll.clone(),
-            _ => None,
-        };
+        let mut scroll = None;
+        match std::mem::replace(&mut self.page, Page::Starting) {
+            Page::Home => next.list_scroll = Some(self.scroll.clone()),
+            Page::Activity(log) => next.activity = Some((log, self.scroll.clone())),
+            Page::Item(page) => {
+                next.list_scroll = page.list_scroll;
+                next.activity = page.activity;
+                if editing {
+                    next.detail_scroll = Some(self.scroll.clone());
+                } else {
+                    scroll = page.detail_scroll;
+                }
+            }
+            _ => {}
+        }
         window.blur(cx);
-        self.inputs
-            .retain(|key, _| key == "search" && next.list_scroll.is_some());
+        self.clear_page_inputs();
         self.keyboard_anchor = None;
-        self.scroll = ScrollHandle::new();
+        self.scroll = scroll.unwrap_or_default();
         self.page = Page::Item(Box::new(next));
         cx.notify();
     }
 
-    fn return_to_list(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn return_to_list(&mut self, cx: &mut Context<Self>) {
         let Page::Item(page) = &mut self.page else {
             return;
         };
+        if let Some((log, scroll)) = page.activity.take() {
+            self.clear_page_inputs();
+            self.page = Page::Activity(log);
+            self.page_id = std::mem::discriminant(&self.page);
+            self.scroll = scroll;
+            self.keyboard_anchor = None;
+            cx.notify();
+            return;
+        }
         let scroll = page.list_scroll.take();
+        let unfiltered = self.unfiltered.take();
         let search = self.inputs.remove("search");
         let offset = self.home_offset;
         self.home(cx);
@@ -490,6 +651,7 @@ impl Mobile {
             self.page_id = std::mem::discriminant(&self.page);
             self.scroll = scroll;
             self.home_offset = offset;
+            self.unfiltered = unfiltered;
             if let Some(search) = search {
                 self.inputs.insert("search".into(), search);
             }
@@ -572,29 +734,20 @@ impl Mobile {
         };
         if !page.editing
             || self.save_attempt == Some(self.last_input)
-            || page.confirm
-            || page.make_visible.is_some()
+            || self.has_sheet()
             || !self.inputs.contains_key("item-title")
         {
             return false;
         }
-        let lease = self.active_lease;
-        let near_limit = self.opened.elapsed().as_secs() + 15 >= lease.maximum_seconds
-            || self.last_input.elapsed().as_secs() + 3 >= lease.idle_seconds
-            || self
-                .status
-                .as_ref()
-                .and_then(|s| s.absolute_deadline)
-                .is_some_and(|deadline| deadline <= factorseal::personal::totp::unix_now() + 15);
-        if !near_limit || !self.item_changed(page, cx) {
+        if !self.item_changed(page, cx) {
             return false;
         }
         self.save_attempt = Some(self.last_input);
-        self.save_item(cx);
+        self.save_item(Save::Timeout, cx);
         self.busy
     }
 
-    fn save_item(&mut self, cx: &mut Context<Self>) {
+    fn save_item(&mut self, intent: Save, cx: &mut Context<Self>) {
         let Page::Item(page) = &self.page else { return };
         if self
             .inputs
@@ -611,36 +764,56 @@ impl Mobile {
                 if let Page::Item(page) = &mut self.page
                     && !key.is_empty()
                 {
-                    page.focus = Some(key);
+                    page.focus = Some(key.clone());
+                    page.validation = Some((key, message));
+                    self.notice = None;
+                } else {
+                    self.message(message);
                 }
-                self.message(message);
                 cx.notify();
                 return;
             }
         };
-        self.request(
-            Request::Save { item, version },
-            cx,
-            |this, response, _, cx| {
-                if let Response::Saved { id, .. } = response {
-                    this.open_item(id, cx);
-                }
-            },
-        );
+        if intent == Save::Copy {
+            if matches!(page.confirm, Some(Confirmation::Conflict { .. })) {
+                self.finish_dismiss(cx);
+                self.write_draft(review::as_copy(item), cx);
+            }
+            return;
+        }
+        let review = page.review(&item);
+        // A timeout must never approve a destructive change. On confirmation,
+        // recheck both the affected rows and the exact Autofill destinations.
+        if review.is_some() && (intent != Save::Confirmed || page.confirm != review) {
+            if intent != Save::Timeout
+                && let Page::Item(page) = &mut self.page
+            {
+                page.shown = None;
+                page.confirm = review;
+                cx.notify();
+            }
+            return;
+        }
+        if intent == Save::Confirmed {
+            self.finish_dismiss(cx);
+        }
+        self.write_draft(Request::Save { item, version }, cx);
+    }
+
+    fn write_draft(&mut self, request: Request, cx: &mut Context<Self>) {
+        self.request(request, cx, |this, response, _, cx| {
+            if let Response::Saved { id, .. } = response {
+                this.open_item(id, cx);
+            }
+        });
     }
 
     pub(super) fn item_back(&mut self, cx: &mut Context<Self>) {
         let Page::Item(page) = &self.page else { return };
-        if page.adding_field {
+        if self.item_changed(page, cx) {
             if let Page::Item(page) = &mut self.page {
-                page.adding_field = false;
-            }
-            cx.notify();
-            return;
-        }
-        if self.item_changed(page, cx) || page.confirm {
-            if let Page::Item(page) = &mut self.page {
-                page.confirm = !page.confirm;
+                page.shown = None;
+                page.confirm = Some(Confirmation::Discard);
                 page.generate = None;
             }
             cx.notify();
@@ -649,9 +822,9 @@ impl Mobile {
         }
     }
 
-    fn leave_item(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn leave_item(&mut self, cx: &mut Context<Self>) {
         let Page::Item(page) = &self.page else { return };
-        if page.editing && page.item.version.is_some() {
+        if page.editing && page.detail_scroll.is_some() {
             self.open_item(page.item.id.clone(), cx);
         } else {
             self.return_to_list(cx);
@@ -665,6 +838,10 @@ impl Mobile {
         };
         let id = page.item.id.clone();
         self.request(Request::Delete { id, version }, cx, |this, _, _, cx| {
+            // A deleted item can no longer be opened from its old event.
+            if let Page::Item(page) = &mut this.page {
+                page.activity = None;
+            }
             this.return_to_list(cx);
             this.notice = None;
             this.undo_delete = Some(Instant::now());
@@ -703,7 +880,10 @@ impl Mobile {
         {
             return;
         }
-        if let Some(at) = page.fetched {
+        if matches!(page.code_state, CodeState::Stale) {
+            return;
+        }
+        if let CodeState::Fetched(at) = page.code_state {
             cx.notify();
             if at.elapsed().as_secs()
                 < page
@@ -717,19 +897,89 @@ impl Mobile {
             }
         }
         let id = page.item.id.clone();
-        self.request(Request::Codes { id }, cx, |this, response, _, cx| {
-            if let (Page::Item(page), Response::Codes { codes }) = (&mut this.page, response) {
-                page.codes = codes;
-                page.fetched = Some(Instant::now());
-                cx.notify();
+        let Some(version) = page.item.version.clone() else {
+            return;
+        };
+        self.poll(
+            Request::Codes {
+                id,
+                action: api::CodeAction::Refresh(version),
+            },
+            cx,
+            |this, response, cx| {
+                if let (Page::Item(page), Response::Codes { codes }) = (&mut this.page, response) {
+                    page.codes = codes;
+                    page.code_state = CodeState::Fetched(Instant::now());
+                    cx.notify();
+                }
+            },
+        );
+    }
+
+    // Fetch at the moment of the tap or hold. The displayed code may have
+    // expired while the finger was down or while the UI was waiting for a poll.
+    pub(super) fn copy_code(
+        &mut self,
+        item: &Item,
+        section: String,
+        field: String,
+        row: Option<Row>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(version) = item.version.clone() else {
+            return;
+        };
+        let request = Request::Codes {
+            id: item.id.clone(),
+            action: api::CodeAction::Copy(version),
+        };
+        self.request(request, cx, move |this, response, _, _| {
+            let Response::Codes { codes } = response else {
+                return;
+            };
+            let Some(code) = codes
+                .iter()
+                .find(|c| c.section == section && c.field == field && c.remaining > 0)
+            else {
+                this.message("Verification code unavailable.");
+                return;
+            };
+            if let Some(row) = row {
+                this.copy_field(row, &code.value.0);
+                if let Page::Item(page) = &mut this.page {
+                    page.codes = codes;
+                    page.code_state = CodeState::Fetched(Instant::now());
+                }
+            } else {
+                this.copy(&code.value.0, Some("One-time password copied"));
             }
         });
     }
 
     fn copy_field(&mut self, row: Row, text: &str) {
-        if self.try_copy(text)
+        let Page::Item(page) = &self.page else { return };
+        let field = &page.item.sections[row.0].fields[row.1];
+        // The fixed copy button has its own success state. Never expose a
+        // custom label or the copied value in a notification.
+        let feedback = if page
+            .primary_copy()
+            .is_some_and(|(primary, _, _)| primary == row)
+        {
+            None
+        } else {
+            Some(match field.kind {
+                FieldType::Totp => "One-time password copied",
+                FieldType::CardNumber => "Card number copied",
+                FieldType::Url => "Website copied",
+                _ if field.id == "username" => "Username copied",
+                _ if field.id == "code" && page.item.kind == Kind::Card => "Security code copied",
+                _ => "Copied",
+            })
+        };
+        if self.copy(text, feedback)
             && let Page::Item(page) = &mut self.page
         {
+            page.shown = None;
             page.copied = Some((row, Instant::now()));
         }
     }
@@ -741,13 +991,9 @@ impl Mobile {
         let section = &page.item.sections[row.0];
         let field = &section.fields[row.1];
         if copy && field.kind == FieldType::Totp {
-            if let Some((code, _, _)) = page.code(section, field) {
-                let value = Zeroizing::new(code.to_owned());
-                self.copy_field(row, &value);
-            } else {
-                self.message("Wait for the next code.");
-            }
-            cx.notify();
+            let item = Rc::clone(&page.item);
+            let (section, field) = (section.id.clone(), field.id.clone());
+            self.copy_code(&item, section, field, Some(row), cx);
             return;
         }
         if copy
@@ -757,11 +1003,13 @@ impl Mobile {
             self.copy_field(row, &date);
             return;
         }
-        if !copy && page.shown.remove(&row).is_some() {
+        if !copy && page.revealed(row).is_some() {
+            page.shown = None;
             cx.notify();
             return;
         }
         let request = Request::Reveal {
+            version: page.item.version.clone(),
             id: page.item.id.clone(),
             section: section.id.clone(),
             field: field.id.clone(),
@@ -771,11 +1019,83 @@ impl Mobile {
                 if copy {
                     this.copy_field(row, &value.0);
                 } else if let Page::Item(page) = &mut this.page {
-                    page.shown.insert(row, value.0);
+                    page.reveal(row, value.0);
                 }
                 cx.notify();
             }
         });
+    }
+
+    // Score only edits to the actual login password, never a saved value on
+    // open. The debounce holds a weak input handle, not the entered password.
+    pub(super) fn rate_login_password(
+        &mut self,
+        source: &Entity<SecretInputState>,
+        cx: &mut Context<Self>,
+    ) {
+        let Page::Item(page) = &mut self.page else {
+            return;
+        };
+        if !page.editing || page.item.kind != Kind::Login {
+            return;
+        }
+        let Some((row, _, _)) = template_field(&page.item, "password") else {
+            return;
+        };
+        if self.inputs.get(&row.key("value")) != Some(source) {
+            return;
+        }
+        let input = source.downgrade();
+        let epoch = self.epoch;
+        page.rating = None;
+        // Dropping a previous task cancels its pending result. Leaving the
+        // editor and sealing drop both the job and the non-secret score.
+        page.rating_job = Some(cx.spawn(async move |view, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(350))
+                .await;
+            if EPOCH.load(Ordering::Acquire) != epoch {
+                return;
+            }
+            let Ok(password) = input.read_with(cx, |field, _| field.value()) else {
+                return;
+            };
+            if password.is_empty() {
+                return;
+            }
+            let strength = cx
+                .background_executor()
+                .spawn(async move { Strength::of(&password) })
+                .await;
+            let _ = view.update(cx, |this, cx| {
+                if this.epoch == epoch
+                    && let Page::Item(page) = &mut this.page
+                {
+                    page.rating = Some((row, strength));
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn password_rating(&self, row: Row) -> Option<Div> {
+        let Page::Item(page) = &self.page else {
+            return None;
+        };
+        let (_, strength) = page
+            .rating
+            .filter(|(target, _)| *target == row && !page.removed.contains(&row))?;
+        Some(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if strength == Strength::Weak {
+                    self.colors.red
+                } else {
+                    self.colors.muted
+                })
+                .child(super::generator::strength_label(strength)),
+        )
     }
 
     pub(super) fn use_generated(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -793,6 +1113,13 @@ impl Mobile {
         };
         self.set_value(&row.key("value"), &password, window, cx);
         drop(password);
+        if let Page::Item(page) = &mut self.page
+            && page.item.kind == Kind::Login
+            && template_field(&page.item, "password").is_some_and(|(target, _, _)| target == row)
+        {
+            page.rating_job = None;
+            page.rating = Some((row, self.generator.strength()));
+        }
         self.notice = None;
         self.dismiss_sheet(cx);
     }
@@ -838,7 +1165,7 @@ impl Mobile {
             |this, response, w, cx| {
                 if let Response::Draft { item } = response {
                     this.show_item(item, true, w, cx);
-                    this.pick_field(w, cx);
+                    this.pick_field(true, w, cx);
                 }
             },
         );
@@ -858,6 +1185,7 @@ impl Mobile {
     pub(super) fn item_header(&self, page: &ItemPage, cx: &mut Context<Self>) -> Div {
         let mut bar = div().flex().w_full().items_center().gap_1();
         if page.editing {
+            let warning = self.seal_clock().warning();
             let title = if page.item.version.is_none() {
                 let kind = crate::items::kind_to_core(page.item.kind).label();
                 let title = match kind {
@@ -869,16 +1197,22 @@ impl Mobile {
                     "change-template",
                     "Change item type",
                     gpui::Corners::all(0.5),
-                    Self::show_picker,
+                    |this, window, cx| {
+                        if let Page::Item(page) = &mut this.page {
+                            page.shown = None;
+                        }
+                        this.show_picker(window, cx);
+                    },
                     cx,
                 )
                 .bg(gpui::transparent_black())
                 .flex_shrink(1.)
                 .gap_2()
+                .when(warning.is_some(), gpui::Styled::text_lg)
                 .min_w_0()
                 .px_1()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(div().min_w_0().truncate().child(title))
+                .child(div().min_w_0().line_height(px(24.)).child(title))
                 .child(
                     svg()
                         .data(controls::DOWN)
@@ -894,12 +1228,26 @@ impl Mobile {
                 .min_h(px(48.))
                 .text_xl()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(title);
+                .child(title)
+                .when_some(warning, |bar, seconds| {
+                    bar.justify_between().child(
+                        div()
+                            .flex_none()
+                            .text_sm()
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(self.colors.muted)
+                            .child(format!("Seals in {seconds}s")),
+                    )
+                });
         } else {
             bar = bar
                 .child(self.icon_button(
                     "back-item",
-                    "Back to vault",
+                    if page.activity.is_some() {
+                        "Back to Activity"
+                    } else {
+                        "Back to vault"
+                    },
                     controls::BACK,
                     |this, window, cx| {
                         window.blur(cx);
@@ -945,7 +1293,12 @@ impl Mobile {
                     bottom_right: 0.75,
                     ..Default::default()
                 },
-                |this, _, _| this.menu = Some(Menu::Item),
+                |this, _, _| {
+                    if let Page::Item(page) = &mut this.page {
+                        page.shown = None;
+                    }
+                    this.menu = Some(Menu::Item);
+                },
                 cx,
             )
             .relative()
@@ -967,72 +1320,10 @@ impl Mobile {
         div().flex().flex_none().child(edit).child(more)
     }
 
-    fn confirm_item(&self, editing: bool, cx: &mut Context<Self>) -> Div {
-        let (question, action, cancel) = if editing {
-            (
-                "Discard unsaved changes?",
-                "Discard changes",
-                "Keep editing",
-            )
-        } else {
-            ("Delete this item from the vault?", "Delete item", "Cancel")
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .py_2()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(question),
-            )
-            .child(
-                self.button(
-                    "confirm-item",
-                    action,
-                    move |this, _, cx| {
-                        this.finish_dismiss(cx);
-                        if editing {
-                            this.leave_item(cx);
-                        } else {
-                            this.delete_item(cx);
-                        }
-                    },
-                    cx,
-                )
-                .text_color(self.colors.red)
-                .rounded_xl(),
-            )
-            .child(
-                self.button(
-                    "keep-item",
-                    cancel,
-                    |this, _, cx| this.dismiss_sheet(cx),
-                    cx,
-                )
-                .bg(self.colors.bg),
-            )
-    }
-
-    fn password_choices(&self, row: Row, cx: &mut Context<Self>) -> Div {
-        let replacing = self
-            .inputs
-            .get(&row.key("value"))
-            .is_some_and(|input| !input.read(cx).value().is_empty());
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .when(replacing, |panel| {
-                panel.child(
-                    div()
-                        .text_sm()
-                        .text_color(self.colors.muted)
-                        .child("Using it replaces the current value."),
-                )
-            })
-            .child(self.generator_panel(super::generator::Target::Field, cx))
+    pub(super) fn replacing_password(&self, cx: &App) -> bool {
+        matches!(&self.page, Page::Item(page) if page.generate.as_ref().is_some_and(|(row, _)| {
+            self.inputs.get(&row.key("value")).is_some_and(|i| !i.read(cx).value().is_empty())
+        }))
     }
 
     fn saved_actions(
@@ -1043,7 +1334,7 @@ impl Mobile {
         label: &str,
         cx: &mut Context<Self>,
     ) -> Div {
-        let revealed = page.shown.get(&row);
+        let revealed = page.revealed(row);
         let mut actions = div().flex().items_center().flex_none();
         if let Some(link) = field
             .link
@@ -1116,27 +1407,27 @@ impl Mobile {
                         .rounded_xl(),
                     )
                     .child(
-                        self.primary("save-item", "Save", |this, _, cx| this.save_item(cx), cx)
-                            .flex_1()
-                            .min_h(px(52.))
-                            .rounded_xl(),
+                        self.primary(
+                            "save-item",
+                            "Save",
+                            |this, window, cx| {
+                                window.blur(cx);
+                                this.save_item(Save::Explicit, cx);
+                            },
+                            cx,
+                        )
+                        .flex_1()
+                        .min_h(px(52.))
+                        .rounded_xl(),
                     ),
             );
         }
-        if page.item.kind != Kind::Login {
-            return None;
-        }
-        let (row, _, _) = rows(&page.item)
-            .find(|(_, _, field)| field.id == "password" && field.filled && field.concealed)?;
+        let (row, label, copied_label) = page.primary_copy()?;
         let copied = page.copied.is_some_and(|(r, _)| r == row);
         let action = self
             .primary(
-                "copy-login-password",
-                if copied {
-                    "Password copied"
-                } else {
-                    "Copy password"
-                },
+                "copy-primary",
+                if copied { copied_label } else { label },
                 move |this, _, cx| this.use_field(row, true, cx),
                 cx,
             )
@@ -1177,7 +1468,7 @@ impl Mobile {
                     .flex_none()
                     .text_color(self.colors.muted),
             )
-            .child(label.to_owned())
+            .child(breakable(label))
     }
 
     fn countdown(&self, left: u64, period: u64) -> Div {
@@ -1230,7 +1521,7 @@ impl Mobile {
     fn saved_contents(&self, page: &ItemPage, row: Row, date: Option<&str>) -> Div {
         let section = &page.item.sections[row.0];
         let field = &section.fields[row.1];
-        let revealed = page.shown.get(&row);
+        let revealed = page.revealed(row);
         if field.kind == FieldType::Totp {
             match page.code(section, field) {
                 Some((code, left, period)) => {
@@ -1247,29 +1538,29 @@ impl Mobile {
                         )
                         .child(self.countdown(left, period))
                 }
-                None => div().child(
-                    if page.fetched.is_some()
-                        && !page
-                            .codes
-                            .iter()
-                            .any(|c| c.section == section.id && c.field == field.id)
-                    {
-                        "Check the setup key"
-                    } else {
-                        "Refreshing code…"
-                    },
-                ),
+                None => div().child(if matches!(page.code_state, CodeState::Stale) {
+                    "Reopen to refresh codes"
+                } else if matches!(page.code_state, CodeState::Fetched(_))
+                    && !page
+                        .codes
+                        .iter()
+                        .any(|c| c.section == section.id && c.field == field.id)
+                {
+                    "Check the setup key"
+                } else {
+                    "Refreshing code…"
+                }),
             }
         } else if let Some(date) = date {
             div().child(date.to_string())
         } else if let Some(value) = revealed {
-            div().child(value.to_string())
+            div().child(breakable(value))
         } else if let Some(ending) = &field.ending {
             div().child(format!("•••• •••• •••• {ending}"))
         } else if field.concealed {
             div().child("••••••••")
         } else {
-            div().child(text(field).to_string())
+            div().child(breakable(&text(field)))
         }
     }
 
@@ -1282,7 +1573,6 @@ impl Mobile {
     ) -> Div {
         let section = &page.item.sections[row.0];
         let field = &section.fields[row.1];
-        let revealed = page.shown.get(&row);
         let label = if date.is_some() {
             "Expiry date"
         } else {
@@ -1291,10 +1581,6 @@ impl Mobile {
         let actions = self.saved_actions(page, row, field, label, cx);
         let contents = self.saved_contents(page, row, date);
         // Keep the hold recognizer off the reveal, open and copy buttons.
-        let number = page.item.kind == Kind::Card
-            && field.id == "number"
-            && !custom(section, field)
-            && field.concealed;
         let value = div()
             .flex()
             .flex_col()
@@ -1308,7 +1594,6 @@ impl Mobile {
             .py_2()
             .gap_1()
             .when(field.kind == FieldType::Totp, gpui::Styled::pl_4)
-            .when(number, |d| d.child(self.contact(cx)))
             .child(self.field_label(field, label))
             .child(contents)
             .child(Self::hold_action(
@@ -1316,24 +1601,6 @@ impl Mobile {
                 move |this, cx| this.use_field(row, true, cx),
                 cx,
             ));
-        let value = if number {
-            value
-                .id(row.key("number"))
-                .role(Role::Button)
-                .aria_label(if revealed.is_some() {
-                    "Hide card number"
-                } else {
-                    "Show card number"
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.busy && this.epoch == EPOCH.load(Ordering::Acquire) {
-                        this.use_field(row, false, cx);
-                    }
-                }))
-                .into_any_element()
-        } else {
-            value.into_any_element()
-        };
         div()
             .flex()
             .min_h(px(76.))
@@ -1355,7 +1622,7 @@ impl Mobile {
         cx: &mut Context<Self>,
     ) -> Div {
         let removed = page.removed.contains(&row);
-        let hidden = field.concealed && !page.shown.contains_key(&row);
+        let hidden = field.concealed && page.revealed(row).is_none();
 
         let name = if custom(section, field) {
             type_name(&field.kind)
@@ -1385,11 +1652,18 @@ impl Mobile {
                         .size(px(16.))
                         .text_color(self.colors.muted),
                 )
-                .child(if removed {
-                    format!("{name} removed")
-                } else {
-                    name.to_string()
-                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .child(if removed {
+                            format!("{name} removed")
+                        } else {
+                            name.to_string()
+                        })
+                        .when_some(self.password_rating(row), gpui::ParentElement::child),
+                )
                 .into_any_element()
         };
         let mut actions = div().flex().gap_1().items_center().child(title);
@@ -1399,7 +1673,7 @@ impl Mobile {
         if field.concealed && !removed {
             actions = actions.child(self.icon_button(
                 row.key("show"),
-                if hidden { "Show" } else { "Hide" },
+                format!("{} {name}", if hidden { "Show" } else { "Hide" }),
                 if hidden {
                     controls::EYE
                 } else {
@@ -1424,11 +1698,18 @@ impl Mobile {
             },
             move |this, _, cx| {
                 if let Page::Item(page) = &mut this.page {
+                    if page
+                        .validation
+                        .as_ref()
+                        .is_some_and(|(k, _)| k == &row.key("value"))
+                    {
+                        page.validation = None;
+                    }
                     if removed {
                         page.removed.remove(&row);
                     } else {
                         page.removed.insert(row);
-                        page.shown.remove(&row);
+                        page.shown = None;
                         page.generate = None;
                     }
                 }
@@ -1451,7 +1732,7 @@ impl Mobile {
             return div();
         };
         let removed = page.removed.contains(&row);
-        let hidden = field.concealed && !page.shown.contains_key(&row);
+        let hidden = field.concealed && page.revealed(row).is_none();
         let compact = window.viewport_size().width < px(360.);
         let actions = self.edit_actions(page, row, section, field, compact, cx);
         let mut block = div()
@@ -1518,6 +1799,7 @@ impl Mobile {
                 move |this, window, cx| {
                     window.blur(cx);
                     if let Page::Item(page) = &mut this.page {
+                        page.shown = None;
                         if scan {
                             page.scan = Some(row);
                             native::scan();
@@ -1576,11 +1858,18 @@ impl Mobile {
                             .flex_1()
                             .child(
                                 div()
-                                    .truncate()
                                     .text_2xl()
-                                    .when(item.title.chars().count() <= 14, gpui::Styled::text_3xl)
+                                    .when(
+                                        window.viewport_size().width < px(360.),
+                                        gpui::Styled::text_xl,
+                                    )
+                                    .when(
+                                        window.viewport_size().width >= px(360.)
+                                            && item.title.chars().count() <= 14,
+                                        gpui::Styled::text_3xl,
+                                    )
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(item.title.clone()),
+                                    .child(breakable(&item.title)),
                             )
                             .child(div().text_sm().text_color(self.colors.muted).child(kind)),
                     )
@@ -1619,12 +1908,18 @@ impl Mobile {
         let mut screen = div().flex().flex_col().gap_3().w_full();
         let kind = crate::items::kind_to_core(item.kind).label();
 
+        let number = if editing {
+            None
+        } else {
+            page.card_number_row()
+        };
         let layout = Creation::layout(page);
         screen = screen.child(if let Some(layout) = layout {
             self.creation_form(layout, &item, window, cx)
         } else {
             self.item_identity(&item, editing, window, cx)
         });
+
         let date = expiry(&item);
         for (s, section) in item.sections.iter().enumerate() {
             let mut group = div().flex().flex_col();
@@ -1639,7 +1934,10 @@ impl Mobile {
                         continue;
                     }
                     group = group.child(self.edit_field(row, section, field, window, cx));
-                } else if field.filled && !date.as_ref().is_some_and(|(_, year, _)| *year == row) {
+                } else if field.filled
+                    && Some(row) != number
+                    && !date.as_ref().is_some_and(|(_, year, _)| *year == row)
+                {
                     let Page::Item(page) = &self.page else {
                         return screen;
                     };
@@ -1688,7 +1986,7 @@ impl Mobile {
             "Add field",
             move |this, window, cx| {
                 if editing {
-                    this.pick_field(window, cx);
+                    this.pick_field(false, window, cx);
                 } else {
                     this.add_from_detail(cx);
                 }
@@ -1739,33 +2037,11 @@ impl Mobile {
             .pb_4()
             .gap_2()
             .child(self.grip(cx))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(self.item_tile(page.item.kind))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_lg()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .child(self.icon_button(
-                        "dismiss",
-                        "Close actions",
-                        controls::CLOSE,
-                        |this, _, cx| this.dismiss_sheet(cx),
-                        cx,
-                    )),
-            );
-        if let Some((row, _)) = &page.generate {
-            sheet = sheet.child(self.password_choices(*row, cx));
-        } else if page.confirm {
-            sheet = sheet.child(self.confirm_item(page.editing, cx));
+            .child(self.action_header(&page.item, &title, page.confirm.is_none(), cx));
+        if page.generate.is_some() {
+            sheet = sheet.child(self.generator_panel(super::generator::Target::Field, cx));
+        } else if let Some(confirm) = &page.confirm {
+            sheet = sheet.child(self.confirm_item(page, confirm, cx));
         } else {
             sheet = sheet
                 .child(
@@ -1797,7 +2073,7 @@ impl Mobile {
                         "Delete item",
                         |this, _, _| {
                             if let Page::Item(p) = &mut this.page {
-                                p.confirm = true;
+                                p.confirm = Some(Confirmation::Delete);
                             }
                         },
                         cx,
@@ -1819,9 +2095,49 @@ impl Mobile {
 
 #[cfg(test)]
 mod tests {
-    use super::{FieldType, ItemPage, Row, expiry};
+    use super::{FieldType, ItemPage, REVEAL_TIME, Row, Zeroizing, expiry};
     use factorseal::personal::{PersonalSecret, PersonalSecretKind, templates};
     use serde_json::json;
+
+    #[test]
+    fn revealing_another_field_hides_the_previous_one() {
+        let card = PersonalSecret::template(PersonalSecretKind::Card, "Card".into());
+        let mut page = ItemPage::new(crate::items::draft(&card, None), true);
+        page.toggle_reveal(Row(0, 1));
+        assert!(page.revealed(Row(0, 1)).is_some());
+        page.toggle_reveal(Row(0, 4));
+        assert!(page.revealed(Row(0, 1)).is_none());
+        assert!(page.revealed(Row(0, 4)).is_some());
+        page.toggle_reveal(Row(0, 4));
+        assert!(page.shown.is_none());
+    }
+
+    #[test]
+    fn the_preview_expires_in_both_the_editor_and_the_saved_view() {
+        let card = PersonalSecret::template(PersonalSecretKind::Card, "Card".into());
+        for editing in [true, false] {
+            let mut page = ItemPage::new(crate::items::view(&card, None, editing), editing);
+            let row = Row(0, 1);
+            page.reveal(row, Zeroizing::new("demo".to_owned()));
+            assert!(!page.hide_expired());
+            page.shown.as_mut().unwrap().at -= REVEAL_TIME;
+            assert!(page.hide_expired());
+            assert!(page.revealed(row).is_none());
+            assert!(!page.hide_expired());
+        }
+    }
+
+    #[test]
+    fn only_a_filled_template_number_moves_to_the_card_footer() {
+        let mut card = PersonalSecret::template(PersonalSecretKind::Card, "Test".into());
+        let view =
+            |card: &PersonalSecret| ItemPage::new(crate::items::view(card, None, false), false);
+        assert_eq!(view(&card).card_number_row(), None);
+        card.sections[0].fields[1].value = json!("4000000000001111");
+        assert_eq!(view(&card).card_number_row(), Some(Row(0, 1)));
+        card.sections[0].id = "custom".into();
+        assert_eq!(view(&card).card_number_row(), None);
+    }
 
     #[test]
     fn split_card_dates_never_expose_concealed_values() {

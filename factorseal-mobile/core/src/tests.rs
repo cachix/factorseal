@@ -1,4 +1,4 @@
-use crate::api::{Platform, Request};
+use crate::api::{CodeAction, Platform, Request};
 use crate::core::Core;
 use factorseal::{HardwareBackend, KeyProtector, KeyProtectorFactory, VaultResult};
 use serde_json::{Value, json};
@@ -398,6 +398,38 @@ fn hidden_card_numbers_still_show_their_ending() {
 }
 
 #[test]
+fn legacy_credentials_and_secure_notes_are_not_plaintext_on_open() {
+    use factorseal::personal::{PersonalFieldType, PersonalSecret, PersonalSecretKind as K};
+    for (kind, id) in [
+        (K::Card, "code"),
+        (K::SecureNote, "note"),
+        (K::Login, "password"),
+    ] {
+        let mut item = PersonalSecret::template(kind, "Imported".into());
+        let field = item.sections[0]
+            .fields
+            .iter_mut()
+            .find(|f| f.id == id)
+            .unwrap();
+        field.concealed = false;
+        field.field_type = PersonalFieldType::Text;
+        field.value = json!("sample");
+        let view = crate::items::view(&item, None, false);
+        let field = view.sections[0].fields.iter().find(|f| f.id == id).unwrap();
+        assert!(field.filled && field.concealed);
+        assert!(field.value.is_none());
+        assert_eq!(
+            &**crate::items::reveal(&item, &item.sections[0].id, id).unwrap(),
+            "sample"
+        );
+    }
+    let mut card = PersonalSecret::template(K::Card, "Incomplete".into());
+    card.sections[0].fields[1].value = json!("12345");
+    let shown = crate::items::view(&card, None, false);
+    assert!(shown.sections[0].fields[1].ending.is_none());
+}
+
+#[test]
 fn plain_text_card_numbers_are_hidden_until_edit_or_reveal() {
     use factorseal::personal::{PersonalFieldType, PersonalSecret, PersonalSecretKind};
 
@@ -610,15 +642,37 @@ fn one_time_passwords_follow_saves_without_keeping_the_vault_open() {
         &json!({"type": "save", "item": draft(&item), "version": null}),
     );
     let id = saved["id"].clone();
+    let displayed = || {
+        core.handle(Request::Codes {
+            id: id.as_str().unwrap().to_owned(),
+            action: CodeAction::Refresh(saved["version"].as_str().unwrap().to_owned()),
+        })
+    };
     let issuer = || send(&core, &json!({"type": "codes", "id": id}))["codes"][0]["issuer"].clone();
+    // A passive tick cannot load an item, even when the cache is cold.
+    assert!(matches!(displayed(), Err(e) if e.code == crate::api::ErrorCode::Changed));
+    let _ = send(&core, &json!({"type":"item", "id":id}));
     assert_eq!(issuer(), "Example");
 
     let idle = send(&core, &json!({"type": "status"}))["idle-deadline"].clone();
     std::thread::sleep(std::time::Duration::from_millis(1_100));
     assert_eq!(issuer(), "Example");
+    assert!(
+        matches!(displayed(), Ok(crate::api::Response::Codes { codes }) if codes.len()==1 && codes[0].remaining > 0)
+    );
     assert_eq!(
         send(&core, &json!({"type": "status"}))["idle-deadline"],
         idle
+    );
+
+    let copy = || {
+        core.handle(Request::Codes {
+            id: id.as_str().unwrap().to_owned(),
+            action: CodeAction::Copy(saved["version"].as_str().unwrap().to_owned()),
+        })
+    };
+    assert!(
+        matches!(copy(), Ok(crate::api::Response::Codes { codes }) if codes.len() == 1 && codes[0].remaining > 0)
     );
 
     let mut edited = send(&core, &json!({"type": "edit", "id": id}))["item"].clone();
@@ -634,6 +688,8 @@ fn one_time_passwords_follow_saves_without_keeping_the_vault_open() {
     );
     assert_eq!(saved["type"], "saved", "{saved}");
     assert_eq!(issuer(), "Other");
+    assert!(matches!(displayed(), Err(e) if e.code == crate::api::ErrorCode::Changed));
+    assert!(matches!(copy(), Err(e) if e.code == crate::api::ErrorCode::Changed));
 }
 
 #[test]
@@ -1003,6 +1059,73 @@ fn an_app_learns_the_login_picked_for_it() {
         let refused = send(&core, &json!({"type": "logins", "site": app(package)}));
         assert_eq!(refused["code"], "invalid", "{package}");
     }
+}
+
+#[test]
+fn a_changed_login_requires_a_new_choice_before_reveal_fill_or_replace() {
+    use crate::api::{ErrorCode, FillConsent, Response, SaveTarget, Secret, Site};
+    let directory = tempfile::tempdir().unwrap();
+    let core = core(directory.path());
+    create(&core);
+    let site = Site::Web("https://example.com".to_owned());
+    let save = |target, value: &str| {
+        core.handle(Request::SaveLogin {
+            expected: Some(target),
+            site: site.clone(),
+            title: "Example".into(),
+            username: Secret(Zeroizing::new("example".into())),
+            password: Secret(Zeroizing::new(value.into())),
+        })
+    };
+    let Response::LoginSaved { id, .. } = save(SaveTarget::New, "first").unwrap() else {
+        panic!("missing saved item")
+    };
+    let snapshot = || {
+        let Response::Logins { linked, .. } =
+            core.handle(Request::Logins { site: site.clone() }).unwrap()
+        else {
+            panic!("missing logins")
+        };
+        assert_eq!(linked.len(), 1);
+        assert!(
+            serde_json::to_value(&linked[0])
+                .unwrap()
+                .get("version")
+                .is_none()
+        );
+        linked[0].version
+    };
+    let old = snapshot();
+    save(SaveTarget::Update(old), "current").unwrap();
+    let fill = |version| {
+        core.handle(Request::Fill {
+            id: id.clone(),
+            site: site.clone(),
+            consent: FillConsent::Linked,
+            version: Some(version),
+        })
+    };
+    let reveal = core.handle(Request::Reveal {
+        id: id.clone(),
+        section: "account".into(),
+        field: "password".into(),
+        version: Some(hex::encode(old)),
+    });
+    for stale in [
+        save(SaveTarget::New, "wrong"),
+        save(SaveTarget::Update(old), "wrong"),
+        fill(old),
+        core.handle(Request::Codes {
+            id: id.clone(),
+            action: CodeAction::Copy(hex::encode(old)),
+        }),
+        reveal,
+    ] {
+        assert!(matches!(stale, Err(e) if e.code == ErrorCode::Changed));
+    }
+    assert!(
+        matches!(fill(snapshot()), Ok(Response::Credentials { password, .. }) if *password.0 == "current")
+    );
 }
 
 #[test]

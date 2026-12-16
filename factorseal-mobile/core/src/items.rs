@@ -148,21 +148,41 @@ pub(crate) fn view(item: &PersonalSecret, version: Option<&[u8; 32]>, values: bo
                     .iter()
                     .map(|field| {
                         let filled = !is_empty(&field.value);
-                        // Older imports can have a plain text field for the card number.
+                        // Older data may use plain text for these sensitive template slots.
+                        // Do not expose it on opening the item, even in the quick menu.
                         let concealed = field.is_concealed()
-                            || (item.kind == PersonalSecretKind::Card && field.id == "number");
+                            || match item.kind {
+                                PersonalSecretKind::Card => {
+                                    matches!(field.id.as_str(), "number" | "code")
+                                }
+                                PersonalSecretKind::Login | PersonalSecretKind::Generic => {
+                                    field.id == "password"
+                                }
+                                PersonalSecretKind::SecureNote => {
+                                    filled && matches!(field.id.as_str(), "note" | "notes")
+                                }
+                                _ => false,
+                            };
                         let shown = values || !concealed;
                         Field {
                             id: field.id.clone(),
                             label: field.label.clone(),
                             kind: field_type(&field.field_type),
+                            source_type: match &field.field_type {
+                                PersonalFieldType::Unknown(name) if values => Some(name.clone()),
+                                _ => None,
+                            },
                             concealed,
                             filled,
                             value: shown.then(|| field.value.clone()),
                             link: (shown && field.field_type == PersonalFieldType::Url)
                                 .then(|| field.text().and_then(website::url))
                                 .flatten(),
-                            ending: field.card_ending(),
+                            ending: field.card_ending().filter(|_| {
+                                field.text().is_some_and(|text| {
+                                    text.bytes().filter(u8::is_ascii_digit).count() >= 12
+                                })
+                            }),
                         }
                     })
                     .collect(),
@@ -183,6 +203,7 @@ pub(crate) fn draft(item: &PersonalSecret, version: Option<&[u8; 32]>) -> Item {
                 id: NOTES.to_owned(),
                 label: NOTES_LABEL.to_owned(),
                 kind: FieldType::Multiline,
+                source_type: None,
                 concealed: true,
                 filled: !notes.is_empty(),
                 value: Some(serde_json::Value::String(notes)),
@@ -243,6 +264,7 @@ pub(crate) fn apply(draft: &Draft, current: Option<PersonalSecret>) -> Outcome<P
     if draft.id.is_empty() {
         return Err(Failure::new(ErrorCode::Invalid, "the item has no ID"));
     }
+    let creating = current.is_none();
     let mut item = if let Some(item) = current {
         if item.id != draft.id {
             return Err(Failure::new(ErrorCode::Invalid, "the item ID changed"));
@@ -278,6 +300,14 @@ pub(crate) fn apply(draft: &Draft, current: Option<PersonalSecret>) -> Outcome<P
                 None => previous
                     .get(&(section.id.clone(), field.id.clone()))
                     .cloned()
+                    .or_else(|| {
+                        field
+                            .source_type
+                            .as_ref()
+                            .filter(|_| creating)
+                            .cloned()
+                            .map(PersonalFieldType::Unknown)
+                    })
                     .ok_or_else(|| {
                         Failure::new(ErrorCode::Invalid, "an imported field has no original type")
                     })?,

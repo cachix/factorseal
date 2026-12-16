@@ -58,7 +58,8 @@ final class DocumentPicker {
         output = null;
         Uri uri = result == Activity.RESULT_OK && intent != null ? intent.getData() : null;
         if (uri == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
-            if (bytes == null) picked(new byte[0]);
+            // Cancel releases the pending import key without reporting a failed read.
+            if (bytes == null) picked(result == Activity.RESULT_CANCELED ? null : new byte[0]);
             else Arrays.fill(bytes, (byte) 0);
             return;
         }

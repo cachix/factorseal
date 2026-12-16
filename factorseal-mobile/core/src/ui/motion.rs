@@ -131,6 +131,7 @@ impl Route {
             Page::Access if setup => (2, 0),
             Page::Home => (0, 0),
             Page::Devices(_) => (0, 1),
+            Page::Pairing { .. } => (1, 1),
             Page::More => (0, 2),
             Page::Item(p) if p.editing => (2, 0),
             _ => (1, 0),
@@ -170,11 +171,18 @@ pub(super) struct Motion {
     contact: Option<Press>,
     visible: bool,
     closing: bool,
+    pub(super) tab_change: bool,
     offset: f32,
     height: f32,
 }
 
 impl Motion {
+    // A control can pass under a stationary finger while a sheet or Back
+    // preview is moving. A second pointer must not activate that control.
+    pub(super) fn accepts_tap(&self) -> bool {
+        !self.closing && self.back.is_none() && self.drag.is_none()
+    }
+
     fn open_sheet(&mut self, visible: bool, now: Instant, reduced: bool) {
         if visible != self.visible {
             self.visible = visible;
@@ -238,9 +246,12 @@ impl Motion {
 impl Mobile {
     pub(super) fn has_sheet(&self) -> bool {
         self.quick.is_some()
-            || matches!(self.menu, Some(Menu::New | Menu::Timer(_)))
-            || matches!(&self.page, Page::Item(p) if p.adding_field || p.has_actions() || self.menu == Some(Menu::Item))
-            || matches!(&self.page, Page::Transfer(_) if self.menu == Some(Menu::Format))
+            || matches!(
+                self.menu,
+                Some(Menu::New | Menu::Timer(_) | Menu::Device(_))
+            )
+            || matches!(&self.page, Page::Item(p) if p.picker.is_some() || p.has_actions() || self.menu == Some(Menu::Item))
+            || matches!(&self.page, Page::Transfer(_) if matches!(self.menu, Some(Menu::Format | Menu::DiscardReview | Menu::ReplaceImport)))
     }
 
     pub(super) fn animate(&mut self, window: &mut Window, cx: &mut Context<Self>) -> f32 {
@@ -252,6 +263,9 @@ impl Mobile {
             self.setup_mode.is_some() || self.unlock_step == super::UnlockStep::Password,
         );
         let viewport = f32::from(self.available_height(window)).max(1.);
+        if self.motion.closing && self.intercept_field_close(cx) {
+            self.motion.settle(false, reduced);
+        }
         let motion = &mut self.motion;
         if matches!(self.page, Page::Starting) {
             *motion = Motion::default();
@@ -265,12 +279,13 @@ impl Mobile {
             motion.contact = None;
             motion.edge = None;
             motion.back = None;
+            motion.tab_change = previous.depth == 0 && route.depth == 0;
             let forward = (route.depth, route.tab) > (previous.depth, previous.tab);
             motion.slide = Some(Travel {
                 start: now,
                 from: if forward { 1. } else { -1. },
                 to: 0.,
-                seconds: 0.26,
+                seconds: if motion.tab_change { 0.12 } else { 0.26 },
             });
         }
         motion.route = Some(route);
@@ -316,6 +331,9 @@ impl Mobile {
     }
 
     pub(super) fn dismiss_sheet(&mut self, cx: &mut Context<Self>) {
+        if self.intercept_field_close(cx) {
+            return;
+        }
         if self.preferences.reduced_motion || cx.reduce_motion() {
             self.finish_dismiss(cx);
         } else if !self.motion.closing {
@@ -341,22 +359,23 @@ impl Mobile {
                         && !window.default_prevented()
                         && hit.is_hovered_at(event.start_position, window)
                     {
+                        window.prevent_default();
+                        cx.stop_propagation();
                         let _ = view.update(cx, |this, cx| {
+                            // Claimed holds do not synthesize a mouse-up event.
+                            if let Some(contact) = &mut this.motion.contact {
+                                contact.release = Some(Instant::now());
+                                cx.notify();
+                            }
                             if this.busy
                                 || !this.unsealed()
                                 || this.epoch != EPOCH.load(Ordering::Acquire)
                                 || this.has_sheet() != in_sheet
-                                || this.motion.closing
-                                || this.motion.back.is_some()
+                                || !this.motion.accepts_tap()
                             {
                                 return;
                             }
-                            window.prevent_default();
-                            cx.stop_propagation();
                             this.last_input = Instant::now();
-                            if let Some(contact) = &mut this.motion.contact {
-                                contact.release = Some(this.last_input);
-                            }
                             action(this, cx);
                             cx.notify();
                         });
@@ -367,6 +386,11 @@ impl Mobile {
         .absolute()
         .inset_0()
         .size_full()
+    }
+
+    // Do not reveal a secret on release after missing the hold-to-copy target.
+    pub(super) fn tap_only(cx: &Context<Self>) -> impl IntoElement + use<> {
+        Self::hold_action(false, |_, _| {}, cx)
     }
 
     // A tap's synthesized mouse down and up arrive together on release. Observe
@@ -581,12 +605,16 @@ impl Mobile {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Parent {
     Vault,
+    Devices,
+    Activity,
+    Search,
     Settings,
     Sheet,
 }
 
 #[derive(Clone, Copy)]
 struct Swipe {
+    right: bool,
     parent: Parent,
     progress: f32,
     settle: Option<Travel>,
@@ -607,6 +635,9 @@ impl Swipe {
 impl Mobile {
     fn back_target(&self) -> Option<Parent> {
         if self.has_sheet() {
+            if matches!(&self.page, Page::Item(p) if p.nested_field_choice()) {
+                return None;
+            }
             return Some(Parent::Sheet);
         }
         if !self.unsealed() {
@@ -615,7 +646,10 @@ impl Mobile {
         match &self.page {
             Page::Activity(_) | Page::Settings(_) => Some(Parent::Settings),
             Page::Transfer(t) if t.returns_to_settings() => Some(Parent::Settings),
+            Page::Home if self.unfiltered.is_some() => Some(Parent::Search),
+            Page::Pairing { .. } => Some(Parent::Devices),
             Page::More | Page::Devices(_) => Some(Parent::Vault),
+            Page::Item(item) if !item.editing && item.activity.is_some() => Some(Parent::Activity),
             Page::Item(item) if !item.editing => Some(Parent::Vault),
             _ => None,
         }
@@ -630,7 +664,7 @@ impl Mobile {
         use predictive::Gesture;
         let reduce = self.preferences.reduced_motion || cx.reduce_motion();
         match gesture {
-            Gesture::Start => {
+            Gesture::Start { right } => {
                 self.motion.contact = None;
                 self.motion.edge = None;
                 self.motion.back = None;
@@ -640,6 +674,7 @@ impl Mobile {
                     && let Some(parent) = self.back_target()
                 {
                     self.motion.back = Some(Swipe {
+                        right,
                         parent,
                         progress: 0.,
                         settle: None,
@@ -708,33 +743,61 @@ impl Mobile {
         if swipe.parent == Parent::Sheet || swipe.progress <= 0. {
             return screen;
         }
-        let settings = swipe.parent == Parent::Settings;
-        let parent = if settings { Page::More } else { Page::Home };
-        let index = if settings { 2 } else { 0 };
-        let list = if settings {
-            self.more_screen(cx)
-        } else {
-            self.vault_preview(window, cx)
+        let parent = match swipe.parent {
+            Parent::Settings => Page::More,
+            Parent::Devices => Page::Devices(Box::default()),
+            _ => Page::Home,
         };
+        let (list, scroll) = match (swipe.parent, &self.page) {
+            (Parent::Activity, Page::Item(item)) => {
+                let Some((log, scroll)) = &item.activity else {
+                    return screen;
+                };
+                (self.activity_screen(log, cx), scroll)
+            }
+            (Parent::Settings, _) => (self.more_screen(cx), &self.tab_scroll[2]),
+            (Parent::Devices, Page::Pairing { view, .. }) => {
+                (self.device_list(view, cx), &self.tab_scroll[1])
+            }
+            (Parent::Search, _) => {
+                let Some(scroll) = &self.unfiltered else {
+                    return screen;
+                };
+                (self.vault_preview(window, true, cx), scroll)
+            }
+            _ => (self.vault_preview(window, false, cx), &self.tab_scroll[0]),
+        };
+        let tabs = swipe.parent != Parent::Activity;
         let width = window.viewport_size().width;
+        let direction = if swipe.right { -1. } else { 1. };
         let behind = self
             .screen(window, cx)
             .absolute()
-            .left(width * (-0.12 * (1. - swipe.progress)))
-            .child(self.header(&parent, cx))
+            .left(width * (-0.12 * direction * (1. - swipe.progress)))
+            .child(if tabs {
+                self.header(&parent, cx)
+            } else {
+                self.back_header("Activity", cx)
+            })
             .child(
                 div()
                     .id("return-list")
-                    .track_scroll(&self.tab_scroll[index])
+                    .track_scroll(scroll)
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .px_4()
                     .pb_4()
-                    .pt(px(if settings { 16. } else { 6. }))
+                    .pt(px(
+                        if matches!(swipe.parent, Parent::Vault | Parent::Search) {
+                            6.
+                        } else {
+                            16.
+                        },
+                    ))
                     .child(list),
             )
-            .child(self.navigation(&parent, 0., cx));
+            .when(tabs, |d| d.child(self.navigation(&parent, 0., cx)));
         div()
             .size_full()
             .relative()
@@ -756,9 +819,9 @@ impl Mobile {
             .child(
                 screen
                     .absolute()
-                    .left(width * swipe.progress)
+                    .left(width * (direction * swipe.progress))
                     .overflow_hidden()
-                    .rounded_l(px(18. * swipe.progress.min(0.5) * 2.))
+                    .rounded(px(18. * swipe.progress.min(0.5) * 2.))
                     .shadow_lg(),
             )
             .child(div().absolute().inset_0().occlude())
@@ -849,6 +912,20 @@ impl Mobile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drag_or_dismissal_cannot_activate_a_button() {
+        let mut motion = Motion::default();
+        assert!(motion.accepts_tap());
+        motion.open_sheet(true, Instant::now(), false);
+        motion.drag = Some(Pull::new(0., 0.));
+        assert!(!motion.accepts_tap());
+        motion.drag = None;
+        motion.settle(true, false);
+        assert!(!motion.accepts_tap());
+        motion.open_sheet(false, Instant::now(), false);
+        assert!(motion.accepts_tap());
+    }
 
     #[test]
     fn quick_flicks_and_direction_reversal_override_distance() {

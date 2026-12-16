@@ -52,7 +52,9 @@ final class Documents: NSObject, UIDocumentPickerDelegate {
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        if controller === picker { cancel() }
+        guard controller === picker else { return }
+        if !exporting { factorseal_gpui_file_cancelled() }
+        cancel()
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {

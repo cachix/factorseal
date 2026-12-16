@@ -45,6 +45,11 @@ pub(super) fn can_change(field: &Field) -> bool {
         && matches!(field.value, None | Some(Value::String(_) | Value::Null))
 }
 
+pub(in crate::ui) struct FieldPicker {
+    pub(in crate::ui) from_detail: bool,
+    custom: bool,
+}
+
 enum Choice {
     Existing(Row),
     Template(usize),
@@ -75,9 +80,9 @@ impl ItemPage {
         }
         field.kind = kind.clone();
         field.concealed = concealed;
-        self.shown.remove(&row);
+        self.shown = None;
         self.focus = Some(row.key("value"));
-        self.adding_field = false;
+        self.picker = None;
         self.make_visible = None;
         self.changing = None;
         true
@@ -102,12 +107,17 @@ impl ItemPage {
             Choice::Website => self.add(FieldType::Url, true),
             Choice::Custom(kind) => self.add(kind.clone(), false),
         }
-        self.adding_field = false;
+        self.picker = None;
     }
 }
 
 impl Mobile {
-    pub(super) fn pick_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pick_field(
+        &mut self,
+        from_detail: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Page::Item(page) = &mut self.page
             && page.editing
         {
@@ -115,8 +125,11 @@ impl Mobile {
             page.changing = None;
             page.make_visible = None;
             page.generate = None;
-            page.shown.clear();
-            page.adding_field = true;
+            page.shown = None;
+            page.picker = Some(FieldPicker {
+                from_detail,
+                custom: false,
+            });
             cx.notify();
         }
     }
@@ -131,7 +144,7 @@ impl Mobile {
             row.key("type"),
             label.to_owned(),
             move |this, window, cx| {
-                this.pick_field(window, cx);
+                this.pick_field(false, window, cx);
                 if let Page::Item(page) = &mut this.page {
                     page.changing = Some(row);
                 }
@@ -158,7 +171,7 @@ impl Mobile {
         let Page::Item(page) = &mut self.page else {
             return;
         };
-        if !page.adding_field {
+        if page.picker.is_none() {
             return;
         }
         if let (Some(row), Choice::Custom(kind)) = (page.changing, choice) {
@@ -215,12 +228,50 @@ impl Mobile {
         cx.notify();
     }
 
+    // All dismissal paths (including the sheet grip) must go through here.
+    pub(in crate::ui) fn intercept_field_close(&mut self, cx: &mut Context<Self>) -> bool {
+        let Page::Item(page) = &mut self.page else {
+            return false;
+        };
+        if page.make_visible.take().is_some() {
+            cx.notify();
+            return true;
+        }
+        if page.pending_field.is_none() {
+            return false;
+        }
+        if self.menu == Some(Menu::DiscardField) {
+            self.menu = None;
+        } else if ["pending-label", "pending-value"].iter().any(|key| {
+            self.inputs
+                .get(*key)
+                .is_some_and(|field| !field.read(cx).value().is_empty())
+        }) {
+            self.menu = Some(Menu::DiscardField);
+        } else {
+            page.pending_field = None;
+            self.inputs.remove("pending-label");
+            self.inputs.remove("pending-value");
+        }
+        cx.notify();
+        true
+    }
+
     pub(in crate::ui) fn new_field_sheet(
         &mut self,
         kind: &FieldType,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        if self.menu == Some(Menu::DiscardField) {
+            return self.discard_sheet(
+                "Discard this field?",
+                "Discard field",
+                "Keep editing",
+                Self::finish_dismiss,
+                cx,
+            );
+        }
         let focus = !self.inputs.contains_key("pending-label");
         let name = self.input(
             "pending-label",
@@ -291,7 +342,17 @@ impl Mobile {
                     .child(name)
                     .child(value),
             )
-            .child(self.primary("insert-field", "Add field", Self::insert_pending, cx));
+            .child(
+                self.primary_when(
+                    self.inputs
+                        .get("pending-value")
+                        .is_some_and(|value| !value.read(cx).value().is_empty()),
+                    "insert-field",
+                    "Add field",
+                    Self::insert_pending,
+                    cx,
+                ),
+            );
         self.sheet(sheet, cx)
     }
 
@@ -344,14 +405,14 @@ impl Mobile {
                 .child(self.button(
                     "keep-hidden",
                     "Keep hidden",
-                    |this, _, cx| this.dismiss_sheet(cx),
+                    |this, _, cx| this.finish_dismiss(cx),
                     cx,
                 ));
         }
-        self.custom_types(list, Some(selected), cx)
+        list.child(self.custom_types(Some(selected), cx))
     }
 
-    fn field_list(&self, page: &ItemPage, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn field_list(&self, page: &ItemPage, cx: &mut Context<Self>) -> Div {
         let group = |label: &'static str| {
             div()
                 .text_sm()
@@ -373,17 +434,66 @@ impl Mobile {
             .flex()
             .flex_col()
             .pb_3();
+        let mut body = div().flex().flex_col().min_h_0();
         if let Some(row) = page.changing {
-            return self.change_options(list, page, row, cx);
+            return body.child(self.change_options(list, page, row, cx));
         }
-        let mut has_choices = false;
+        let missing = missing_fields(&page.item);
+        let count = missing.len()
+            + page.removed.union(&page.hidden).count()
+            + usize::from(page.item.kind == Kind::Login);
+        // Keep short lists in one view. A card or identity can have dozens
+        // of optional fields; custom types need to stay one tap away.
+        let split = count > 4;
+        if split {
+            let custom = page.picker.as_ref().is_some_and(|p| p.custom);
+            // Do not move the selector when its shorter panel is selected.
+            body = body
+                .h(px(448.))
+                .child(div().flex_none().px_2().py_2().child(self.segments(
+                    "field-section",
+                    ["For this item", "Custom fields"],
+                    usize::from(custom),
+                    |this, index, _, _| {
+                        if let Page::Item(page) = &mut this.page
+                            && let Some(picker) = &mut page.picker
+                        {
+                            picker.custom = index == 1;
+                        }
+                    },
+                    cx,
+                )));
+            if custom {
+                return body.child(
+                    div()
+                        .id("custom-fields")
+                        .overflow_y_scroll()
+                        .min_h_0()
+                        .pb_3()
+                        .child(self.custom_types(None, cx)),
+                );
+            }
+        }
+        list = self.template_fields(list, page, missing, cx);
+        if !split {
+            if count > 0 {
+                list = list.child(group("Custom fields"));
+            }
+            list = list.child(self.custom_types(None, cx));
+        }
+        body.child(list)
+    }
+
+    fn template_fields(
+        &self,
+        mut list: Stateful<Div>,
+        page: &ItemPage,
+        missing: Vec<(String, String, Field)>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         for (row, _, field) in rows(&page.item) {
             if !page.removed.contains(&row) && !page.hidden.contains(&row) {
                 continue;
-            }
-            if !has_choices {
-                list = list.child(group("For this item"));
-                has_choices = true;
             }
             let label = if field.label.is_empty() {
                 type_name(&field.kind)
@@ -403,11 +513,7 @@ impl Mobile {
                 cx,
             ));
         }
-        for (i, (_, _, field)) in missing_fields(&page.item).into_iter().enumerate() {
-            if !has_choices {
-                list = list.child(group("For this item"));
-                has_choices = true;
-            }
+        for (i, (_, _, field)) in missing.into_iter().enumerate() {
             list = list.child(self.field_option(
                 ("template", i),
                 &field.label,
@@ -417,9 +523,6 @@ impl Mobile {
             ));
         }
         if page.item.kind == Kind::Login {
-            if !has_choices {
-                list = list.child(group("For this item"));
-            }
             list = list.child(self.field_option(
                 "another-website",
                 "Additional website",
@@ -427,8 +530,6 @@ impl Mobile {
                 Choice::Website,
                 cx,
             ));
-        }
-        if page.item.kind == Kind::Login {
             list = list.child(
                 div()
                     .px_3()
@@ -438,30 +539,27 @@ impl Mobile {
                     .child("Autofill checks websites and custom URLs."),
             );
         }
-        list = list.child(group("Custom fields"));
-        self.custom_types(list, None, cx)
+
+        list
     }
 
-    fn custom_types(
-        &self,
-        mut list: Stateful<Div>,
-        selected: Option<&FieldType>,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        for (index, kind) in CUSTOM.into_iter().enumerate() {
-            list = list.child(self.field_option(
-                ("custom", index),
-                type_name(&kind),
-                if selected == Some(&kind) {
-                    controls::CHECK
-                } else {
-                    icon(&kind)
-                },
-                Choice::Custom(kind),
-                cx,
-            ));
+    fn custom_types(&self, selected: Option<&FieldType>, cx: &mut Context<Self>) -> Div {
+        let mut types = div().flex().flex_col().flex_none().px_2().pt_2().gap_2();
+        for pair in CUSTOM.chunks(2) {
+            let mut row = div().flex().flex_none().items_stretch().gap_2();
+            for kind in pair {
+                let choice = Choice::Custom(kind.clone());
+                row = row.child(self.choice_tile(
+                    type_name(kind),
+                    icon(kind),
+                    selected.map(|s| s == kind),
+                    move |this, _, cx| this.choose_field(&choice, cx),
+                    cx,
+                ));
+            }
+            types = types.child(row);
         }
-        list
+        types
     }
 
     pub(in crate::ui) fn field_picker(
@@ -488,13 +586,15 @@ impl Mobile {
                     "Add field"
                 },
             ))
-            .child(self.icon_button(
-                "close-fields",
-                "Close field picker",
-                controls::CLOSE,
-                |this, _, cx| this.dismiss_sheet(cx),
-                cx,
-            ));
+            .when(page.make_visible.is_none(), |d| {
+                d.child(self.icon_button(
+                    "close-fields",
+                    "Close field picker",
+                    controls::CLOSE,
+                    |this, _, cx| this.dismiss_sheet(cx),
+                    cx,
+                ))
+            });
         let sheet = div()
             .id("field-picker")
             .occlude()

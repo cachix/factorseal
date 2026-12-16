@@ -1,5 +1,33 @@
 //! Compact glyphs with a full finger-sized target. Artwork never defines the hit area.
 use super::*;
+use unicode_segmentation::UnicodeSegmentation;
+
+// GPUI wraps at word boundaries, but a host, token or username may have none.
+// Give only the rendered label soft breaks. Never change the input, stored
+// value, target of a link or text sent to the clipboard.
+pub(super) fn breakable(value: &str) -> String {
+    let mut output = String::with_capacity(value.len());
+    let mut count = 0;
+    for cluster in value.graphemes(true) {
+        if cluster == ":" {
+            // Keep an explicit port together.
+            count = 0;
+        }
+        if count == 10 {
+            output.push('\u{200b}');
+            count = 0;
+        }
+        output.push_str(cluster);
+        count += 1;
+        if matches!(cluster, "." | "/" | "@" | "_" | "-" | "?" | "&" | "=") {
+            output.push('\u{200b}');
+            count = 0;
+        } else if cluster.trim().is_empty() {
+            count = 0;
+        }
+    }
+    output
+}
 
 macro_rules! stroke {
     ($path:literal) => {
@@ -116,6 +144,7 @@ impl Mobile {
                 |r| r.relative().child(self.contact(cx)),
             )
             .child(svg().data(icon).size(px(21.)).text_color(color))
+            .when(icon == EYE, |d| d.relative().child(Self::tap_only(cx)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 if !this.busy && this.epoch == EPOCH.load(Ordering::Acquire) {
                     this.last_input = Instant::now();
@@ -153,6 +182,82 @@ pub(super) const TRASH: &[u8] =
     stroke!("M3 6h18M9 6V3h6v3M5 6l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13M10 10v7M14 10v7");
 
 impl Mobile {
+    pub(super) fn choice_tile(
+        &self,
+        label: &'static str,
+        glyph: &'static [u8],
+        selected: Option<bool>,
+        action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let active = selected == Some(true);
+        self.button_surface(label, label, gpui::Corners::all(0.75), action, cx)
+            .flex_1()
+            .min_w_0()
+            .min_h(px(56.))
+            .px_3()
+            .py_2()
+            .justify_start()
+            .gap_2()
+            .when_some(selected, |b, checked| {
+                b.aria_toggled(if checked {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
+            })
+            .when(active, |b| b.bg(self.colors.fg).text_color(self.colors.bg))
+            .child(
+                svg()
+                    .data(if active { CHECK } else { glyph })
+                    .size(px(20.))
+                    .flex_none()
+                    .text_color(if active {
+                        self.colors.bg
+                    } else {
+                        self.colors.fg
+                    }),
+            )
+            .child(div().min_w_0().flex_1().text_sm().child(label))
+    }
+
+    pub(super) fn check_option(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        checked: bool,
+        toggle: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let check = div()
+            .flex_none()
+            .size(px(22.))
+            .border_1()
+            .rounded_md()
+            .border_color(self.colors.muted)
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(checked, |d| {
+                d.bg(self.colors.fg)
+                    .border_color(self.colors.fg)
+                    .child(svg().data(CHECK).size(px(16.)).text_color(self.colors.bg))
+            });
+        self.button_surface(id, label, gpui::Corners::all(0.5), toggle, cx)
+            .role(Role::CheckBox)
+            .aria_toggled(if checked {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .bg(self.colors.bg)
+            .px_1()
+            .gap_3()
+            .justify_start()
+            .child(check)
+            .child(div().min_w_0().flex_1().child(label))
+    }
+
     pub(super) fn segments<const N: usize>(
         &self,
         id: &'static str,
@@ -174,14 +279,17 @@ impl Mobile {
                 .rounded_lg()
                 .bg(self.colors.bg)
                 .shadow_sm()
-                .when(!self.preferences.reduced_motion, |indicator| {
-                    indicator.transitions(|t| {
-                        t.left(
-                            gpui::Motion::new(Duration::from_millis(240))
-                                .with_easing(gpui::ease_out_quint()),
-                        )
-                    })
-                }),
+                .when(
+                    !self.preferences.reduced_motion && !cx.reduce_motion(),
+                    |indicator| {
+                        indicator.transitions(|t| {
+                            t.left(
+                                gpui::Motion::new(Duration::from_millis(240))
+                                    .with_easing(gpui::ease_out_quint()),
+                            )
+                        })
+                    },
+                ),
         );
         for (index, label) in labels.into_iter().enumerate() {
             let active = index == selected;
@@ -247,3 +355,19 @@ pub(super) const BANK: &[u8] = stroke!("M2 9l10-6 10 6zM5 12v6M12 12v6M19 12v6M3
 pub(super) const TERMINAL: &[u8] = stroke!(
     "M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM7 9l3 3-3 3M13 15h4"
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identifiers_wrap_without_losing_the_domain_port_or_graphemes() {
+        let address = "https://accounts.longname0123456789.example.invalid:8443";
+        let label = breakable(address);
+        assert!(label.contains(".\u{200b}example.\u{200b}"));
+        assert!(label.contains(":8443"));
+        assert_eq!(label.replace('\u{200b}', ""), address);
+        assert!(breakable("123456789e\u{301}a").contains("e\u{301}\u{200b}a"));
+        assert_eq!(breakable("123456789👩‍💻hey"), "123456789👩‍💻\u{200b}hey");
+    }
+}

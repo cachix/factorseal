@@ -68,7 +68,7 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
     private native boolean lockedFrameReady();
     private native boolean navigateBack();
     private native boolean hasBackTarget();
-    private native boolean backStarted();
+    private native boolean backStarted(boolean right);
     private native void backProgressed(float progress);
     private native void backCancelled();
     private native boolean backCommitted();
@@ -163,7 +163,7 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
                 backCallback = new OnBackAnimationCallback() {
                     @Override public void onBackStarted(BackEvent event) {
                         endBackGesture();
-                        backGesture = surface != null && !isFinishing() && backStarted();
+                        backGesture = surface != null && !isFinishing() && backStarted(event.getSwipeEdge() == BackEvent.EDGE_RIGHT);
                     }
 
                     @Override public void onBackProgressed(BackEvent event) {
@@ -398,6 +398,10 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
                         .show();
             }
         });
+    }
+
+    public void gpuiEditorHint(int hint) {
+        runOnUiThread(() -> surface.editorHint(hint));
     }
 
     public void gpuiShowKeyboard(int kind, long session) {
