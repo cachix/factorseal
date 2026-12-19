@@ -1,9 +1,11 @@
 //! Browser requests are delegated only by the authenticated Desktop manager.
+mod fields;
 use crate::WireSecret;
 use crate::browser::{
     Action, Candidate, OneTimePassword, PAIR_NAMESPACE, Signed, WorkerAction, WorkerReply,
     random_id,
 };
+use crate::personal::fill::Field;
 use crate::personal::{PERSONAL_SECRET_NAMESPACE, PersonalSecret};
 use crate::vault::{DocumentKind, Provenance, SecretAddress, VaultError, VaultResult, VaultStore};
 use sha2::{Digest, Sha256};
@@ -23,9 +25,19 @@ struct Ticket {
     sequence: u32,
     origin: String,
     candidates: Vec<Candidate>,
+    fields: Vec<Field>,
+    registration: Option<String>,
     expires: Instant,
     save_digest: Option<String>,
 }
+#[derive(Clone, Copy)]
+enum Lookup<'a> {
+    Fill(&'a [Field]),
+    Save(&'a str, &'a WireSecret),
+    Register(&'a str),
+    OneTime,
+}
+
 fn denied() -> VaultError {
     VaultError::AuthorizationRequired
 }
@@ -187,6 +199,34 @@ impl BrowserState {
                     now,
                 )
             }
+            WorkerAction::ConfirmGeneration {
+                ticket,
+                confirmation,
+                save,
+            } => {
+                let pending = self.confirm(store, &ticket, &confirmation, now)?;
+                if pending.fields != [Field::NewPassword] {
+                    return Err(denied());
+                }
+                let Some(password) = save else {
+                    return Ok(WorkerReply::Done);
+                };
+                let username = pending.registration.as_deref().ok_or_else(denied)?;
+                if password.expose().is_empty() || password.expose().len() > 4096 {
+                    return Err(denied());
+                }
+                // The generator can only create. Check again under the vault lock
+                // in case sync added this account while the dialog was open.
+                if !Self::candidates(store, &pending.origin, Lookup::Register(username), now)?
+                    .is_some_and(|items| items.is_empty())
+                {
+                    return Err(VaultError::Conflict);
+                }
+                let mut item =
+                    PersonalSecret::login(pending.origin.clone(), &pending.origin, username);
+                item.set_password(std::str::from_utf8(password.expose()).map_err(|_| denied())?);
+                put(store, &item, provenance, now)
+            }
             WorkerAction::Release {
                 ticket,
                 candidate,
@@ -199,14 +239,13 @@ impl BrowserState {
             } => self.finish_passkey(store, &approval, &proof, &confirmation, provenance, now),
         }
     }
-    fn release(
+    fn confirm(
         &mut self,
         store: &VaultStore,
         ticket: &str,
-        candidate: &Candidate,
         confirmation: &Signed,
         now: u64,
-    ) -> VaultResult<WorkerReply> {
+    ) -> VaultResult<Ticket> {
         // Consume before any validation. A failed release cannot be retried.
         let pending = self.tickets.remove(ticket).ok_or_else(denied)?;
         if pending.save_digest.is_some() {
@@ -218,10 +257,24 @@ impl BrowserState {
             || confirmed.session != pending.session
             || confirmed.sequence <= pending.sequence
             || !matches!(confirmed.action, Action::Confirm { nonce } if nonce == ticket)
-            || !pending
-                .candidates
-                .iter()
-                .any(|c| c.id == candidate.id && c.digest == candidate.digest)
+        {
+            return Err(denied());
+        }
+        Ok(pending)
+    }
+    fn release(
+        &mut self,
+        store: &VaultStore,
+        ticket: &str,
+        candidate: &Candidate,
+        confirmation: &Signed,
+        now: u64,
+    ) -> VaultResult<WorkerReply> {
+        let pending = self.confirm(store, ticket, confirmation, now)?;
+        if !pending
+            .candidates
+            .iter()
+            .any(|c| c.id == candidate.id && c.digest == candidate.digest)
         {
             return Err(denied());
         }
@@ -232,13 +285,18 @@ impl BrowserState {
                 &SecretAddress::new(&candidate.id, None)?,
                 now,
             )?
-            .ok_or_else(denied)?;
+            .ok_or(VaultError::Conflict)?;
         if hex::encode(Sha256::digest(&secret)) != candidate.digest {
             return Err(VaultError::Conflict);
         }
         let item = PersonalSecret::decode_current(&secret).map_err(|_| denied())?;
-        if !item.is_login_for(&pending.origin) {
+        if !fields::matches(&item, &pending.origin, &pending.fields) {
             return Err(denied());
+        }
+        if !pending.fields.is_empty() {
+            return Ok(WorkerReply::Fields {
+                values: fields::release(&item, &pending.fields, now)?,
+            });
         }
         let (username, password) = item.login_credentials().ok_or_else(denied)?;
         if password.is_empty() && item.passkey_sites().next().is_some() {
@@ -273,17 +331,74 @@ impl BrowserState {
         if matches!(command.action, Action::Passkey { .. }) {
             return self.review_passkey(store, request, command);
         }
-        let (site, saving) = match &command.action {
-            Action::Detect { origin, .. } | Action::OneTime { origin } => (origin, None),
+        let (site, lookup) = match &command.action {
+            Action::Detect { origin, .. } => (origin, Lookup::Fill(&[])),
+            Action::Fields {
+                origin,
+                registration: Some(name),
+                ..
+            } => (origin, Lookup::Register(name)),
+            Action::Fields { origin, fields, .. } => (origin, Lookup::Fill(fields)),
+            Action::OneTime { origin } => (origin, Lookup::OneTime),
             Action::Save {
                 origin,
                 username,
                 password,
                 ..
-            } => (origin, Some((username, password))),
+            } => (origin, Lookup::Save(username, password)),
             _ => return Err(denied()),
         };
-        let one_time = matches!(command.action, Action::OneTime { .. });
+        let fields = match &command.action {
+            Action::Fields { fields, .. } => fields.clone(),
+            _ => Vec::new(),
+        };
+        let candidates = if matches!(lookup, Lookup::Fill([Field::NewPassword])) {
+            Vec::new()
+        } else {
+            let Some(candidates) = Self::candidates(store, site, lookup, now)? else {
+                return Ok(WorkerReply::AlreadySaved);
+            };
+            candidates
+        };
+        // An existing account is display-only here, never a release or
+        // replacement candidate. The signed name is the only possible save target.
+        let registration = match lookup {
+            Lookup::Register(name) if candidates.is_empty() => Some(name.to_owned()),
+            _ => None,
+        };
+        let ticket = random_id()?;
+        self.tickets.insert(
+            ticket.clone(),
+            Ticket {
+                key: request.key.clone(),
+                session: command.session,
+                sequence: command.sequence,
+                origin: site.clone(),
+                fields,
+                candidates: if matches!(lookup, Lookup::Register(_)) {
+                    vec![]
+                } else {
+                    candidates.clone()
+                },
+                registration,
+                expires: Instant::now() + Duration::from_mins(5),
+                save_digest: matches!(lookup, Lookup::Save(..) | Lookup::OneTime)
+                    .then_some(fingerprint),
+            },
+        );
+        Ok(WorkerReply::Candidates { ticket, candidates })
+    }
+
+    fn candidates(
+        store: &VaultStore,
+        site: &str,
+        lookup: Lookup<'_>,
+        now: u64,
+    ) -> VaultResult<Option<Vec<Candidate>>> {
+        let fields = match lookup {
+            Lookup::Fill(fields) => fields,
+            _ => &[],
+        };
         let mut candidates = vec![];
         let mut cursor = None;
         for _ in 0..4096 {
@@ -302,24 +417,34 @@ impl BrowserState {
                 let Ok(item) = PersonalSecret::decode_current(&secret) else {
                     continue;
                 };
-                if !item.is_login_for(site) {
+                if !fields::matches(&item, site, fields) {
                     continue;
                 }
-                let (username, stored_password) = item.login_credentials().ok_or_else(denied)?;
-                if saving.is_none()
-                    && !one_time
-                    && stored_password.is_empty()
+                // A login that only holds passkeys has no password to fill.
+                if matches!(lookup, Lookup::Fill([]))
+                    && item
+                        .login_credentials()
+                        .is_none_or(|(_, password)| password.is_empty())
                     && item.passkey_sites().next().is_some()
                 {
                     continue;
                 }
-                if let Some((submitted_username, password)) = saving {
-                    if username != submitted_username {
+                let username = fields::hint(&item);
+                if let Lookup::Save(submitted_username, password) = lookup {
+                    let (name, stored) = item.login_credentials().ok_or_else(denied)?;
+                    if name != submitted_username {
                         continue;
                     }
-                    if stored_password.as_bytes() == password.expose() {
-                        return Ok(WorkerReply::AlreadySaved);
+                    if stored.as_bytes() == password.expose() {
+                        return Ok(None);
                     }
+                }
+                if let Lookup::Register(account) = lookup
+                    && item
+                        .login_credentials()
+                        .is_none_or(|(name, _)| name != account)
+                {
+                    continue;
                 }
                 if candidates.len() >= 32 || item.title.len() > 512 || username.len() > 512 {
                     return Err(VaultError::Protocol(
@@ -329,30 +454,20 @@ impl BrowserState {
                 candidates.push(Candidate {
                     id: item.id.clone(),
                     title: item.title.clone(),
-                    username: item.username().unwrap_or_default().into(),
+                    username,
                     digest: hex::encode(Sha256::digest(&secret)),
-                    one_time: one_time
+                    one_time: matches!(lookup, Lookup::OneTime)
                         && item
                             .one_time_password()
                             .is_some_and(|value| !value.trim().is_empty()),
                 });
+                if matches!(lookup, Lookup::Register(_)) {
+                    return Ok(Some(candidates));
+                }
             }
             cursor = page.next_cursor;
             if cursor.is_none() {
-                let ticket = random_id()?;
-                self.tickets.insert(
-                    ticket.clone(),
-                    Ticket {
-                        key: request.key.clone(),
-                        session: command.session,
-                        sequence: command.sequence,
-                        origin: site.clone(),
-                        candidates: candidates.clone(),
-                        expires: Instant::now() + Duration::from_mins(5),
-                        save_digest: (saving.is_some() || one_time).then_some(fingerprint),
-                    },
-                );
-                return Ok(WorkerReply::Candidates { ticket, candidates });
+                return Ok(Some(candidates));
             }
         }
         Err(VaultError::Protocol(
@@ -395,7 +510,7 @@ impl BrowserState {
                 &SecretAddress::new(&candidate.id, None)?,
                 now,
             )?
-            .ok_or_else(denied)?;
+            .ok_or(VaultError::Conflict)?;
         if hex::encode(Sha256::digest(&bytes)) != candidate.digest {
             return Err(VaultError::Conflict);
         }

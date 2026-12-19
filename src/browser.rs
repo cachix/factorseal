@@ -1,4 +1,5 @@
 //! Experimental browser protocol. Browser metadata is never a vault address.
+use crate::personal::fill::{Field, Task};
 use crate::{VaultError, VaultResult, WireSecret};
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
@@ -93,6 +94,7 @@ impl Command {
             return Err(invalid());
         }
         if let Action::Detect { origin: site, .. }
+        | Action::Fields { origin: site, .. }
         | Action::Save { origin: site, .. }
         | Action::OneTime { origin: site }
         | Action::Passkey { origin: site, .. } = &self.action
@@ -100,7 +102,27 @@ impl Command {
         {
             return Err(invalid());
         }
+        if let Action::Fields {
+            fields,
+            registration,
+            limits,
+            ..
+        } = &self.action
+            && (Task::for_fields(fields).is_none()
+                || limits.is_some_and(|[min, max]| {
+                    fields != &[Field::NewPassword] || min == 0 || min > max || max > 4096
+                })
+                || registration.as_ref().is_some_and(|name| {
+                    fields != &[Field::NewPassword]
+                        || name.trim().is_empty()
+                        || name.len() > 512
+                        || name.chars().any(char::is_control)
+                }))
+        {
+            return Err(invalid());
+        }
         if let Action::Detect { document, .. }
+        | Action::Fields { document, .. }
         | Action::Save { document, .. }
         | Action::Passkey { document, .. } = &self.action
             && (document.is_empty() || document.len() > 128)
@@ -139,6 +161,18 @@ impl Command {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
     Pair,
+    OpenDesktop,
+    Fields {
+        origin: String,
+        document: String,
+        fields: Vec<Field>,
+        /// Explicit generation on a sign-up form with a known username.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        registration: Option<String>,
+        /// Intersection of the new password fields' HTML length constraints.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limits: Option<[u16; 2]>,
+    },
     Detect {
         origin: String,
         document: String,
@@ -192,6 +226,12 @@ pub enum Response {
         username: WireSecret,
         password: WireSecret,
     },
+    Fields {
+        values: Vec<(Field, WireSecret)>,
+        /// None if the user wasn't offered a save decision.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        saved: Option<bool>,
+    },
     Passkey {
         credential: PasskeyCredential,
     },
@@ -214,7 +254,7 @@ impl Response {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Candidate {
     pub id: String,
@@ -268,6 +308,13 @@ pub enum WorkerAction {
     Lookup {
         request: Signed,
     },
+    ConfirmGeneration {
+        ticket: String,
+        confirmation: Signed,
+        /// Desktop supplies only the preview the user explicitly chose to save.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        save: Option<std::sync::Arc<WireSecret>>,
+    },
     Release {
         ticket: String,
         candidate: Candidate,
@@ -295,6 +342,9 @@ pub enum WorkerAction {
 pub enum WorkerReply {
     Done,
     AlreadySaved,
+    Fields {
+        values: Vec<(Field, WireSecret)>,
+    },
     UseNative,
     PasskeyExcluded,
     PasskeyReview {

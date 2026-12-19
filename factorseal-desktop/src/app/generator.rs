@@ -42,6 +42,7 @@ fn measure(bounds: &Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement {
 pub(super) struct UsePassword(pub(super) Zeroizing<String>);
 
 pub(super) struct PasswordGenerator {
+    embedded: bool,
     options: Options,
     length: gpui::Entity<SliderState>,
     words: gpui::Entity<SliderState>,
@@ -139,6 +140,7 @@ impl PasswordGenerator {
             }),
         ];
         let mut view = Self {
+            embedded: false,
             options,
             length,
             words,
@@ -183,13 +185,31 @@ impl PasswordGenerator {
         self.refresh(cx);
     }
 
-    fn use_password(&mut self, cx: &mut Context<Self>) {
-        let Some((password, _)) = &self.preview else {
-            return;
-        };
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn embedded(cx: &mut Context<Self>) -> Self {
+        let mut generator = Self::new(cx);
+        generator.embedded = true;
+        generator
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn preview_length(&self) -> Option<usize> {
+        self.preview
+            .as_ref()
+            .map(|(password, _)| password.encode_utf16().count())
+    }
+
+    pub(super) fn selected_password(&self, cx: &mut Context<Self>) -> Option<Zeroizing<String>> {
+        let (password, _) = self.preview.as_ref()?;
         let options = self.options;
         crate::appearance::remember(|settings| settings.generator = options, cx);
-        cx.emit(UsePassword(password.clone()));
+        Some(password.clone())
+    }
+
+    fn use_password(&mut self, cx: &mut Context<Self>) {
+        if let Some(password) = self.selected_password(cx) {
+            cx.emit(UsePassword(password));
+        }
     }
 
     fn switch_row(
@@ -262,7 +282,13 @@ impl Render for PasswordGenerator {
             );
         }
         v_flex()
-            .w(rems(22.))
+            .map(|panel| {
+                if self.embedded {
+                    panel.w_full()
+                } else {
+                    panel.w(rems(22.))
+                }
+            })
             .gap_3()
             .child(styles)
             .child(
@@ -274,7 +300,7 @@ impl Render for PasswordGenerator {
                             .id("generated-password")
                             .flex_1()
                             .min_w_0()
-                            .h(rems(5.75))
+                            .h(rems(if self.embedded && random { 2.875 } else { 5.75 }))
                             .overflow_y_scroll()
                             .rounded_md()
                             .bg(theme.muted)
@@ -341,15 +367,17 @@ impl Render for PasswordGenerator {
                             ))
                     }),
             )
-            .child(
-                h_flex().justify_end().child(
-                    button("use-generated-password")
-                        .primary()
-                        .label("Use password")
-                        .disabled(self.preview.is_none())
-                        .on_click(cx.listener(|view, _, _, cx| view.use_password(cx))),
-                ),
-            )
+            .when(!self.embedded, |panel| {
+                panel.child(
+                    h_flex().justify_end().child(
+                        button("use-generated-password")
+                            .primary()
+                            .label("Use password")
+                            .disabled(self.preview.is_none())
+                            .on_click(cx.listener(|view, _, _, cx| view.use_password(cx))),
+                    ),
+                )
+            })
     }
 }
 

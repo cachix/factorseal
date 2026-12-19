@@ -43,12 +43,15 @@ mod password;
 #[cfg(feature = "key-protection")]
 pub use password::{password_score, validate_new_password};
 
-#[cfg(any(feature = "transfer", feature = "personal-sync"))]
+#[cfg(any(feature = "transfer", feature = "personal-sync", feature = "browser"))]
 mod files;
-#[cfg(any(feature = "transfer", feature = "personal-sync"))]
+#[cfg(any(feature = "transfer", feature = "personal-sync", feature = "browser"))]
 pub use files::{read_private_file, read_regular_file, write_private_file};
 
-#[cfg(all(windows, any(feature = "transfer", feature = "key-protection")))]
+#[cfg(all(
+    windows,
+    any(feature = "transfer", feature = "key-protection", feature = "browser")
+))]
 pub(crate) mod windows;
 
 /// Disable Unix core files and suppress Windows Error Reporting heap collection.

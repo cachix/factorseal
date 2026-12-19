@@ -1,5 +1,8 @@
 //! A separate, compact review window for a pending system-keyring lookup.
 use super::activity::{application_name, visible_text};
+use super::approval::{Fact, Word, fact_rows, sentence};
+#[cfg(test)]
+use super::approval::{path_breaks, question_text};
 use super::*;
 use gpui::Pixels;
 use gpui_component::kbd::Kbd;
@@ -926,13 +929,6 @@ fn launch_chain_label(chain: &[String]) -> Option<String> {
     })
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum Word {
-    Text(String),
-    Program(String),
-    Secret(String),
-}
-
 fn ask(lead: &str, program: String, action: &str, object: Word) -> Vec<Word> {
     vec![
         Word::Text(lead.to_owned()),
@@ -941,17 +937,6 @@ fn ask(lead: &str, program: String, action: &str, object: Word) -> Vec<Word> {
         object,
         Word::Text("?".to_owned()),
     ]
-}
-
-fn question_text(words: &[Word]) -> String {
-    words
-        .iter()
-        .map(|word| match word {
-            Word::Text(text) | Word::Program(text) | Word::Secret(text) => text.as_str(),
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-        .replace(" ?", "?")
 }
 
 fn secrets_word(names: &[String], unnamed: &str) -> Word {
@@ -981,19 +966,6 @@ fn short_path(path: &str, home: Option<&str>) -> String {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("~{rest}"),
         _ => path,
     }
-}
-
-fn path_breaks(path: &str) -> String {
-    path.split('/')
-        .map(|part| {
-            if part.chars().count() <= 32 {
-                part.replace('-', "-\u{2060}")
-            } else {
-                part.to_owned()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("/\u{200B}")
 }
 
 fn home() -> Option<String> {
@@ -1030,65 +1002,6 @@ fn digest_lines(digest: &[u8; 32]) -> String {
         .map(|group| String::from_utf8_lossy(group).into_owned())
         .collect();
     format!("{}\n{}", groups[..4].join(" "), groups[4..].join(" "))
-}
-
-enum FactValue {
-    Text(String),
-    Path(String),
-    Chips(Vec<String>),
-}
-
-struct Fact {
-    icon: gpui_component::Icon,
-    label: &'static str,
-    value: FactValue,
-    note: Option<String>,
-}
-
-impl Fact {
-    fn text(
-        icon: impl Into<gpui_component::Icon>,
-        label: &'static str,
-        value: impl Into<String>,
-    ) -> Self {
-        Self {
-            icon: icon.into(),
-            label,
-            value: FactValue::Text(value.into()),
-            note: None,
-        }
-    }
-
-    fn path(
-        icon: impl Into<gpui_component::Icon>,
-        label: &'static str,
-        value: impl Into<String>,
-    ) -> Self {
-        Self {
-            icon: icon.into(),
-            label,
-            value: FactValue::Path(value.into()),
-            note: None,
-        }
-    }
-
-    fn chips(
-        icon: impl Into<gpui_component::Icon>,
-        label: &'static str,
-        values: Vec<String>,
-    ) -> Self {
-        Self {
-            icon: icon.into(),
-            label,
-            value: FactValue::Chips(values),
-            note: None,
-        }
-    }
-
-    fn note(mut self, note: Option<String>) -> Self {
-        self.note = note;
-        self
-    }
 }
 
 struct Prompt {
@@ -1524,166 +1437,6 @@ fn context_details(context: &SecretServiceAccessContext, home: Option<&str>) -> 
         details.push(Fact::chips(IconName::Search, "Lookup", lookups));
     }
     details
-}
-
-enum Piece<'a> {
-    Text(&'a str),
-    Chip(&'a Word),
-}
-
-fn chip(word: &Word, cx: &App) -> Div {
-    let theme = cx.theme();
-    let (icon, text) = match word {
-        Word::Program(text) => (gpui_component::Icon::from(IconName::SquareTerminal), text),
-        Word::Secret(text) | Word::Text(text) => (gpui_component::Icon::from(Glyph::Key), text),
-    };
-    h_flex()
-        .max_w_full()
-        .min_w_0()
-        .gap(rems(0.375))
-        .pl(rems(0.5))
-        .pr(rems(0.625))
-        .py(rems(0.1875))
-        .rounded(px(8.))
-        .bg(theme.group_box)
-        .border_1()
-        .border_color(theme.border)
-        .child(icon.size_4().flex_none().text_color(theme.muted_foreground))
-        .child(
-            div()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis_middle()
-                .child(visible_text(text)),
-        )
-}
-
-fn sentence(words: &[Word], cx: &App) -> gpui::Stateful<Div> {
-    let pieces: Vec<Piece> = words
-        .iter()
-        .flat_map(|word| match word {
-            Word::Text(text) => text.split_whitespace().map(Piece::Text).collect(),
-            Word::Program(_) | Word::Secret(_) => vec![Piece::Chip(word)],
-        })
-        .collect();
-    let chip_at = |index: Option<usize>| {
-        index
-            .and_then(|index| pieces.get(index))
-            .is_some_and(|piece| matches!(piece, Piece::Chip(_)))
-    };
-    let space = rems(0.125);
-    let mut elements: Vec<Div> = Vec::new();
-    for (index, piece) in pieces.iter().enumerate() {
-        match piece {
-            Piece::Text(text) => {
-                if *text == "?"
-                    && let Some(last) = elements.pop()
-                {
-                    elements.push(
-                        h_flex()
-                            .max_w_full()
-                            .min_w_0()
-                            .items_center()
-                            .child(last)
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .when(chip_at(index.checked_sub(1)), |mark| mark.ml(space))
-                                    .child("?"),
-                            ),
-                    );
-                } else {
-                    elements.push(
-                        div()
-                            .when(chip_at(index.checked_sub(1)), |word| word.pl(space))
-                            .when(chip_at(Some(index + 1)), |word| word.pr(space))
-                            .child((*text).to_owned()),
-                    );
-                }
-            }
-            Piece::Chip(word) => elements.push(chip(word, cx)),
-        }
-    }
-    h_flex()
-        .id("access-question")
-        .role(gpui::Role::Heading)
-        .aria_label(question_text(words))
-        .flex_wrap()
-        .items_center()
-        .gap_x(rems(0.3))
-        .gap_y(rems(0.375))
-        .text_size(rems(17. / 16.))
-        .font_semibold()
-        .children(elements)
-}
-
-fn fact_rows(facts: &[Fact], cx: &App) -> Div {
-    let theme = cx.theme();
-    v_flex().gap_0p5().children(facts.iter().map(|fact| {
-        let value = match &fact.value {
-            FactValue::Text(text) => div().child(visible_text(text)),
-            FactValue::Path(path) => div()
-                .font_family(crate::theming::MONO_FONT_FAMILY)
-                .text_caption()
-                .children(path.lines().map(|line| div().child(path_breaks(line)))),
-            FactValue::Chips(values) => {
-                h_flex()
-                    .flex_wrap()
-                    .gap_1p5()
-                    .children(values.iter().map(|value| {
-                        div()
-                            .max_w_full()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis_middle()
-                            .px_2()
-                            .py(px(1.))
-                            .rounded(px(7.))
-                            .bg(theme.group_box)
-                            .border_1()
-                            .border_color(theme.border)
-                            .font_family(crate::theming::MONO_FONT_FAMILY)
-                            .text_caption()
-                            .child(visible_text(value))
-                    }))
-            }
-        };
-        h_flex()
-            .gap_3()
-            .items_center()
-            .min_h(rems(2.25))
-            .py_1()
-            .child(
-                fact.icon
-                    .clone()
-                    .size_4()
-                    .flex_none()
-                    .text_color(theme.muted_foreground),
-            )
-            .child(
-                div()
-                    .w(rems(5.25))
-                    .flex_none()
-                    .text_color(theme.muted_foreground)
-                    .child(fact.label),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(value)
-                    .when_some(fact.note.clone(), |element, note| {
-                        element.child(
-                            div()
-                                .text_caption()
-                                .text_color(theme.muted_foreground)
-                                .child(note),
-                        )
-                    }),
-            )
-    }))
 }
 
 fn section(label: &'static str, field: impl IntoElement, cx: &App) -> Div {

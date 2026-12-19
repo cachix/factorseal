@@ -1170,6 +1170,8 @@ mod tests {
     }
 }
 
+#[cfg(any(feature = "browser", feature = "personal-tools"))]
+pub mod fill;
 #[cfg(feature = "personal-tools")]
 pub mod generator;
 pub(crate) mod legacy;
@@ -1183,7 +1185,7 @@ pub mod replica;
 #[cfg(feature = "personal-sync")]
 pub mod sync;
 pub mod templates;
-#[cfg(feature = "personal-tools")]
+#[cfg(any(feature = "browser", feature = "personal-tools"))]
 pub mod totp;
 pub mod website;
 

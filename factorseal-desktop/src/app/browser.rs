@@ -194,6 +194,9 @@ pub(super) fn setup(root: &std::path::Path, runtime: Arc<DesktopRuntime>, cx: &m
                 } else {
                     None
                 };
+                if hub.lock().is_ok_and(|mut h| h.take_open_desktop()) {
+                    cx.dispatch_action(&OpenDesktop);
+                }
                 prompt::sync(prompt, cx);
                 let holder = Arc::clone(&cx.global::<DesktopWindow>().view);
                 if let Ok(holder) = holder.lock()

@@ -20,7 +20,7 @@ use std::path::Path;
 use std::ptr;
 
 use nt_token::OwnedToken;
-#[cfg(any(feature = "transfer", feature = "personal-sync"))]
+#[cfg(any(feature = "transfer", feature = "personal-sync", feature = "browser"))]
 use std::{
     fs::File,
     os::windows::io::{AsRawHandle, FromRawHandle},
@@ -93,7 +93,7 @@ fn app_container_sid() -> io::Result<Option<String>> {
 }
 
 /// Create the final private ACL before writing any secret bytes.
-#[cfg(any(feature = "transfer", feature = "personal-sync"))]
+#[cfg(any(feature = "transfer", feature = "personal-sync", feature = "browser"))]
 pub(crate) fn create_private_file(path: &Path) -> io::Result<File> {
     use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE};
     use windows::Win32::Storage::FileSystem::{
@@ -141,7 +141,7 @@ pub(crate) fn create_private_file(path: &Path) -> io::Result<File> {
 }
 
 /// Validate the same handle used to read the factor, including its owner.
-#[cfg(any(feature = "transfer", feature = "personal-sync"))]
+#[cfg(any(feature = "transfer", feature = "personal-sync", feature = "browser"))]
 pub(crate) fn validate_private_file(file: &File) -> io::Result<()> {
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::Security::Authorization::GetSecurityInfo;
@@ -631,7 +631,7 @@ mod tests {
         assert!(validate_owner_only_directory(&inherited).is_err());
     }
 
-    #[cfg(any(feature = "transfer", feature = "personal-sync"))]
+    #[cfg(any(feature = "transfer", feature = "personal-sync", feature = "browser"))]
     #[test]
     fn exports_remain_private_in_shared_directories_and_after_replacement() {
         use crate::security::{read_private_file, write_private_file};

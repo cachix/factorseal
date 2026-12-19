@@ -45,6 +45,15 @@
   }
   function validateResponse(value) {
     if (!value || typeof value !== 'object' || JSON.stringify(value).length > 65536) throw new Error('invalid_response');
+    if(value.type==='fields'){
+      const pairs=value.values;
+      const decision=Object.hasOwn(value,'saved');
+      if(Object.keys(value).length!==(decision?3:2) || !Array.isArray(pairs) || !pairs.length || pairs.length>8 ||
+         !pairs.every(entry=>Array.isArray(entry) && entry.length===2 && entry.every(v=>typeof v==='string' && v.length>0)) ||
+         (decision && (typeof value.saved!=='boolean' || pairs.length!==1 || pairs[0][0]!=='new-password')) ||
+         new Set(pairs.map(([name])=>name)).size!==pairs.length)throw new Error('invalid_response');
+      return value;
+    }
     if (value.type === 'passkey') {
       if (!only(value,['type','credential']) || !passkeyResponse(value.credential)) throw new Error('invalid_response');
       return value;

@@ -240,21 +240,11 @@ fn has_one_time_code(item: &PersonalSecret) -> bool {
 /// Display the same prefix as the site's `WebAuthn` credential ID. All actions
 /// still use the full ID, even when two credentials share an account.
 #[cfg(not(target_family = "wasm"))]
-fn passkey_label(id: &[u8; 32]) -> String {
+pub(super) fn passkey_label(id: &[u8; 32]) -> String {
     format!(
         "Passkey {}…",
         base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, &id[..6])
     )
-}
-
-#[cfg(not(target_family = "wasm"))]
-pub(super) fn passkey_choice(id: &[u8; 32], account: &str) -> String {
-    let label = passkey_label(id);
-    if account.is_empty() {
-        label
-    } else {
-        format!("{account} · {label}")
-    }
 }
 
 fn modified_text(updated_at: u64, zone: &jiff::tz::TimeZone) -> Option<String> {
@@ -672,7 +662,7 @@ impl DesktopView {
                         let rp_id = site.to_owned();
                         let label = account.map_or_else(
                             || site.to_owned(),
-                            |account| format!("{account} · {site}"),
+                            |account| format!("{account} on {site}"),
                         );
                         h_flex()
                             .w_full()
@@ -1468,8 +1458,6 @@ mod tests {
         let mut id = [0; 32];
         id[..6].copy_from_slice(&[0xfb, 0xff, 0xff, 0, 1, 2]);
         assert_eq!(passkey_label(&id), "Passkey -___AAEC…");
-        assert_eq!(passkey_choice(&id, ""), passkey_label(&id));
-        assert_eq!(passkey_choice(&id, "alice"), "alice · Passkey -___AAEC…");
         assert_ne!(passkey_label(&id), passkey_label(&[0; 32]));
     }
 

@@ -1,25 +1,64 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>FactorSeal</title><link rel="stylesheet" href="popup.css"></head>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FactorSeal</title>
+  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="popup.css">
+</head>
 <body>
-<header><img src="mark.svg" width="28" height="28" alt=""><span class="wordmark">FactorSeal</span></header>
+<header>
+  <button id="open" title="Open FactorSeal Desktop" disabled>
+    <img src="mark.svg" width="19" height="19" alt="">FactorSeal
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>
+  </button>
+  <details id="profile" hidden>
+    <summary aria-label="Browser profile" title="Browser profile">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="4" d="M5 12h.01M12 12h.01M19 12h.01"/></svg>
+    </summary>
+    <strong>Browser profile</strong>
+    <p id="profile-key" class="fingerprint"></p>
+    <button id="manual-save" hidden>Save login from this page</button>
+    <button id="card" hidden>Allow card fills</button>
+    <button id="identity" hidden>Allow identity fills</button>
+    <button id="revoke">Disconnect profile</button>
+  </details>
+</header>
 <main>
   <section id="onboarding">
     <h1 id="heading">Connect to Desktop</h1>
-    <p id="intro" class="muted">Pair this browser with FactorSeal Desktop on this device. Desktop receives the site address when you request a fill and the username and password when you choose to save.</p>
+    <p id="intro" class="muted">Desktop receives the site for fills, the username for sign-up and the login when you save. Compare the profile key before pairing.</p>
+    <p id="pairing-key" class="fingerprint" hidden></p>
     <button id="pair" class="primary">Pair with Desktop</button>
   </section>
   <section id="controls" hidden>
-    <button id="fill" class="primary">Fill this page</button>
-    <button id="save-page" class="secondary" hidden>Save login from this page</button>
-    <div id="detection" hidden><p class="muted">Show fill buttons and briefly hold submitted login details to offer a save on this site.</p><button id="enable" class="secondary">Enable detection on this site</button></div>
-    <button id="pause" class="secondary" hidden>Pause on this site</button>
+    <h1 id="site"></h1>
+    <div class="actions">
+      <button id="fill">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path id="fill-icon" d="M3 4h18v16H3z M3 9h18 M7 14h6"/></svg>
+        <span id="fill-label">Fill this page</span><kbd id="shortcut"></kbd>
+      </button>
+      <div id="alternatives" hidden></div>
+      <button id="generate">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 6.4L21 12l-6.4 2.6L12 21l-2.6-6.4L3 12l6.4-2.6Z M4 3v4M2 5h4"/></svg>
+        Generate password
+      </button>
+      <button id="save-page">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-7-4-7 4Z M9 9h6 M12 6v6"/></svg>
+        Save login
+      </button>
+    </div>
+    <p id="empty" class="muted" hidden>No supported fields on this page.</p>
+    <div id="detection" hidden>
+      <button id="enable">Enable on this site</button>
+      <p class="muted">Show field buttons and briefly retain submitted logins to offer a save.</p>
+    </div>
+    <button id="pause" role="switch" aria-checked="false" hidden>Field buttons and save offers<span aria-hidden="true"></span></button>
   </section>
   <p id="status" role="status" aria-live="polite"></p>
   <a id="install" class="install" href="https://factorseal.dev/downloads/" target="_blank" rel="noopener noreferrer" hidden>Get FactorSeal Desktop</a>
   <button id="cancel" class="secondary" hidden>Cancel request</button>
-  <details id="pairing-key" hidden><summary>Profile details</summary><p id="pending-profile-key" class="fingerprint"></p></details>
-  <details id="profile" hidden><summary>Browser profile</summary><p id="profile-key" class="fingerprint"></p><button id="revoke" class="secondary">Disconnect profile</button></details>
 </main>
 <script src="core.js"></script>
 <script src="labels.js"></script>

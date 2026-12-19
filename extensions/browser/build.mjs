@@ -11,10 +11,13 @@ if(args.length>1 || (args.length===1 && args[0]!=='--store')){
 const store=args[0]==='--store';
 const dist=resolve(root,store?'dist/store':'dist');
 const sources=[
-  'core.js','background.js','content.js','labels.js','popup.html','popup.css','popup.js',
+  'theme.css','core.js','background.js','content.js','labels.js','popup.html','popup.css','popup.js',
   'field.html','field.js','notice.html','notice.js','inline.css'
 ];
 const assets={
+  'IBMPlexSans-Regular.ttf':'../fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf',
+  'IBMPlexSans-SemiBold.ttf':'../fonts/ibm-plex-sans/IBMPlexSans-SemiBold.ttf',
+  'font-license.txt':'../fonts/ibm-plex-sans/license.txt',
   'mark.svg':'factorseal-mark-ink.svg',
   'icon.png':'factorseal-extension-icon-128.png'
 };
