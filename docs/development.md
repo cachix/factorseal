@@ -36,10 +36,11 @@ $ nix build .#checks.x86_64-linux.nixos-module
 Desktop uses the XDG FileChooser portal through GPUI. Install a portal backend
 that implements FileChooser to use file dialogs on Linux.
 
-The remaining zbus 5 paths (DEP-7) are GPUI's oo7 and AT-SPI accessibility
-dependencies. GPUI has merged its oo7 upgrade and still needs a compatible
-release. See the [dependency policy](../security/dependency-exceptions.toml)
-for the current RustSec exceptions and migration tasks.
+Desktop uses ashpd 0.14 with zbus 6 for settings and screenshots. GPUI,
+its components and oo7 still depend on ashpd 0.13, whose crates.io release
+uses zbus 5. The other zbus 5 paths (DEP-7) are oo7 and AT-SPI accessibility.
+See the [dependency policy](../security/dependency-exceptions.toml) for the
+current RustSec exceptions and migration tasks.
 
 See also [Packaging](../packaging/README.md),
 [Android and iOS](../factorseal-mobile/README.md),
