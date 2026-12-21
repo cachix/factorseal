@@ -8,6 +8,7 @@ use nix::libc::{O_NOFOLLOW, O_NONBLOCK};
 use crate::{PUBLIC_KEY_BYTES, invalid_data};
 
 pub(super) const DECLARATIVE_DIR: &str = "/etc/factorseal/sudo";
+#[cfg(any(feature = "pam-module", feature = "enrollment-service"))]
 pub(super) const ENROLLMENT_DIR: &str = "/var/lib/factorseal/sudo";
 pub(super) type PublicKey = [u8; PUBLIC_KEY_BYTES];
 

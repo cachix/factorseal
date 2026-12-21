@@ -52,6 +52,12 @@ authenticating. After enrollment, check each sudo request in Desktop and
 choose **Approve** or **Deny**. The account password cannot override a denial
 or a locked vault. Only enroll on a desktop session you trust.
 
+Desktop shows `sudoedit` for file edits invoked through that command. It
+handles one sudo prompt at a time. If another terminal reports that Desktop
+is busy, finish the open request and retry. Each request expires after 30
+seconds. The full command must fit in 32 KiB both before and after quoting
+and escaping. Longer commands are rejected without showing a partial prompt.
+
 ## Troubleshooting
 
 ### "no supported hardware security backend is available"

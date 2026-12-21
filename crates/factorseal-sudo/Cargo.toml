@@ -10,8 +10,8 @@ publish = false
 crate-type = ["rlib", "cdylib"]
 
 [features]
-pam-module = ["dep:getrandom", "dep:hex", "dep:ml-dsa"]
-enrollment-service = ["dep:getrandom", "dep:hex", "dep:ml-dsa", "dep:tempfile", "dep:zbus"]
+pam-module = ["dep:getrandom", "dep:ml-dsa"]
+enrollment-service = ["dep:getrandom", "dep:ml-dsa", "dep:tempfile", "dep:zbus"]
 
 [[bin]]
 name = "factorseal-sudo-enrollment"
@@ -20,7 +20,7 @@ required-features = ["enrollment-service"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 getrandom = { version = "0.3.3", optional = true }
-hex = { version = "0.4.3", optional = true }
+hex = "0.4.3"
 ml-dsa = { version = "0.1.1", optional = true }
 nix = { version = "0.31.3", features = ["poll", "socket", "user"] }
 serde = { version = "1.0.219", features = ["derive"] }

@@ -10,6 +10,13 @@ let
   tpmGroup = config.security.tpm2.tssGroup;
   sudoEnrollment = cfg.sudo.enrollment.enable;
   sudoApprovalEnabled = sudoEnrollment || cfg.sudo.publicKeys != { };
+  sudoMode =
+    if sudoEnrollment then
+      "interactive"
+    else if sudoApprovalEnabled then
+      "managed"
+    else
+      "disabled";
   sudoRsEnabled = config.security.sudo-rs.enable or false;
   hasSudo = config.security.sudo.enable || sudoRsEnabled;
   validUid = uid: builtins.match "[1-9][0-9]{0,9}" uid != null && builtins.fromJSON uid < 4294967295;
@@ -17,20 +24,43 @@ let
     service:
     let
       auth = config.security.pam.services.${service}.rules.auth;
-      # Some NixOS options add an optional password prompt before pam_unix.
-      # Only move ahead of optional modules. In particular, success=done must
-      # never skip a required second factor or a custom policy check.
-      early = lib.filter (rule: rule.enable or false) [
-        (auth.systemd_home-early or { })
-        (auth.unix-early or { })
+      # For enrolled users, offer Desktop before password prompts and known
+      # alternative authenticators. Never jump over required MFA or custom policy.
+      beforeUnix = lib.filterAttrs (_: rule: rule.enable && rule.order < auth.unix.order) (
+        removeAttrs auth [ "factorseal" ]
+      );
+      alternatives = [
+        "mysql"
+        "ssh_agent_auth"
+        "rssh"
+        "p11"
+        "u2f"
+        "ussh"
+        "yubico"
+        "p9"
+        "fprintd"
+        "howdy"
+        "systemd_home"
       ];
-      first = lib.foldl' lib.min auth.unix.order (map (rule: rule.order) early);
-      protected = lib.any (
-        rule:
-        rule.enable && rule.order >= first && rule.order < auth.unix.order && rule.control != "optional"
-      ) (builtins.attrValues (removeAttrs auth [ "factorseal" ]));
+      alternative = name: rule: rule.control == "sufficient" && builtins.elem name alternatives;
+      policy = lib.filterAttrs (
+        name: rule: rule.control != "optional" && !(alternative name rule)
+      ) beforeUnix;
+      orders = rules: map (rule: rule.order) (builtins.attrValues rules);
+      lastPolicy = lib.foldl' lib.max 0 (orders policy);
+      prompts = lib.filterAttrs (
+        name: rule:
+        rule.order > lastPolicy
+        && (
+          alternative name rule
+          || builtins.elem name [
+            "systemd_home-early"
+            "unix-early"
+          ]
+        )
+      ) beforeUnix;
     in
-    (if first < auth.unix.order && !protected then first else auth.unix.order) - 1;
+    (lib.foldl' lib.min auth.unix.order (orders prompts)) - 1;
   sudoPamRule = service: {
     order = lib.mkDefault (sudoPamOrder service);
     control = "[success=done ignore=ignore default=die]";
@@ -53,6 +83,7 @@ let
       rm "$out/bin/factorseal-desktop"
       makeWrapper ${cfg.desktopPackage}/bin/factorseal-desktop "$out/bin/factorseal-desktop" \
         --set FACTORSEAL_CLI_EXECUTABLE ${cfg.package}/bin/factorseal \
+        --set FACTORSEAL_SUDO_MODE ${sudoMode} \
         --set FACTORSEAL_IDLE_SECONDS ${toString cfg.idleSeconds} \
         --set FACTORSEAL_MAXIMUM_SECONDS ${toString cfg.maximumSeconds}
       for entry in share/applications/dev.factorseal.Desktop.desktop share/dbus-1/services/org.freedesktop.secrets.service; do

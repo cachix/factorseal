@@ -11,7 +11,8 @@ use nix::unistd::{User, geteuid, getuid};
 
 use super::pins::{self, DECLARATIVE_DIR, ENROLLMENT_DIR, PublicKey};
 use super::{
-    APPROVAL_TIMEOUT, Request, SIGNATURE_BYTES, connect_desktop, invalid_data, verify_signature,
+    APPROVAL_TIMEOUT, BUSY, MAX_INVOCATION_BYTES, Request, SIGNATURE_BYTES, connect_desktop,
+    invalid_data, verify_signature,
 };
 
 const PAM_SUCCESS: c_int = 0;
@@ -20,9 +21,31 @@ const PAM_ABORT: c_int = 26;
 const PAM_SERVICE: c_int = 1;
 const PAM_USER: c_int = 2;
 const PAM_RUSER: c_int = 8;
+const PAM_ERROR_MSG: c_int = 3;
 
 unsafe extern "C" {
     fn pam_get_item(handle: *mut c_void, kind: c_int, value: *mut *const c_void) -> c_int;
+    fn pam_prompt(
+        handle: *mut c_void,
+        style: c_int,
+        response: *mut *mut c_char,
+        format: *const c_char,
+        ...
+    ) -> c_int;
+}
+
+fn report(handle: *mut c_void, message: &CStr) {
+    // SAFETY: Linux-PAM's pam_error macro uses pam_prompt with a null response.
+    // The live handle and NUL-terminated message remain valid through the call.
+    unsafe {
+        pam_prompt(
+            handle,
+            PAM_ERROR_MSG,
+            std::ptr::null_mut(),
+            c"%s".as_ptr(),
+            message.as_ptr(),
+        );
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -94,9 +117,20 @@ fn authenticate(handle: *mut c_void, allow_enrollment: bool) -> io::Result<bool>
     let request = Request {
         uid,
         challenge,
-        invocation: sudo_invocation()?,
+        invocation: sudo_invocation().inspect_err(|error| {
+            if error.kind() == io::ErrorKind::InvalidData {
+                report(handle, c"FactorSeal cannot display the full sudo command. Shorten it or split it into smaller commands.");
+            }
+        })?,
     };
-    exchange(&request, &key)?;
+    exchange(&request, &key).inspect_err(|error| {
+        if error.kind() == io::ErrorKind::ResourceBusy {
+            report(
+                handle,
+                c"FactorSeal is handling another sudo request. Finish it and try again.",
+            );
+        }
+    })?;
     // The administrator may have revoked or replaced the key while the
     // prompt was open. A disappearing pin must abort this transaction.
     if effective_pin(uid, allow_enrollment)?.as_ref() != Some(&key) {
@@ -130,16 +164,36 @@ fn pam_string(handle: *mut c_void, kind: c_int) -> io::Result<Option<String>> {
 fn sudo_invocation() -> io::Result<String> {
     let mut cmdline = Vec::new();
     File::open("/proc/self/cmdline")?
-        .take(2049)
+        .take(MAX_INVOCATION_BYTES as u64 + 1)
         .read_to_end(&mut cmdline)?;
-    if cmdline.len() > 2048 || !cmdline.ends_with(b"\0") {
-        return Err(io::Error::other("cannot display complete sudo invocation"));
+    format_invocation(&cmdline)
+}
+
+fn format_invocation(cmdline: &[u8]) -> io::Result<String> {
+    let incomplete = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "cannot display complete sudo invocation",
+        )
+    };
+    if cmdline.len() > MAX_INVOCATION_BYTES {
+        return Err(incomplete());
     }
-    let mut invocation = String::from("sudo");
-    for argument in cmdline[..cmdline.len() - 1]
-        .split(|byte| *byte == 0)
-        .skip(1)
-    {
+    let mut args = cmdline
+        .strip_suffix(b"\0")
+        .ok_or_else(incomplete)?
+        .split(|byte| *byte == 0);
+    let program = args
+        .next()
+        .filter(|arg| !arg.is_empty())
+        .ok_or_else(incomplete)?;
+    // sudoedit implies edit mode even when the argument list contains no -e.
+    let mut invocation = if program.rsplit(|byte| *byte == b'/').next() == Some(b"sudoedit") {
+        String::from("sudoedit")
+    } else {
+        String::from("sudo")
+    };
+    for argument in args {
         invocation.push_str(" \"");
         invocation.extend(
             argument
@@ -148,6 +202,9 @@ fn sudo_invocation() -> io::Result<String> {
                 .map(char::from),
         );
         invocation.push('"');
+        if invocation.len() > MAX_INVOCATION_BYTES {
+            return Err(incomplete());
+        }
     }
     Ok(invocation)
 }
@@ -171,6 +228,10 @@ fn exchange(request: &Request, key: &PublicKey) -> io::Result<()> {
         stream.set_read_timeout(Some(timeout))?;
         let received = stream.read(remaining)?;
         if received == 0 {
+            let size = SIGNATURE_BYTES - remaining.len();
+            if &signature[..size] == BUSY {
+                return Err(io::ErrorKind::ResourceBusy.into());
+            }
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "sudo approval closed",
@@ -189,6 +250,36 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn invocation_preserves_edit_mode_and_empty_arguments() {
+        for program in ["sudoedit", "/run/wrappers/bin/sudoedit"] {
+            let line = format!("{program}\0/etc/hosts\0");
+            assert_eq!(
+                format_invocation(line.as_bytes()).unwrap(),
+                r#"sudoedit "/etc/hosts""#
+            );
+        }
+        assert_eq!(
+            format_invocation(b"/bin/sudo\0-e\0\0").unwrap(),
+            r#"sudo "-e" """#
+        );
+        assert!(format_invocation(b"sudo\0incomplete").is_err());
+    }
+
+    #[test]
+    fn invocation_limit_applies_after_escaping_without_truncating() {
+        let line = |arg: &str| format!("sudo\0{arg}\0");
+        let exact = "x".repeat(MAX_INVOCATION_BYTES - 7);
+        assert_eq!(
+            format_invocation(line(&exact).as_bytes()).unwrap().len(),
+            MAX_INVOCATION_BYTES
+        );
+        assert!(format_invocation(line(&(exact + "x")).as_bytes()).is_err());
+        assert!(
+            format_invocation(line(&"\n".repeat(MAX_INVOCATION_BYTES / 2)).as_bytes()).is_err()
+        );
+    }
 
     #[test]
     fn approval_requires_the_enrolled_key_and_the_exact_request() {

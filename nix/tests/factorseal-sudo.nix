@@ -23,8 +23,6 @@ let
       security.pam.services.sudo.failDelay.enable = true;
       security.sudo.enable = !sudoRs;
       security.sudo-rs.enable = sudoRs;
-      security.sudo.extraConfig = "Defaults passwd_tries=1";
-      security.sudo-rs.extraConfig = "Defaults passwd_tries=1";
       # Stand in for the interactive administrator in this isolated VM.
       security.polkit.extraConfig = ''
         polkit.addRule(function(action, subject) {

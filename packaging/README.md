@@ -39,8 +39,9 @@ Keep an independent administrator session available while changing PAM.
    directory. Reload systemd and the system D-Bus configuration, then enable
    and start `factorseal-sudo-enrollment.service`.
 3. Add the following auth rule to the sudo PAM stack before the password
-   prompt. Preserve required policy checks and additional factors before this
-   rule, as success ends the auth stack. Keep account and session rules intact.
+   prompt and alternative authenticators such as optional fingerprint login.
+   Preserve required policy checks and additional factors before this rule,
+   as success ends the auth stack. Keep account and session rules intact.
    Apply the same change to `sudo-i` if it has a separate stack.
 
 ```pam
@@ -55,9 +56,10 @@ For administrator-managed keys only, omit step 2 and the `allow_enrollment`
 argument. Verify the vault's `public_signing_key` from `factorseal status`
 and install its hex value on one line in `/etc/factorseal/sudo/<UID>.pub`.
 The key file and its parent directories must be root-owned and unwritable
-by group or other users. To revoke access, remove the managed key and any
-interactive key at `/var/lib/factorseal/sudo/<UID>.pub` and clear cached
-sudo credentials for the account.
+by group or other users. Allow the account to read its public key for Desktop
+to display managed status without the service. To revoke access, remove the
+managed key and any interactive key at `/var/lib/factorseal/sudo/<UID>.pub`
+and clear cached sudo credentials for the account.
 
 ## Microsoft Store
 

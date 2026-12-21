@@ -19,7 +19,7 @@ use crate::runtime::DesktopRuntime;
 const LISTENER_UNAVAILABLE: &str =
     "Sudo approvals are unavailable for this vault. Lock and unlock the vault to retry.";
 const SERVICE_UNAVAILABLE: &str =
-    "The FactorSeal sudo enrollment service isn’t running. Ask an administrator to enable it.";
+    "The FactorSeal sudo enrollment service isn’t running. Ask an administrator to check it.";
 const STATUS_FAILED: &str =
     "Couldn’t check sudo enrollment. Try again or ask an administrator to check the service.";
 
@@ -31,9 +31,18 @@ pub(super) struct Enrollment {
 }
 
 enum Status {
+    Disabled,
+    ManagedWithoutKey,
     Managed([u8; 32]),
     Enrolled([u8; 32]),
     Unenrolled,
+}
+
+fn service_missing(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<zbus::fdo::Error>(),
+        Some(zbus::fdo::Error::NameHasNoOwner(_))
+    )
 }
 
 impl Enrollment {
@@ -47,9 +56,10 @@ impl Enrollment {
             Err(error) => {
                 // A failed refresh must not offer enrollment based on a stale key.
                 self.status = None;
-                let message = match error.downcast_ref::<zbus::fdo::Error>() {
-                    Some(zbus::fdo::Error::NameHasNoOwner(_)) => SERVICE_UNAVAILABLE,
-                    _ => STATUS_FAILED,
+                let message = if service_missing(&error) {
+                    SERVICE_UNAVAILABLE
+                } else {
+                    STATUS_FAILED
                 };
                 self.error = Some(message.into());
             }
@@ -100,32 +110,43 @@ impl SettingsView {
         };
         let key = metadata.map(VaultMetadata::public_signing_key);
         let fingerprint = key.map(key_fingerprint);
-        if unlocked
-            && fingerprint
-                .as_ref()
-                .is_some_and(|pin| !sudo::listening(pin, cx))
-        {
-            return section.child(
-                div()
-                    .text_color(cx.theme().danger)
-                    .child(LISTENER_UNAVAILABLE),
-            );
-        }
-        let (label, active) = match status {
-            Status::Managed(pin) => {
-                let message = if fingerprint.as_ref() == Some(pin) {
-                    "Enabled by the system configuration."
-                } else {
-                    "The system configuration manages the sudo key for this account."
-                };
-                return section.child(Self::note(message, cx));
-            }
-            Status::Enrolled(pin) if fingerprint.as_ref() == Some(pin) => {
-                return section.child(Self::note("Enabled for this vault.", cx));
-            }
-            Status::Enrolled(_) => ("Replace sudo key", true),
-            Status::Unenrolled => ("Enable sudo approvals", false),
-        };
+        let (label, active) =
+            match status {
+                Status::Disabled => {
+                    return section.child(Self::note(
+                        "Sudo approvals are disabled by the system configuration.",
+                        cx,
+                    ));
+                }
+                Status::ManagedWithoutKey => return section.child(Self::note(
+                    "Sudo keys are managed by the system. No key is configured for this account.",
+                    cx,
+                )),
+                _ if unlocked
+                    && fingerprint
+                        .as_ref()
+                        .is_some_and(|pin| !sudo::listening(pin, cx)) =>
+                {
+                    return section.child(
+                        div()
+                            .text_color(cx.theme().danger)
+                            .child(LISTENER_UNAVAILABLE),
+                    );
+                }
+                Status::Managed(pin) => {
+                    let message = if fingerprint.as_ref() == Some(pin) {
+                        "Enabled by the system configuration."
+                    } else {
+                        "The system configuration manages the sudo key for this account."
+                    };
+                    return section.child(Self::note(message, cx));
+                }
+                Status::Enrolled(pin) if fingerprint.as_ref() == Some(pin) => {
+                    return section.child(Self::note("Enabled for this vault.", cx));
+                }
+                Status::Enrolled(_) => ("Replace sudo key", true),
+                Status::Unenrolled => ("Enable sudo approvals", false),
+            };
         if let Some(key) = key.filter(|_| unlocked) {
             let public_key = key.to_vec();
             section = section
@@ -183,6 +204,34 @@ impl SettingsView {
 }
 
 fn read_status() -> anyhow::Result<Status> {
+    // The launcher hint only affects presentation. PAM decides independently
+    // which keys are active, and the system service authorizes every change.
+    let mode = std::env::var("FACTORSEAL_SUDO_MODE").ok();
+    status_for_mode(
+        mode.as_deref(),
+        factorseal::sudo::managed_fingerprint,
+        interactive_status,
+    )
+}
+
+fn status_for_mode(
+    mode: Option<&str>,
+    managed: impl FnOnce() -> std::io::Result<Option<[u8; 32]>>,
+    interactive: impl FnOnce() -> anyhow::Result<Status>,
+) -> anyhow::Result<Status> {
+    match mode {
+        Some("disabled") => Ok(Status::Disabled),
+        Some("managed") => Ok(managed()?.map_or(Status::ManagedWithoutKey, Status::Managed)),
+        Some("interactive") => interactive(),
+        // Standalone installations may install only a readable managed key.
+        _ => match interactive() {
+            Err(error) if service_missing(&error) => managed()?.map(Status::Managed).ok_or(error),
+            result => result,
+        },
+    }
+}
+
+fn interactive_status() -> anyhow::Result<Status> {
     zbus::block_on(async {
         let bus = system_bus(Duration::from_secs(5)).await?;
         let proxy = enrollment_proxy(&bus).await?;
@@ -261,6 +310,36 @@ fn enrollment_error(error: zbus::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configured_modes_do_not_require_a_service_when_enrollment_is_off() {
+        let offline = || panic!("unexpected system bus query");
+        let key = [42; 32];
+        let status = status_for_mode(Some("managed"), || Ok(Some(key)), offline).unwrap();
+        assert!(matches!(status, Status::Managed(pin) if pin == key));
+        let status = status_for_mode(Some("managed"), || Ok(None), offline).unwrap();
+        assert!(matches!(status, Status::ManagedWithoutKey));
+        let status = status_for_mode(
+            Some("disabled"),
+            || panic!("unexpected key lookup"),
+            offline,
+        )
+        .unwrap();
+        assert!(matches!(status, Status::Disabled));
+    }
+
+    #[test]
+    fn standalone_managed_key_is_detected_but_service_outages_are_reported() {
+        let missing = || Err(zbus::fdo::Error::NameHasNoOwner(ENROLLMENT_BUS_NAME.into()).into());
+        let key = || Ok(Some([42; 32]));
+        assert!(matches!(
+            status_for_mode(None, key, missing),
+            Ok(Status::Managed(_))
+        ));
+        assert!(status_for_mode(Some("interactive"), key, missing).is_err());
+        assert!(status_for_mode(None, || Ok(None), missing).is_err());
+        assert!(status_for_mode(None, key, || Err(anyhow::anyhow!("timeout"))).is_err());
+    }
 
     #[test]
     fn missing_enrollment_service_is_distinct_from_an_unenrolled_account() {

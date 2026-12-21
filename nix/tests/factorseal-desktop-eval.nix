@@ -54,6 +54,23 @@ let
     (system.extendModules {
       modules = [ { security.pam.services.sudo.googleAuthenticator.enable = true; } ];
     }).config.security.pam.services.sudo.rules.auth;
+  fingerprintAuth =
+    (system.extendModules {
+      modules = [ { services.fprintd.enable = true; } ];
+    }).config.security.pam.services.sudo.rules.auth;
+  homedAuth =
+    (system.extendModules {
+      modules = [ { services.homed.enable = true; } ];
+    }).config.security.pam.services.sudo.rules.auth;
+  requiredAuth =
+    (system.extendModules {
+      modules = [
+        {
+          services.fprintd.enable = true;
+          security.pam.services.sudo.rules.auth.fprintd.control = lib.mkForce "required";
+        }
+      ];
+    }).config.security.pam.services.sudo.rules.auth;
   key = lib.concatStrings (lib.replicate 1952 "ab");
   enrollmentDisabled = {
     services.factorseal.sudo.enrollment.enable = false;
@@ -120,9 +137,12 @@ let
     && rule.control == "[success=done ignore=ignore default=die]"
     && rule.modulePath == "${package}/lib/security/pam_factorseal.so"
     && lib.hasInfix "/lib/security/pam_factorseal.so" stack.text;
-  configuredDesktop = lib.findFirst (
-    package: package.name == "factorseal-desktop-configured"
-  ) (throw "configured desktop missing from D-Bus packages") evaluated.services.dbus.packages;
+  configuredDesktop =
+    cfg:
+    lib.findFirst (
+      package: package.name == "factorseal-desktop-configured"
+    ) (throw "configured desktop missing from D-Bus packages") cfg.services.dbus.packages;
+  desktop = configuredDesktop evaluated;
   desktopUnit = evaluated.systemd.user.services."dev.factorseal.Desktop";
   enrollmentPolicy = lib.findFirst (
     package: package.name == "factorseal-sudo-enrollment-policy"
@@ -139,18 +159,17 @@ in
 assert !(builtins.hasAttr "factorseal" evaluated.systemd.user.services);
 assert !evaluated.services.gnome.gnome-keyring.enable;
 assert builtins.elem package evaluated.environment.systemPackages;
-assert builtins.elem configuredDesktop evaluated.environment.systemPackages;
+assert builtins.elem desktop evaluated.environment.systemPackages;
 assert
   evaluated.environment.variables.FACTORSEAL_DESKTOP_EXECUTABLE
-  == "${configuredDesktop}/bin/factorseal-desktop";
+  == "${desktop}/bin/factorseal-desktop";
 assert evaluated.environment.variables.FACTORSEAL_CLI_EXECUTABLE == "${package}/bin/factorseal";
 assert evaluated.environment.variables.FACTORSEAL_IDLE_SECONDS == "45";
 assert evaluated.environment.variables.FACTORSEAL_MAXIMUM_SECONDS == "900";
 assert !(builtins.hasAttr "xdg/autostart/dev.factorseal.Desktop.desktop" evaluated.environment.etc);
 assert desktopUnit.serviceConfig.Type == "dbus";
 assert desktopUnit.serviceConfig.BusName == "org.freedesktop.secrets";
-assert
-  desktopUnit.serviceConfig.ExecStart == "${configuredDesktop}/bin/factorseal-desktop --background";
+assert desktopUnit.serviceConfig.ExecStart == "${desktop}/bin/factorseal-desktop --background";
 assert builtins.elem "graphical-session.target" desktopUnit.wantedBy;
 assert !(lib.any (lib.hasPrefix "factorseal/sudo/") (builtins.attrNames evaluated.environment.etc));
 assert skipsEnrollment agent && skipsEnrollment noSudo && skipsEnrollment optedOut;
@@ -168,6 +187,10 @@ assert enrolled.security.sudo.configFile == evaluated.security.sudo.configFile;
 assert evaluated.services.factorseal.sudo.enrollment.enable;
 assert checkPam evaluated "sudo";
 assert earlyAuth.unix-early.enable && earlyAuth.factorseal.order < earlyAuth.unix-early.order;
+assert
+  fingerprintAuth.fprintd.enable && fingerprintAuth.factorseal.order < fingerprintAuth.fprintd.order;
+assert homedAuth.systemd_home.enable && homedAuth.factorseal.order < homedAuth.systemd_home.order;
+assert requiredAuth.fprintd.order < requiredAuth.factorseal.order;
 assert
   mfaAuth.google_authenticator.enable
   && mfaAuth.google_authenticator.order < mfaAuth.factorseal.order;
@@ -187,15 +210,17 @@ pkgs.runCommand "factorseal-desktop-module-evaluation" { } ''
   test -f ${packageCheck enrolled}
   grep -F 'pam_factorseal.so' ${rejectedPackage cliOnly}/testBuildFailure.log
   grep -F 'factorseal-sudo-enrollment' ${rejectedPackage withPam}/testBuildFailure.log
-  executable=${configuredDesktop}/bin/factorseal-desktop
+  executable=${desktop}/bin/factorseal-desktop
   # Start the actual D-Bus Exec command with no session environment.
-  activation=$(sed -n 's/^Exec=//p' ${configuredDesktop}/share/dbus-1/services/org.freedesktop.secrets.service)
+  activation=$(sed -n 's/^Exec=//p' ${desktop}/share/dbus-1/services/org.freedesktop.secrets.service)
   test "$activation" = "$executable --keyring-activation"
   env -i $activation > actual
-  printf '%s\n' '${package}/bin/factorseal' 45 900 --keyring-activation > expected
+  printf '%s\n' '${package}/bin/factorseal' 45 900 interactive --keyring-activation > expected
   diff -u expected actual
-  grep -Fx "Exec=$executable" ${configuredDesktop}/share/applications/dev.factorseal.Desktop.desktop
-  grep -Fx "SystemdService=dev.factorseal.Desktop.service" ${configuredDesktop}/share/dbus-1/services/org.freedesktop.secrets.service
+  env -i ${configuredDesktop enrolled}/bin/factorseal-desktop | grep -Fx managed
+  env -i ${configuredDesktop optedOut}/bin/factorseal-desktop | grep -Fx disabled
+  grep -Fx "Exec=$executable" ${desktop}/share/applications/dev.factorseal.Desktop.desktop
+  grep -Fx "SystemdService=dev.factorseal.Desktop.service" ${desktop}/share/dbus-1/services/org.freedesktop.secrets.service
   grep -F '<allow own="dev.factorseal.SudoEnrollment"/>' ${enrollmentPolicy}/share/dbus-1/system.d/dev.factorseal.SudoEnrollment.conf
   grep -F '<allow_active>auth_admin</allow_active>' ${enrollmentPolicy}/share/polkit-1/actions/dev.factorseal.sudo.policy
   touch "$out"

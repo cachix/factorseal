@@ -54,6 +54,13 @@ default when sudo or sudo-rs is enabled. Each account keeps its usual sudo
 authentication until it enrolls. Sudoers still controls which commands you
 can run and how long sudo caches authentication.
 
+For enrolled accounts the module places FactorSeal before built-in alternatives
+such as fingerprint and systemd-homed authentication when those rules are
+`sufficient`. Required factors and custom policy checks keep their place.
+If a required check needs a password, or an earlier rule authenticates before
+that check, the existing prompts still apply. For example, enabling Google
+Authenticator for sudo can prompt for a password and OTP before Desktop.
+
 Keep an independent administrator session available while testing. Once
 enrolled, a sealed vault, a stopped Desktop, a denial or a timeout blocks
 fresh sudo authentication, even with the correct account password.
@@ -64,7 +71,7 @@ fresh sudo authentication, even with the correct account password.
 3. Run `sudo -k id -u`. Check the command in Desktop and choose **Approve**.
    The terminal should print `0` without asking for your password.
 
-If Settings cannot check enrollment, verify that
+If interactive enrollment is enabled and Settings cannot check it, verify that
 `factorseal-sudo-enrollment.service` is running and choose **Try again**.
 This only refreshes the status. It never enrolls or replaces a key.
 
@@ -83,6 +90,11 @@ to the hex `public_signing_key` from `factorseal status` for UID 1000. This
 setting takes precedence over interactive enrollment. When removing a managed
 key, also remove any previous interactive key for that UID to prevent it from
 taking effect again.
+
+With interactive enrollment disabled, Settings shows the managed key status
+or reports that approvals are disabled. The enrollment service is unnecessary
+in either case. Restart Desktop after changing the enrollment mode so it picks
+up the new launcher settings.
 
 ## Without Desktop
 

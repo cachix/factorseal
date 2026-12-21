@@ -14,7 +14,6 @@ use sha2::{Digest as _, Sha256};
 pub mod enrollment_service;
 #[cfg(feature = "pam-module")]
 mod pam;
-#[cfg(any(feature = "pam-module", feature = "enrollment-service"))]
 mod pins;
 
 pub const APPROVAL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -22,7 +21,10 @@ pub const ENROLLMENT_BUS_NAME: &str = "dev.factorseal.SudoEnrollment";
 pub const ENROLLMENT_OBJECT_PATH: &str = "/dev/factorseal/SudoEnrollment";
 pub const PUBLIC_KEY_BYTES: usize = 1952;
 pub const SIGNATURE_BYTES: usize = 3309;
-const MAX_INVOCATION_BYTES: usize = 2048;
+const MAX_INVOCATION_BYTES: usize = 32 * 1024;
+// A short, closed reply can only signal failure. Success always requires a
+// complete, verified signature, including when its prefix matches this tag.
+const BUSY: &[u8] = b"factorseal/sudo-busy/v1";
 const DOMAIN: &[u8] = b"factorseal/sudo-approval/v1\0";
 const ENROLLMENT_DOMAIN: &[u8] = b"factorseal/sudo-enrollment/v1\0";
 
@@ -136,6 +138,13 @@ pub fn current_uid() -> u32 {
     nix::unistd::getuid().as_raw()
 }
 
+/// Desktop can display administrator-managed enrollment even on systems
+/// without the interactive service. PAM always performs its own lookup.
+pub fn managed_fingerprint() -> io::Result<Option<[u8; 32]>> {
+    pins::read(std::path::Path::new(pins::DECLARATIVE_DIR), current_uid())
+        .map(|key| key.map(|bytes| key_fingerprint(&bytes)))
+}
+
 /// Accept framed requests only from a root process. A regular user can open an
 /// abstract socket, but cannot make Desktop display or sign their frames.
 pub fn read_pam_request(stream: &UnixStream) -> io::Result<Request> {
@@ -165,6 +174,11 @@ pub fn send_signature(mut stream: UnixStream, signature: &[u8]) -> io::Result<()
     }
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
     stream.write_all(signature)
+}
+
+pub fn send_busy(mut stream: UnixStream) -> io::Result<()> {
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    stream.write_all(BUSY)
 }
 
 fn peer_uid(stream: &UnixStream) -> io::Result<u32> {

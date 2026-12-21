@@ -1064,6 +1064,7 @@ dependencies = [
 name = "factorseal-sudo"
 version = "0.1.0"
 dependencies = [
+ "hex",
  "nix",
  "pkg-config",
  "serde",

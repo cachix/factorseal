@@ -53,20 +53,31 @@ def enroll(key, *, listen=True):
     return listener
 
 
-def approve(listener, key, *, login=False, replace=False):
+def request(client):
+    client.settimeout(10)
+    domain = b"factorseal/sudo-approval/v1\0"
+    header = client.recv(len(domain) + 4 + 32 + 2, socket.MSG_WAITALL)
+    assert header.startswith(domain + uid)
+    size = int.from_bytes(header[-2:], "big")
+    invocation = client.recv(size, socket.MSG_WAITALL)
+    assert len(invocation) == size
+    return header, invocation
+
+
+def approve(listener, key, *, login=False, replace=False, long_arg=None):
     args = sudo("-i") if login else sudo()
+    if long_arg:
+        args = ["sudo", "-k", "-S", "echo", long_arg]
     with subprocess.Popen(
         args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
     ) as command:
         with listener.accept()[0] as client:
-            client.settimeout(10)
-            domain = b"factorseal/sudo-approval/v1\0"
-            header = client.recv(len(domain) + 4 + 32 + 2, socket.MSG_WAITALL)
-            assert header.startswith(domain + uid)
-            size = int.from_bytes(header[-2:], "big")
-            invocation = client.recv(size, socket.MSG_WAITALL)
-            assert b'"id" "-u"' in invocation
-            assert (b'"-i"' in invocation) == login
+            header, invocation = request(client)
+            if long_arg:
+                assert invocation == f'sudo "-k" "-S" "echo" "{long_arg}"'.encode()
+            else:
+                assert b'"id" "-u"' in invocation
+                assert (b'"-i"' in invocation) == login
             if replace:
                 enroll(key.with_name("replacement")).close()
             client.sendall(sign(key, header + invocation))
@@ -75,7 +86,31 @@ def approve(listener, key, *, login=False, replace=False):
         if replace:
             assert command.returncode != 0, "accepted an approval from the replaced key"
         else:
-            assert command.returncode == 0 and output.strip() == b"0", (output, error)
+            expected = long_arg.encode() if long_arg else b"0"
+            assert command.returncode == 0 and output.strip() == expected, (output, error)
+
+
+def decline_edit(listener):
+    args = ["sudoedit", "-k", "-S", "/etc/hosts"]
+    with subprocess.Popen(
+        args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    ) as command:
+        with listener.accept()[0] as client:
+            _, invocation = request(client)
+            assert invocation == b'sudoedit "-k" "-S" "/etc/hosts"', invocation
+        command.communicate(timeout=10)
+        assert command.returncode != 0
+
+
+def busy(listener):
+    with subprocess.Popen(
+        sudo(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    ) as command:
+        with listener.accept()[0] as client:
+            request(client)
+            client.sendall(b"factorseal/sudo-busy/v1")
+        _, error = command.communicate(timeout=10)
+        assert command.returncode != 0 and b"another sudo request" in error, error
 
 
 with tempfile.TemporaryDirectory() as work:
@@ -90,9 +125,16 @@ with tempfile.TemporaryDirectory() as work:
     assert subprocess.check_output(sudo(), input=b"vm-password\n").strip() == b"0"
     with enroll(key) as listener:
         approve(listener, key)
-        if sudo_rs:
-            # sudo-rs uses a distinct sudo-i PAM service for login shells.
-            approve(listener, key, login=True)
+        # sudo-rs uses a distinct sudo-i PAM service for login shells.
+        approve(listener, key, login=True)
+        decline_edit(listener)
+        busy(listener)
+        approve(listener, key, long_arg="a" * 2100)
+        oversized = subprocess.run(
+            ["sudo", "-k", "-S", "echo", "x" * 33000],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
+        )
+        assert oversized.returncode != 0 and b"Shorten" in oversized.stderr, oversized.stderr
         approve(listener, key, replace=True)
     # Once enrolled, an unavailable listener must never fall back to a password.
     assert subprocess.run(sudo(), input=b"vm-password\n", timeout=15).returncode != 0
