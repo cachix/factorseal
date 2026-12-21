@@ -241,7 +241,10 @@ fn watch_shutdown(watched: &std::sync::Weak<WorkerStatus>) {
 }
 
 pub(super) enum Command {
-    #[cfg(all(feature = "personal-sync", target_os = "linux"))]
+    #[cfg(all(
+        feature = "personal-sync",
+        any(target_os = "linux", target_os = "macos")
+    ))]
     SignSudoRequest {
         payload: Vec<u8>,
         response: mpsc::Sender<VaultResult<Vec<u8>>>,
@@ -444,7 +447,10 @@ fn execute_command(
     status: &WorkerStatus,
 ) -> bool {
     match command {
-        #[cfg(all(feature = "personal-sync", target_os = "linux"))]
+        #[cfg(all(
+            feature = "personal-sync",
+            any(target_os = "linux", target_os = "macos")
+        ))]
         Command::SignSudoRequest { payload, response } => {
             use crate::vault::signature::SigningProvider as _;
             let result = worker

@@ -7,16 +7,24 @@ use nix::libc::{O_NOFOLLOW, O_NONBLOCK};
 
 use crate::{PUBLIC_KEY_BYTES, invalid_data};
 
+#[cfg(target_os = "linux")]
 pub(super) const DECLARATIVE_DIR: &str = "/etc/factorseal/sudo";
-#[cfg(any(feature = "pam-module", feature = "enrollment-service"))]
+#[cfg(target_os = "macos")]
+pub(super) const DECLARATIVE_DIR: &str = "/private/etc/factorseal/sudo";
+#[cfg(all(
+    target_os = "linux",
+    any(feature = "pam-module", feature = "enrollment-service")
+))]
 pub(super) const ENROLLMENT_DIR: &str = "/var/lib/factorseal/sudo";
+#[cfg(target_os = "macos")]
+pub(super) const ENROLLMENT_DIR: &str = "/private/etc/factorseal/enrolled";
 pub(super) type PublicKey = [u8; PUBLIC_KEY_BYTES];
 
 fn key_path(dir: &Path, uid: u32) -> std::path::PathBuf {
     dir.join(format!("{uid}.pub"))
 }
 
-fn check_directory(dir: &Path) -> io::Result<bool> {
+pub(super) fn check_directory(dir: &Path) -> io::Result<bool> {
     // Only root can change any component of the path between this check and
     // the open. Reject symlinks even if their targets happen to be safe.
     let ancestors: Vec<_> = dir.ancestors().collect();
@@ -72,6 +80,12 @@ pub(super) fn write(dir: &Path, uid: u32, key: &PublicKey) -> io::Result<()> {
         ));
     }
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        file.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o644))?;
+    }
     writeln!(file, "{}", hex::encode(key))?;
     file.as_file().sync_all()?;
     file.persist(key_path(dir, uid))?;

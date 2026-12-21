@@ -25,7 +25,7 @@ mod qr_codes;
 mod secret_service;
 mod section_pages;
 mod shortcuts;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) mod sudo;
 #[cfg(feature = "apple-credential-exchange")]
 mod system_transfer;
@@ -4464,7 +4464,7 @@ fn apply_desktop_snapshot(snapshot: &Snapshot, cx: &mut App) {
     sync_secret_service(snapshot, cx);
     #[cfg(any(target_os = "linux", target_family = "wasm"))]
     access::update(snapshot, cx);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     sudo::update(snapshot, cx);
     if matches!(snapshot, Snapshot::Unsealed { .. }) {
         crate::timing::finish_unlock("ui_updated", "ok");
@@ -4950,7 +4950,7 @@ pub(crate) fn setup(
         refresh_generation: 0,
     });
     sync_secret_service(&initial, cx);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     sudo::setup(&initial, cx);
     if !(background && cfg!(target_family = "wasm")) {
         let handle = open_desktop_window(

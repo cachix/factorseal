@@ -76,7 +76,10 @@ pub struct VaultService {
 #[cfg(feature = "vault-store")]
 impl VaultService {
     /// Called only by the key owner's inherited Desktop pipe after local consent.
-    #[cfg(all(feature = "personal-sync", target_os = "linux"))]
+    #[cfg(all(
+        feature = "personal-sync",
+        any(target_os = "linux", target_os = "macos")
+    ))]
     pub(crate) fn sign_sudo_request(&self, uid: u32, payload: Vec<u8>) -> VaultResult<Vec<u8>> {
         if uid == 0 || uid != crate::sudo::current_uid() {
             return Err(VaultError::Protocol("sudo account mismatch".into()));

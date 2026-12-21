@@ -3,7 +3,7 @@
 | Command | Builds |
 | --- | --- |
 | `build-unix.sh linux` | Tarball with binaries, systemd units, the sudo PAM module and enrollment policies |
-| `build-unix.sh macos` | The app, signed when `FACTORSEAL_MACOS_DEVELOPMENT_TEAM` is set, and an unsigned `.pkg` |
+| `build-unix.sh macos` | App, sudo PAM module and enrollment helper, signed when `FACTORSEAL_MACOS_DEVELOPMENT_TEAM` is set, and an unsigned `.pkg` |
 | `build-windows.ps1` | ZIP, signed with `-SigningCertificateThumbprint` and `-TimestampUrl` |
 | `build-windows-msix.ps1` | MSIX for the Microsoft Store |
 
@@ -48,7 +48,7 @@ Keep an independent administrator session available while changing PAM.
 auth [success=done ignore=ignore default=die] /usr/local/lib/security/pam_factorseal.so allow_enrollment
 ```
 
-Follow the [Desktop enrollment steps](../docs/usage.md#approve-sudo-on-linux).
+Follow the [Desktop enrollment steps](../docs/usage.md#approve-sudo).
 Accounts without a key continue through the existing PAM stack. Enrolled
 accounts require approval from the unlocked vault for fresh authentication.
 
@@ -60,6 +60,44 @@ by group or other users. Allow the account to read its public key for Desktop
 to display managed status without the service. To revoke access, remove the
 managed key and any interactive key at `/var/lib/factorseal/sudo/<UID>.pub`
 and clear cached sudo credentials for the account.
+
+## macOS sudo approvals
+
+Install the `.pkg` built for Apple Silicon with a development team. It places
+`pam_factorseal.so` and `enroll` in the root-owned directory
+`/Library/PrivilegedHelperTools/dev.factorseal.sudo/`. Installation leaves PAM
+unchanged. Keep an independent administrator session available while testing.
+
+On the standard [Apple sudo stack](https://github.com/apple-oss-distributions/sudo/blob/main/pam.d/sudo),
+[enrollment in Desktop](../docs/usage.md#approve-sudo) asks macOS for
+administrator authorization. Check the account ID and fingerprint. The
+one-time helper verifies that the requesting Desktop owns the key and has
+an active approval listener. It creates a missing `/etc/pam.d/sudo_local`
+and saves the public key in `/etc/factorseal/enrolled/<UID>.pub`. A managed
+key at `/etc/factorseal/sudo/<UID>.pub` takes precedence. Use root-owned
+directories and files with modes 0755 and 0644 respectively.
+
+FactorSeal leaves existing files in `/etc/pam.d` alone. If `sudo_local`
+already enables Touch ID, an administrator can put the following two rules
+before the first authentication rule there. Review the policy first. A
+successful approval skips later authentication rules, so do not use this
+setup where those checks are mandatory. Desktop declines enrollment if the
+authentication rules in `/etc/pam.d/sudo` differ from Apple's defaults.
+
+```text
+auth       requisite      /Library/PrivilegedHelperTools/dev.factorseal.sudo/pam_factorseal.so verify
+auth       sufficient     /Library/PrivilegedHelperTools/dev.factorseal.sudo/pam_factorseal.so complete
+```
+
+The first rule stops authentication on denial or failure for an enrolled
+account. The second consumes a successful approval once. Both rules defer
+to the existing configuration for accounts without a key.
+
+To revoke access, remove the account's interactive and managed keys from
+the independent administrator session, then run `sudo -K` as that user.
+Before uninstalling the system components, remove both FactorSeal rules
+from `sudo_local`, preserving any other entries. Verify ordinary authentication
+in a fresh terminal before closing the administrator session.
 
 ## Microsoft Store
 

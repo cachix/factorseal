@@ -172,7 +172,7 @@ fn read_request(socket: UnixStream) -> std::io::Result<(UnixStream, Request)> {
 
 fn show(request: &Request, cx: &mut App) -> Option<channel::Receiver<bool>> {
     let (respond, receive) = channel::bounded(1);
-    let layered = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let layered = cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some();
     let options = |layered, cx: &App| {
         super::approval_window::options(
             layered,

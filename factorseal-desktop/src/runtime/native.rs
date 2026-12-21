@@ -695,7 +695,7 @@ impl DesktopRuntime {
         *manager = Some(Arc::clone(&created));
         Ok(created)
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(crate) fn sign_sudo_approval(
         &self,
         request: factorseal::sudo::Request,
@@ -705,7 +705,7 @@ impl DesktopRuntime {
         ))
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(crate) fn sign_sudo_enrollment(
         &self,
         request: factorseal::sudo::EnrollmentRequest,
@@ -715,7 +715,7 @@ impl DesktopRuntime {
         ))
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn sign_sudo_request(
         &self,
         command: &factorseal::desktop_worker::sync::Command,

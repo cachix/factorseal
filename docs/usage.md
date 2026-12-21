@@ -40,17 +40,27 @@ FactorSeal also works as a [SecretSpec](https://secretspec.dev) provider,
 `factorseal://default`. On Linux, Desktop is the system keyring and can keep
 your [Wi-Fi passwords](network-manager.md).
 
-## Approve sudo on Linux
+## Approve sudo
 
 On [NixOS](nixos.md#sudo-approvals), Desktop mode includes sudo enrollment.
 On other distributions, ask an administrator to [install the PAM module and
 enrollment service](../packaging/README.md#linux-sudo-approvals).
 
+On Apple Silicon Macs with macOS 14 or later, install the FactorSeal
+`.pkg`. The app alone lacks the system components. If you already use Touch
+ID for sudo or have a custom PAM setup, ask an administrator to review the
+[macOS installation notes](../packaging/README.md#macos-sudo-approvals).
+
 Unlock the vault and choose **Settings → Security → Enable sudo approvals**.
 Compare the fingerprint in Settings with the administrator prompt before
 authenticating. After enrollment, check each sudo request in Desktop and
 choose **Approve** or **Deny**. The account password cannot override a denial
-or a locked vault. Only enroll on a desktop session you trust.
+or a locked vault. Only enroll on a desktop session you trust. Keep another
+way to administer the machine in case you lose access to the vault.
+
+Run `sudo -k id -u` to test a fresh prompt. Approval should print `0`.
+Normal sudo caching still applies, so subsequent commands may run without
+prompting until the cached authorization expires.
 
 Desktop shows `sudoedit` for file edits invoked through that command. It
 handles one sudo prompt at a time. If another terminal reports that Desktop

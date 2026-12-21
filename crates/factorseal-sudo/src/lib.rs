@@ -1,17 +1,24 @@
-//! Local sudo approval between Linux PAM and FactorSeal Desktop.
-#![cfg(target_os = "linux")]
+//! Local sudo approval between PAM and FactorSeal Desktop.
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use std::io::{self, Read, Write};
-use std::os::linux::net::SocketAddrExt as _;
-use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+use std::os::unix::net::{UnixListener, UnixStream};
+#[cfg(target_os = "linux")]
+use std::os::{linux::net::SocketAddrExt as _, unix::net::SocketAddr};
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
 use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-#[cfg(feature = "enrollment-service")]
+#[cfg(all(feature = "enrollment-service", target_os = "linux"))]
 pub mod enrollment_service;
+#[cfg(target_os = "macos")]
+pub mod macos;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "macos/policy.rs"]
+mod macos_policy;
 #[cfg(feature = "pam-module")]
 mod pam;
 mod pins;
@@ -127,6 +134,9 @@ pub fn display_fingerprint(fingerprint: &[u8; 32]) -> String {
 }
 
 pub fn listen(public_key: &[u8]) -> io::Result<UnixListener> {
+    #[cfg(target_os = "macos")]
+    return macos::listen(public_key);
+    #[cfg(target_os = "linux")]
     UnixListener::bind_addr(&SocketAddr::from_abstract_name(socket_name(
         current_uid(),
         public_key,
@@ -145,8 +155,7 @@ pub fn managed_fingerprint() -> io::Result<Option<[u8; 32]>> {
         .map(|key| key.map(|bytes| key_fingerprint(&bytes)))
 }
 
-/// Accept framed requests only from a root process. A regular user can open an
-/// abstract socket, but cannot make Desktop display or sign their frames.
+/// Accept framed requests only from a root process.
 pub fn read_pam_request(stream: &UnixStream) -> io::Result<Request> {
     if peer_uid(stream)? != 0 {
         return Err(io::Error::new(
@@ -182,9 +191,13 @@ pub fn send_busy(mut stream: UnixStream) -> io::Result<()> {
 }
 
 fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
+    #[cfg(target_os = "macos")]
+    return Ok(nix::unistd::getpeereid(stream)?.0.as_raw());
+    #[cfg(target_os = "linux")]
     Ok(getsockopt(stream, PeerCredentials)?.uid())
 }
 
+#[cfg(target_os = "linux")]
 fn socket_name(uid: u32, public_key: &[u8]) -> Vec<u8> {
     let mut name = format!("factorseal-sudo-v1/{uid}/").into_bytes();
     name.extend(key_fingerprint(public_key));
@@ -200,24 +213,29 @@ fn connect_desktop(uid: u32, key: &pins::PublicKey) -> io::Result<UnixStream> {
         AddressFamily, SockFlag, SockType, UnixAddr, connect, socket, sockopt::SocketError,
     };
 
+    #[cfg(target_os = "linux")]
     let address = UnixAddr::new_abstract(&socket_name(uid, key))?;
-    let fd = socket(
-        AddressFamily::Unix,
-        SockType::Stream,
-        SockFlag::SOCK_NONBLOCK | SockFlag::SOCK_CLOEXEC,
-        None,
-    )?;
-    match connect(fd.as_raw_fd(), &address) {
+    #[cfg(target_os = "macos")]
+    let address = UnixAddr::new(&macos::socket_path(uid, key))?;
+    #[cfg(target_os = "linux")]
+    let flags = SockFlag::SOCK_NONBLOCK | SockFlag::SOCK_CLOEXEC;
+    #[cfg(target_os = "macos")]
+    let flags = SockFlag::empty();
+    let stream = UnixStream::from(socket(AddressFamily::Unix, SockType::Stream, flags, None)?);
+    #[cfg(target_os = "macos")]
+    stream.set_nonblocking(true)?;
+    match connect(stream.as_raw_fd(), &address) {
         Ok(()) => {}
         Err(nix::errno::Errno::EINPROGRESS) => {
-            let mut pending = [PollFd::new(fd.as_fd(), PollFlags::POLLOUT)];
-            if poll(&mut pending, 1000_u16)? == 0 || getsockopt(&fd, SocketError)? != 0 {
+            let mut pending = [PollFd::new(stream.as_fd(), PollFlags::POLLOUT)];
+            if poll(&mut pending, 1000_u16)? == 0
+                || nix::sys::socket::getsockopt(&stream, SocketError)? != 0
+            {
                 return Err(io::Error::other("could not reach FactorSeal Desktop"));
             }
         }
         Err(error) => return Err(error.into()),
     }
-    let stream = UnixStream::from(fd);
     if peer_uid(&stream)? != uid {
         return Err(io::Error::other(
             "sudo approval peer belongs to another account",

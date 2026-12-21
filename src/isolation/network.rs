@@ -994,7 +994,7 @@ mod tests {
         .unwrap();
         assert_eq!(reopened.view().endpoint, endpoint);
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn network_cannot_use_pairing_approval_for_sudo() {
         let mut permit = Permit::for_action(&Action::Approve([3; 32]));

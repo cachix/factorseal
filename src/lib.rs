@@ -22,7 +22,10 @@ pub mod diagnostics;
 #[cfg(any(feature = "key-protection", feature = "vault-store"))]
 mod error;
 pub mod security;
-#[cfg(all(feature = "personal-sync", target_os = "linux"))]
+#[cfg(all(
+    feature = "personal-sync",
+    any(target_os = "linux", target_os = "macos")
+))]
 pub use factorseal_sudo as sudo;
 
 #[cfg(feature = "fuzzing")]

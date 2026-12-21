@@ -21,7 +21,7 @@ use crate::{
     settings::DesktopSettings,
 };
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod sudo;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -204,7 +204,7 @@ pub(crate) struct SettingsView {
     recording: Option<Recording>,
     export_busy: bool,
     export_complete: bool,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     sudo: sudo::Enrollment,
     _subscriptions: Vec<Subscription>,
 }
@@ -305,7 +305,7 @@ impl SettingsView {
             recording: None,
             export_busy: false,
             export_complete: false,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             sudo: sudo::Enrollment::default(),
             _subscriptions: subscriptions,
         }
@@ -321,7 +321,7 @@ impl SettingsView {
 
     pub(crate) fn set_section(&mut self, section: Section, cx: &mut Context<Self>) {
         self.section = section;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if section == Section::Security {
             self.load_sudo_enrollment(cx);
         }

@@ -105,6 +105,31 @@ else
     /usr/bin/ditto "$stage/DerivedData/Build/Products/$configuration/Factorseal.app" "$app"
     mkdir -p "$stage/$archive/Library/LaunchAgents"
     cp packaging/macos/dev.factorseal.plist "$stage/$archive/Library/LaunchAgents/"
+
+    # sudo runs as root. Keep its module and enrollment executable outside
+    # the application bundle, in a root-owned location installed by pkgbuild.
+    sudo_dir="$stage/$archive/Library/PrivilegedHelperTools/dev.factorseal.sudo"
+    mkdir -p "$sudo_dir"
+    (
+        export MACOSX_DEPLOYMENT_TARGET=14.0
+        export CARGO_TARGET_DIR="$PWD/target/xcode/desktop"
+        cargo build --locked --target aarch64-apple-darwin --profile "$build_profile" \
+            -p factorseal-sudo --features pam-module,enrollment-service
+        binaries="$CARGO_TARGET_DIR/aarch64-apple-darwin/$profile_dir"
+        install -m 0755 "$binaries/libfactorseal_sudo.dylib" "$sudo_dir/pam_factorseal.so"
+        /usr/bin/install_name_tool -id /Library/PrivilegedHelperTools/dev.factorseal.sudo/pam_factorseal.so \
+            "$sudo_dir/pam_factorseal.so"
+        install -m 0755 "$binaries/factorseal-sudo-enrollment" "$sudo_dir/enroll"
+    )
+    identity=-
+    if [ -n "$development_team" ]; then
+        /usr/bin/codesign -d --extract-certificates="$stage/signer" "$app"
+        identity=$(/usr/bin/shasum -a 1 "$stage/signer0" | cut -d' ' -f1)
+    fi
+    for component in pam_factorseal.so enroll; do
+        /usr/bin/codesign --force --sign "$identity" --options runtime \
+            --identifier "dev.factorseal.sudo.$component" "$sudo_dir/$component"
+    done
     if [ -z "$development_team" ]; then
         echo "Created $app for build tests only."
         echo "This app cannot use Factorseal's protected macOS Keychain storage or pass physical acceptance."
@@ -120,11 +145,11 @@ echo "$output_dir/$archive-acceptance.sh"
 
 if [ "$platform" = macos ]; then
     package_root="$stage/package-root"
-    mkdir -p "$package_root/Applications" "$package_root/Library/LaunchAgents"
+    mkdir -p "$package_root/Applications"
     /usr/bin/ditto \
         "$stage/$archive/Factorseal.app" \
         "$package_root/Applications/Factorseal.app"
-    cp packaging/macos/dev.factorseal.plist "$package_root/Library/LaunchAgents/"
+    /usr/bin/ditto "$stage/$archive/Library" "$package_root/Library"
     pkgbuild \
         --root "$package_root" \
         --identifier dev.factorseal \

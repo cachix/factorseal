@@ -149,7 +149,10 @@ fn service(now: u64, policy: UnsealLeasePolicy) -> (tempfile::TempDir, VaultServ
     (directory, VaultService::new(store, now, policy).unwrap())
 }
 
-#[cfg(all(feature = "personal-sync", target_os = "linux"))]
+#[cfg(all(
+    feature = "personal-sync",
+    any(target_os = "linux", target_os = "macos")
+))]
 #[test]
 fn sudo_signatures_are_bound_to_their_purpose_and_require_a_live_vault() {
     use crate::desktop_worker::sync::{Command, Reply};

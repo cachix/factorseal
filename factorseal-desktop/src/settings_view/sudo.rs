@@ -1,13 +1,18 @@
 use std::sync::Arc;
+#[cfg(target_os = "linux")]
 use std::time::Duration;
 
 use factorseal::VaultMetadata;
+#[cfg(target_os = "macos")]
+use factorseal::sudo::macos::Status;
+#[cfg(target_os = "linux")]
 use factorseal::sudo::{
     ENROLLMENT_BUS_NAME, ENROLLMENT_OBJECT_PATH, EnrollmentRequest, current_uid,
-    display_fingerprint, key_fingerprint,
 };
+use factorseal::sudo::{display_fingerprint, key_fingerprint};
 use gpui::{Context, Div, div, prelude::*};
 use gpui_component::{ActiveTheme as _, Disableable as _, StyledExt as _, h_flex, v_flex};
+#[cfg(target_os = "linux")]
 use zbus::{Connection, Proxy, connection, fdo::DBusProxy};
 
 use super::SettingsView;
@@ -18,8 +23,10 @@ use crate::runtime::DesktopRuntime;
 
 const LISTENER_UNAVAILABLE: &str =
     "Sudo approvals are unavailable for this vault. Lock and unlock the vault to retry.";
+#[cfg(target_os = "linux")]
 const SERVICE_UNAVAILABLE: &str =
     "The FactorSeal sudo enrollment service isn’t running. Ask an administrator to check it.";
+#[cfg(target_os = "linux")]
 const STATUS_FAILED: &str =
     "Couldn’t check sudo enrollment. Try again or ask an administrator to check the service.";
 
@@ -30,6 +37,7 @@ pub(super) struct Enrollment {
     error: Option<String>,
 }
 
+#[cfg(target_os = "linux")]
 enum Status {
     Disabled,
     ManagedWithoutKey,
@@ -38,6 +46,7 @@ enum Status {
     Unenrolled,
 }
 
+#[cfg(target_os = "linux")]
 fn service_missing(error: &anyhow::Error) -> bool {
     matches!(
         error.downcast_ref::<zbus::fdo::Error>(),
@@ -56,12 +65,15 @@ impl Enrollment {
             Err(error) => {
                 // A failed refresh must not offer enrollment based on a stale key.
                 self.status = None;
+                #[cfg(target_os = "linux")]
                 let message = if service_missing(&error) {
-                    SERVICE_UNAVAILABLE
+                    SERVICE_UNAVAILABLE.to_owned()
                 } else {
-                    STATUS_FAILED
+                    STATUS_FAILED.to_owned()
                 };
-                self.error = Some(message.into());
+                #[cfg(target_os = "macos")]
+                let message = format!("Could not check the macOS sudo configuration. {error}");
+                self.error = Some(message);
             }
         }
     }
@@ -112,12 +124,22 @@ impl SettingsView {
         let fingerprint = key.map(key_fingerprint);
         let (label, active) =
             match status {
+                #[cfg(target_os = "macos")]
+                Status::MissingPackage => return section.child(Self::note(
+                    "Install the FactorSeal macOS package to enable sudo approvals.", cx,
+                )),
+                #[cfg(target_os = "macos")]
+                Status::CustomPolicy => return section.child(Self::note(
+                    "The system has a custom sudo policy. Ask an administrator to review /etc/pam.d/sudo_local.", cx,
+                )),
+                #[cfg(target_os = "linux")]
                 Status::Disabled => {
                     return section.child(Self::note(
                         "Sudo approvals are disabled by the system configuration.",
                         cx,
                     ));
                 }
+                #[cfg(target_os = "linux")]
                 Status::ManagedWithoutKey => return section.child(Self::note(
                     "Sudo keys are managed by the system. No key is configured for this account.",
                     cx,
@@ -203,6 +225,7 @@ impl SettingsView {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn read_status() -> anyhow::Result<Status> {
     // The launcher hint only affects presentation. PAM decides independently
     // which keys are active, and the system service authorizes every change.
@@ -214,6 +237,7 @@ fn read_status() -> anyhow::Result<Status> {
     )
 }
 
+#[cfg(target_os = "linux")]
 fn status_for_mode(
     mode: Option<&str>,
     managed: impl FnOnce() -> std::io::Result<Option<[u8; 32]>>,
@@ -231,6 +255,7 @@ fn status_for_mode(
     }
 }
 
+#[cfg(target_os = "linux")]
 fn interactive_status() -> anyhow::Result<Status> {
     zbus::block_on(async {
         let bus = system_bus(Duration::from_secs(5)).await?;
@@ -244,6 +269,7 @@ fn interactive_status() -> anyhow::Result<Status> {
     })
 }
 
+#[cfg(target_os = "linux")]
 fn enroll(runtime: &DesktopRuntime, public_key: &[u8]) -> Result<[u8; 32], String> {
     zbus::block_on(async {
         let bus = system_bus(Duration::from_secs(125))
@@ -273,6 +299,7 @@ fn enroll(runtime: &DesktopRuntime, public_key: &[u8]) -> Result<[u8; 32], Strin
     })
 }
 
+#[cfg(target_os = "linux")]
 async fn system_bus(timeout: Duration) -> zbus::Result<Connection> {
     connection::Builder::system()
         .method_timeout(timeout)
@@ -280,6 +307,7 @@ async fn system_bus(timeout: Duration) -> zbus::Result<Connection> {
         .await
 }
 
+#[cfg(target_os = "linux")]
 async fn enrollment_proxy(bus: &Connection) -> anyhow::Result<Proxy<'_>> {
     let daemon = DBusProxy::new(bus).await?;
     let name = zbus::names::BusName::try_from(ENROLLMENT_BUS_NAME)?;
@@ -300,6 +328,7 @@ async fn enrollment_proxy(bus: &Connection) -> anyhow::Result<Proxy<'_>> {
     .await?)
 }
 
+#[cfg(target_os = "linux")]
 fn enrollment_error(error: zbus::Error) -> String {
     if let zbus::Error::MethodError(_, Some(message), _) = error {
         return message;
@@ -307,7 +336,17 @@ fn enrollment_error(error: zbus::Error) -> String {
     error.to_string()
 }
 
-#[cfg(test)]
+#[cfg(target_os = "macos")]
+fn read_status() -> anyhow::Result<Status> {
+    Ok(factorseal::sudo::macos::status()?)
+}
+
+#[cfg(target_os = "macos")]
+fn enroll(runtime: &DesktopRuntime, public_key: &[u8]) -> Result<[u8; 32], String> {
+    factorseal::sudo::macos::enroll(public_key, |request| runtime.sign_sudo_enrollment(request))
+}
+
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

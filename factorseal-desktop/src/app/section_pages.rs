@@ -320,7 +320,7 @@ impl DesktopView {
                 .into_any_element();
                 self.settings.update(cx, |settings, cx| {
                     let content = settings.content(browsers, protection, cx);
-                    #[cfg(target_os = "linux")]
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
                     let content = if row == SectionRow::Settings(Section::Security) {
                         let unlocked =
                             matches!(self.snapshot, Snapshot::Unsealed { owned: true, .. });

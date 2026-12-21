@@ -40,6 +40,24 @@ with the default sudo retry policy. Building the PAM module outside
 devenv needs the Linux-PAM development library (`libpam0g-dev` on Debian
 and Ubuntu).
 
+### Test sudo on macOS
+
+Use an Apple Silicon test Mac with macOS 14 or later, a team-signed build,
+and an independent administrator session for [recovery](../packaging/README.md#macos-sudo-approvals).
+CI checks the package and OpenPAM entry points without changing host policy.
+
+1. Install the package and confirm normal sudo still works. Cancel enrollment
+   in Desktop and verify that no key or PAM rule was written.
+2. Enroll from the unlocked vault, comparing the account and fingerprint in
+   the system prompt. Run `sudo -k id -u`, check the command, and approve.
+   Expect `0`. Repeat with a denial, a timeout and a locked vault. Each
+   must fail without falling back to a password or Touch ID.
+3. Check that `sudoedit` is labeled correctly and that a second, unenrolled
+   account still uses its existing authentication. Verify that changing the
+   enrolled key during a pending approval invalidates the old request.
+4. Revoke enrollment and verify ordinary authentication. With an existing
+   custom `sudo_local`, check that enrollment preserves the file.
+
 ## Linux desktop dependencies
 
 Desktop uses the XDG FileChooser portal through GPUI. Install a portal backend

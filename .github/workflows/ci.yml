@@ -142,6 +142,7 @@ jobs:
         run: brew install imagemagick
       - name: Test macOS package build
         run: |
+          osacompile -o "$RUNNER_TEMP/enroll.scpt" crates/factorseal-sudo/src/macos/enroll.applescript
           plutil -lint packaging/macos/Info.plist packaging/macos/dev.factorseal.plist packaging/macos/FactorsealRuntime.entitlements packaging/macos/FactorsealBuildTest.entitlements
           packaging/build-unix.sh macos
 
@@ -154,7 +155,22 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$app/Contents/Info.plist")" = false
           "$app/Contents/MacOS/factorseal-desktop" --help
           pkg=$(find dist -name 'factorseal-*-macos-*.pkg' -print -quit)
-          pkgutil --payload-files "$pkg" | grep 'Applications/Factorseal.app/Contents/MacOS/factorseal-desktop$'
+          sudo_dir=Library/PrivilegedHelperTools/dev.factorseal.sudo
+          pkgutil --payload-files "$pkg" | sed 's|^\./||' > "$RUNNER_TEMP/installed-paths"
+          grep -Fx 'Applications/Factorseal.app/Contents/MacOS/factorseal-desktop' "$RUNNER_TEMP/installed-paths"
+          for component in pam_factorseal.so enroll; do
+            grep -Fx "$sudo_dir/$component" "$RUNNER_TEMP/installed-paths"
+            codesign --verify --strict "$(dirname "$app")/$sudo_dir/$component"
+          done
+          if grep -E '(^|/)pam.d/sudo(_local)?$' "$RUNNER_TEMP/installed-paths"; then
+            echo "Installing FactorSeal must not change PAM policy" >&2
+            exit 1
+          fi
+          python3 - "$(dirname "$app")/$sudo_dir/pam_factorseal.so" <<'PY'
+          import ctypes, sys
+          module = ctypes.CDLL(sys.argv[1])
+          assert module.pam_sm_authenticate and module.pam_sm_setcred
+          PY
           codesign --verify --deep --strict "$app"
           codesign -dvv "$app" 2>&1 | grep '^Signature=adhoc$'
           test ! -e "$app/Contents/embedded.provisionprofile"
