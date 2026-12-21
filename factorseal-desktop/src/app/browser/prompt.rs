@@ -168,6 +168,7 @@ fn open(request: &Prompt, snapshot: &Snapshot, cx: &mut App) {
 }
 
 impl BrowserView {
+    #[cfg(not(target_family = "wasm"))]
     fn verify_passkey(&mut self, index: Option<usize>, allow_p384: bool, cx: &mut Context<Self>) {
         let Some(group) = self.group.clone() else {
             return;
@@ -275,6 +276,7 @@ impl Render for BrowserView {
         let saving = self.request.save_username.is_some();
         let one_time = self.request.one_time;
         let passkey = self.request.passkey.clone();
+        #[cfg(not(target_family = "wasm"))]
         let verifying = unsealed && self.request.state == "verifying_passkey";
         let passkey_review = unsealed && reviewing && passkey.is_some();
         let confirms = pairing || revoking || saving || one_time;
@@ -373,6 +375,7 @@ impl Render for BrowserView {
                 ));
             }
         }
+        #[cfg(not(target_family = "wasm"))]
         if passkey_review && let Some(passkey) = &passkey {
             for (index, account) in passkey.accounts.iter().enumerate() {
                 requests = requests.child(
@@ -442,6 +445,65 @@ impl Render for BrowserView {
                 _ => "Saving browser authorization…",
             }
         };
+        let actions = h_flex().justify_end().gap_2().child(
+            button("deny-browser")
+                .ghost()
+                .label("Deny")
+                .on_click(cx.listener(|view, _, _, cx| {
+                    let session = view.request.session.clone();
+                    let generation = view.request.generation;
+                    cx.defer(move |cx| deny(&session, generation, cx));
+                })),
+        );
+        #[cfg(not(target_family = "wasm"))]
+        let actions = actions
+            .when(
+                passkey.is_some()
+                    && !verifying
+                    && matches!(
+                        self.request.state.as_str(),
+                        "awaiting_unseal" | "matching" | "awaiting_approval"
+                    ),
+                |element| {
+                    element.child(
+                        button("passkey-native")
+                            .ghost()
+                            .label("Use another provider")
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                let session = view.request.session.clone();
+                                let generation = view.request.generation;
+                                cx.defer(move |cx| {
+                                    let ended = cx.global::<BrowserGlobal>().hub.lock().is_ok_and(
+                                        |mut hub| hub.use_native_passkey(&session, generation),
+                                    );
+                                    if ended {
+                                        close(cx);
+                                    }
+                                });
+                            })),
+                    )
+                },
+            )
+            .when_some(
+                passkey
+                    .as_ref()
+                    .filter(|passkey| passkey_review && passkey.registration_account.is_some()),
+                |element, passkey| {
+                    let allow_p384 = passkey.p384_required;
+                    element.child(
+                        button("create-passkey")
+                            .primary()
+                            .label(if allow_p384 {
+                                "Create P-384 passkey"
+                            } else {
+                                "Create passkey"
+                            })
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.verify_passkey(None, allow_p384, cx);
+                            })),
+                    )
+                },
+            );
         let request = v_flex()
             .size_full()
             .track_focus(&self.focus)
@@ -522,116 +584,51 @@ impl Render for BrowserView {
                             )
                         },
                     )
-                    .child(
-                        h_flex()
-                            .justify_end()
-                            .gap_2()
-                            .child(button("deny-browser").ghost().label("Deny").on_click(
-                                cx.listener(|view, _, _, cx| {
-                                    let session = view.request.session.clone();
-                                    let generation = view.request.generation;
-                                    cx.defer(move |cx| deny(&session, generation, cx));
-                                }),
-                            ))
-                            .when(
-                                passkey.is_some()
-                                    && !verifying
-                                    && matches!(
-                                        self.request.state.as_str(),
-                                        "awaiting_unseal" | "matching" | "awaiting_approval"
-                                    ),
-                                |element| {
-                                    element.child(
-                                        button("passkey-native")
-                                            .ghost()
-                                            .label("Use another provider")
-                                            .on_click(cx.listener(|view, _, _, cx| {
-                                                let session = view.request.session.clone();
-                                                let generation = view.request.generation;
-                                                cx.defer(move |cx| {
-                                                    let ended = cx
-                                                        .global::<BrowserGlobal>()
-                                                        .hub
-                                                        .lock()
-                                                        .is_ok_and(|mut hub| {
-                                                            hub.use_native_passkey(
-                                                                &session, generation,
-                                                            )
-                                                        });
-                                                    if ended {
-                                                        close(cx);
-                                                    }
-                                                });
-                                            })),
-                                    )
-                                },
-                            )
-                            .when_some(
-                                passkey.as_ref().filter(|passkey| {
-                                    passkey_review && passkey.registration_account.is_some()
-                                }),
-                                |element, passkey| {
-                                    let allow_p384 = passkey.p384_required;
-                                    element.child(
-                                        button("create-passkey")
-                                            .primary()
-                                            .label(if allow_p384 {
-                                                "Create P-384 passkey"
-                                            } else {
-                                                "Create passkey"
-                                            })
-                                            .on_click(cx.listener(move |view, _, _, cx| {
-                                                view.verify_passkey(None, allow_p384, cx);
-                                            })),
-                                    )
-                                },
-                            )
-                            .when(!unsealed || confirms, |element| {
-                                element.child(
-                                    button("approve-browser")
-                                        .primary()
-                                        .disabled(
-                                            unlocking
-                                                || (unsealed && !reviewing)
-                                                || !matches!(
-                                                    self.snapshot,
-                                                    Snapshot::Sealed { .. }
-                                                        | Snapshot::Unsealed { owned: true, .. }
-                                                ),
-                                        )
-                                        .label(if unlocking {
-                                            "Unsealing…"
-                                        } else if !unsealed {
-                                            if pairing {
-                                                "Unseal & Pair"
-                                            } else {
-                                                "Unseal to continue"
-                                            }
-                                        } else if !reviewing {
-                                            "Saving…"
-                                        } else if revoking {
-                                            "Disconnect profile"
-                                        } else if saving {
-                                            if self.request.candidates.is_empty() {
-                                                "Save login"
-                                            } else {
-                                                "Save as new login"
-                                            }
-                                        } else if one_time {
-                                            "Save as new login"
-                                        } else {
-                                            "Pair browser"
-                                        })
-                                        .on_click(cx.listener(|view, _, _, cx| {
-                                            if matches!(view.snapshot, Snapshot::Sealed { .. }) {
-                                                view.unlock(cx);
-                                            } else {
-                                                view.approve(None, cx);
-                                            }
-                                        })),
+                    .child(actions.when(!unsealed || confirms, |element| {
+                        element.child(
+                            button("approve-browser")
+                                .primary()
+                                .disabled(
+                                    unlocking
+                                        || (unsealed && !reviewing)
+                                        || !matches!(
+                                            self.snapshot,
+                                            Snapshot::Sealed { .. }
+                                                | Snapshot::Unsealed { owned: true, .. }
+                                        ),
                                 )
-                            }),
-                    ),
+                                .label(if unlocking {
+                                    "Unsealing…"
+                                } else if !unsealed {
+                                    if pairing {
+                                        "Unseal & Pair"
+                                    } else {
+                                        "Unseal to continue"
+                                    }
+                                } else if !reviewing {
+                                    "Saving…"
+                                } else if revoking {
+                                    "Disconnect profile"
+                                } else if saving {
+                                    if self.request.candidates.is_empty() {
+                                        "Save login"
+                                    } else {
+                                        "Save as new login"
+                                    }
+                                } else if one_time {
+                                    "Save as new login"
+                                } else {
+                                    "Pair browser"
+                                })
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    if matches!(view.snapshot, Snapshot::Sealed { .. }) {
+                                        view.unlock(cx);
+                                    } else {
+                                        view.approve(None, cx);
+                                    }
+                                })),
+                        )
+                    })),
             );
         crate::motion::enter("browser-request", request)
     }

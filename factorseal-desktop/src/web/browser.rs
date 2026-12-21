@@ -16,8 +16,17 @@ struct Candidate {
     one_time: bool,
 }
 
+// The shared prompt renders these labels. The web demo only issues fill requests.
+#[derive(Clone, Debug)]
+struct PasskeyPrompt {
+    rp_id: String,
+    registration_account: Option<String>,
+    p384_required: bool,
+}
+
 #[derive(Clone, Debug)]
 struct Prompt {
+    passkey: Option<PasskeyPrompt>,
     session: String,
     generation: u64,
     site: String,
@@ -74,6 +83,7 @@ impl Hub {
         self.generation += 1;
         self.released = None;
         self.prompt = Some(Prompt {
+            passkey: None,
             session: "browser-demo".into(),
             generation: self.generation,
             site,

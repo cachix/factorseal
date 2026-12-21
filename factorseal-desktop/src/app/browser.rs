@@ -2,8 +2,9 @@
 use super::*;
 use factorseal::browser::discovery::Browser;
 use factorseal::browser::{
-    OneTimePassword, WorkerAction,
+    OneTimePassword, WorkerAction, WorkerReply,
     desktop::{Hub, Prompt},
+    passkey::PasskeyCredential,
 };
 use std::sync::Mutex;
 mod prompt;
@@ -143,7 +144,6 @@ pub(super) fn setup(root: &std::path::Path, runtime: Arc<DesktopRuntime>, cx: &m
             }
             for work in work {
                 let result = runtime.browser_request(work.action.clone());
-                use factorseal::browser::{WorkerReply, passkey::PasskeyCredential};
                 if matches!(
                     (&work.action, &result),
                     (

@@ -1,5 +1,9 @@
 use super::*;
+use p384::ecdsa::{Signature, VerifyingKey, signature::Verifier as _};
+use p384::pkcs8::DecodePublicKey as _;
 use sha2::{Digest as _, Sha256};
+
+use crate::vault::passkey::{Algorithm, Registration, RegistrationUser, VerifiedRequest};
 
 #[cfg(all(target_os = "linux", feature = "transfer"))]
 mod chromium;
@@ -38,40 +42,18 @@ fn physical_tpm_passkey_sync_transfers_only_active_keys() {
     });
 }
 
-fn round_trip_passkey_keys(device: impl Fn() -> Device) {
-    use p384::ecdsa::{Signature, VerifyingKey, signature::Verifier as _};
-    use p384::pkcs8::DecodePublicKey as _;
+fn request(origin: &str, rp: &str, challenge: &[u8]) -> VerifiedRequest {
+    VerifiedRequest::after_user_verification(origin, rp, challenge).unwrap()
+}
 
-    use crate::vault::passkey::{Algorithm, RegistrationUser, VerifiedRequest};
-
-    use crate::vault::{
-        CallerIdentity, CallerPlatform, GrantPermission, VaultAction, VaultMutation, VaultRequest,
-        VaultResponseBody, WireSecretAddress,
-    };
-
-    let a = device();
-    let b = device();
-    let mut login = PersonalSecret::login(
-        "Example".into(),
-        "https://example.test",
-        "alice@example.test",
-    );
-    login.set_password("existing password");
-    a.put(&login);
-    let membership = pair(&a, &b);
-    let mut competing_edit = b.read(&login.id).unwrap().unwrap();
-    competing_edit.title = "Offline title".into();
-    b.put(&competing_edit);
-    let request = |origin, rp, challenge| {
-        VerifiedRequest::after_user_verification(origin, rp, challenge).unwrap()
-    };
-    let registration = a
+fn register(device: &Device, origin: &str, rp: &str, challenge: u8, handle: u8) -> Registration {
+    device
         .store
         .register_passkey(
-            request("https://example.test", "example.test", &[1; 32]),
+            request(origin, rp, &[challenge; 32]),
             Algorithm::Es384,
             RegistrationUser {
-                handle: vec![42],
+                handle: vec![handle],
                 account: Some("alice@example.test".into()),
                 exclude: vec![],
             },
@@ -79,14 +61,10 @@ fn round_trip_passkey_keys(device: impl Fn() -> Device) {
             10,
         )
         .unwrap()
-        .unwrap();
-    let old_packet = a
-        .service()
-        .prepare_personal_sync_publication()
         .unwrap()
-        .unwrap();
-    send(&a, &b, &membership);
+}
 
+fn resolve_conflict(b: &Device, login: &PersonalSecret, registration: &Registration) {
     assert!(matches!(
         b.store.passkey_accounts("example.test".into(), None),
         Err(VaultError::Conflict)
@@ -148,44 +126,15 @@ fn round_trip_passkey_keys(device: impl Fn() -> Device) {
     ));
     received.sections[0].fields[2].value = "https://different.test".into();
     b.put(&received);
-    send(&b, &a, &membership);
+}
 
-    let assert_for = |device: &Device, origin, rp| {
-        device
-            .store
-            .assert_passkey(request(origin, rp, &[2; 32]), registration.credential_id)
+fn remove(b: &Device, login: &PersonalSecret, registration: &Registration) {
+    use crate::vault::{
+        CallerIdentity, CallerPlatform, GrantPermission, VaultAction, VaultMutation, VaultRequest,
+        VaultResponseBody, WireSecretAddress,
     };
-    for device in [&a, &b] {
-        let assertion = assert_for(device, "https://example.test", "example.test").unwrap();
-        assert_eq!(assertion.user_handle, [42]);
-        let mut signed = assertion.authenticator_data.to_vec();
-        signed.extend_from_slice(&Sha256::digest(assertion.client_data_json));
-        VerifyingKey::from_public_key_der(&registration.public_key)
-            .unwrap()
-            .verify(&signed, &Signature::from_der(&assertion.signature).unwrap())
-            .unwrap();
-        assert!(matches!(
-            assert_for(device, "https://different.test", "different.test"),
-            Err(VaultError::AuthorizationRequired)
-        ));
-    }
 
-    let active = a
-        .store
-        .register_passkey(
-            request("https://different.test", "different.test", &[4; 32]),
-            Algorithm::Es384,
-            RegistrationUser {
-                handle: vec![43],
-                account: Some("alice@example.test".into()),
-                exclude: vec![],
-            },
-            Provenance::Redacted,
-            10,
-        )
-        .unwrap()
-        .unwrap();
-    send(&a, &b, &membership);
+    let resolution = b.service();
     let manager = CallerIdentity::new(
         CallerPlatform::Linux,
         "uid:1000",
@@ -226,6 +175,58 @@ fn round_trip_passkey_keys(device: impl Fn() -> Device) {
         matches!(result, Ok(VaultResponseBody::Mutated)),
         "{result:?}"
     );
+}
+
+fn round_trip_passkey_keys(device: impl Fn() -> Device) {
+    let a = device();
+    let b = device();
+    let mut login = PersonalSecret::login(
+        "Example".into(),
+        "https://example.test",
+        "alice@example.test",
+    );
+    login.set_password("existing password");
+    a.put(&login);
+    let membership = pair(&a, &b);
+    let mut competing_edit = b.read(&login.id).unwrap().unwrap();
+    competing_edit.title = "Offline title".into();
+    b.put(&competing_edit);
+
+    let registration = register(&a, "https://example.test", "example.test", 1, 42);
+    let old_packet = a
+        .service()
+        .prepare_personal_sync_publication()
+        .unwrap()
+        .unwrap();
+    send(&a, &b, &membership);
+
+    resolve_conflict(&b, &login, &registration);
+    send(&b, &a, &membership);
+
+    let assert_for = |device: &Device, origin, rp| {
+        device
+            .store
+            .assert_passkey(request(origin, rp, &[2; 32]), registration.credential_id)
+    };
+    for device in [&a, &b] {
+        let assertion = assert_for(device, "https://example.test", "example.test").unwrap();
+        assert_eq!(assertion.user_handle, [42]);
+        let mut signed = assertion.authenticator_data.to_vec();
+        signed.extend_from_slice(&Sha256::digest(assertion.client_data_json));
+        VerifyingKey::from_public_key_der(&registration.public_key)
+            .unwrap()
+            .verify(&signed, &Signature::from_der(&assertion.signature).unwrap())
+            .unwrap();
+        assert!(matches!(
+            assert_for(device, "https://different.test", "different.test"),
+            Err(VaultError::AuthorizationRequired)
+        ));
+    }
+
+    let active = register(&a, "https://different.test", "different.test", 4, 43);
+    send(&a, &b, &membership);
+
+    remove(&b, &login, &registration);
     send(&b, &a, &membership);
     let edited = a.read(&login.id).unwrap().unwrap();
     assert!(edited.passkey_sites().eq(["different.test"]));
