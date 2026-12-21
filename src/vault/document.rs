@@ -87,6 +87,12 @@ pub(crate) enum DocumentOperation {
     Delete {
         address: SecretAddress,
     },
+    #[cfg(feature = "browser")]
+    RemovePasskey {
+        address: SecretAddress,
+        rp_id: String,
+        credential_id: [u8; 32],
+    },
 }
 
 /// Who a mutation is for and when it happens, as recorded in history.
@@ -454,6 +460,15 @@ impl SecretDocument {
                         changed |=
                             document.delete_uncommitted(address, HistoryOperation::Delete)?;
                     }
+                    #[cfg(feature = "browser")]
+                    DocumentOperation::RemovePasskey {
+                        address,
+                        rp_id,
+                        credential_id,
+                    } => {
+                        document.remove_passkey(address, rp_id, credential_id, context)?;
+                        changed = true;
+                    }
                 }
             }
             if !changed {
@@ -491,6 +506,10 @@ impl SecretDocument {
         context: &MutationContext<'_>,
     ) -> VaultResult<()> {
         self.ensure_personal_unconflicted(address)?;
+        if self.is_personal() {
+            let value = self.merge_personal_edit(address, value)?;
+            return self.put_value_uncommitted(address, &value, evict_at, context, true);
+        }
         self.put_value_uncommitted(address, value, evict_at, context, true)
     }
 

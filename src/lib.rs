@@ -36,6 +36,12 @@ pub mod keyring;
 #[doc(hidden)]
 pub mod isolation;
 
+#[cfg(any(
+    feature = "personal",
+    all(feature = "key-protection", feature = "vault-client")
+))]
+mod passkey_validation;
+
 #[cfg(feature = "personal")]
 pub mod personal;
 

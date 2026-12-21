@@ -237,9 +237,15 @@ impl StoreWorker {
                 )?;
                 let mut replica = document.sync_replica(&item_id)?;
                 let heads = replica.heads();
-                let update = replica.update()?;
+                let mut update = replica.update()?;
+                update.passkey_keys = replicas.active_passkey_keys(&item_id, &replica)?;
                 let packet = identity.seal_update(&update, membership)?;
                 state.prepared = Some(PreparedPublication {
+                    passkeys: update
+                        .passkey_keys
+                        .iter()
+                        .map(|key| key.commitment(&item_id))
+                        .collect(),
                     item_id,
                     heads,
                     packet: packet.as_bytes().to_vec(),
@@ -254,7 +260,14 @@ impl StoreWorker {
                         "unexpected personal publication receipt".into(),
                     ));
                 }
-                if document.sync_replica(&prepared.item_id)?.heads() == prepared.heads {
+                let mut replica = document.sync_replica(&prepared.item_id)?;
+                if replica.heads() == prepared.heads
+                    && replicas
+                        .active_passkey_keys(&prepared.item_id, &replica)?
+                        .iter()
+                        .map(|key| key.commitment(&prepared.item_id))
+                        .eq(prepared.passkeys.iter().copied())
+                {
                     replicas.pending.remove(&prepared.item_id);
                 }
                 state.prepared = None;

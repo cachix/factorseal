@@ -49,6 +49,21 @@ it. There is no history-pruning or cryptographic-erasure claim. A future bounded
 rebootstrap/checkpoint protocol must account for offline peers and stale changes
 before any such pruning can be implemented.
 
+### Website passkeys
+
+The Website Login retains credential metadata and a commitment to each key
+in its Automerge history. Private keys live alongside the current replica in
+the encrypted vault. For an unconflicted login, the encrypted update includes
+an optional `passkey_keys` array of active keys. Packets without keys keep
+their existing encoding. Older clients reject updates with the new field,
+so update all peers before using passkeys.
+
+The receiver checks each key against the login ID and credential commitment
+before merging. It keeps only keys referenced by a surviving value. Conflicts
+prevent use and publication of keys until resolution. A removed key can still
+exist in earlier ciphertext, another device or a backup. Revoke the credential
+at the website to invalidate those copies.
+
 ## Keys, membership and packet encryption
 
 Reader identities use independent ML-KEM-768 and ML-DSA-65 seeds, root-wrapped
@@ -107,7 +122,8 @@ bytes plus their item ID and Automerge heads in that same local document before
 returning them to the host. The host writes and synchronizes the ciphertext spool
 before confirming possession to the worker. Only a matching prepared packet ID
 is accepted. The pending marker clears only if the item's current Automerge
-heads still equal the prepared heads. An intervening edit remains pending.
+heads and active key commitments match the prepared values. An intervening
+edit or a newly restored key remains pending.
 Retries reuse the identical prepared bytes across restart; crashes before or
 after spool publication cannot lose a newer edit.
 
