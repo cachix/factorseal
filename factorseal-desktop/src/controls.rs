@@ -91,8 +91,12 @@ pub(crate) trait ClickStyle:
     StatefulInteractiveElement + Styled + FluentBuilder + Sized
 {
     fn fill_control(self, selected: bool, cx: &App) -> Self {
+        self.fill_control_with_hover(selected, cx.theme().secondary_hover, cx)
+    }
+
+    fn fill_control_with_hover(self, selected: bool, hover: Hsla, cx: &App) -> Self {
         let theme = cx.theme();
-        let (hover, active) = (theme.secondary_hover, theme.secondary_active);
+        let active = theme.secondary_active;
         let (ring, inner) = (theme.ring, theme.primary_foreground);
         self.cursor_pointer()
             .opacity(1.)

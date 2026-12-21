@@ -284,6 +284,19 @@ impl UnsealedVault {
         ))
     }
 
+    /// Sign a single WebAuthn consent after unsealing with a configured group.
+    #[cfg(feature = "browser")]
+    pub fn sign_passkey_approval(
+        &self,
+        approval: &crate::browser::passkey::PasskeyApproval,
+    ) -> VaultResult<Vec<u8>> {
+        use super::signature::SigningProvider as _;
+        let signer = self
+            .secrets
+            .signer(self.public.installation_id(), self.public.device_vault_id())?;
+        signer.sign(&approval.signing_payload()?)
+    }
+
     #[allow(dead_code)]
     pub(crate) fn into_parts(self) -> (VaultMetadata, InstallationSecrets, bool) {
         (self.public, self.secrets, self.initialize_store)

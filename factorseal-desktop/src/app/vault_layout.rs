@@ -67,10 +67,7 @@ impl DesktopView {
             .px_2()
             .py_2()
             .rounded_lg()
-            .fill_control(selected, cx)
-            .when(!selected, |row| {
-                row.hover(|style| style.bg(theme.list_hover))
-            })
+            .fill_control_with_hover(selected, theme.list_hover, cx)
             .tab_stop(false)
             .when(selected, |row| {
                 let fill = if crate::appearance::current(cx).theme

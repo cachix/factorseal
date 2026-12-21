@@ -148,3 +148,46 @@ fn a_change_whose_checksum_does_not_match_its_hash_is_rejected() {
     corrupted[0][4] ^= 0x01;
     assert!(PersonalUpdate::new(item.id.clone(), corrupted).is_err());
 }
+
+#[cfg(feature = "personal-sync")]
+#[test]
+fn sync_accepts_only_keys_bound_to_the_current_login_and_excludes_them_from_history() {
+    use crate::personal::passkey::{Passkey, PasskeyKey};
+    let mut login =
+        PersonalSecret::new(crate::personal::PersonalSecretKind::Login, "Example".into());
+    let mut record = (-48_i32).to_be_bytes().to_vec();
+    record.extend([42; 33]);
+    let key = PasskeyKey {
+        rp_id: "example.test".into(),
+        credential_id: [7; 32],
+        record,
+    };
+    login.passkeys.push(Passkey {
+        rp_id: key.rp_id.clone(),
+        credential_id: key.credential_id,
+        account: None,
+        commitment: key.commitment(&login.id),
+    });
+    let mut replica = PersonalReplica::new(&login.id, b"a").unwrap();
+    replica.set(Some(&login), None).unwrap();
+    let mut packet = replica.update().unwrap();
+    let original = serde_json::to_vec(&packet).unwrap();
+    assert!(
+        serde_json::to_value(&packet)
+            .unwrap()
+            .get("passkey_keys")
+            .is_none()
+    );
+    packet.passkey_keys.push(key.clone());
+    packet.validate().unwrap();
+    assert_eq!(&packet.replica().unwrap().save().unwrap()[..], original);
+    packet.passkey_keys[0].record[4] ^= 1;
+    assert!(packet.validate().is_err());
+    packet.passkey_keys[0] = key.clone();
+    packet.passkey_keys.push(key.clone());
+    assert!(packet.validate().is_err());
+    replica.set(None, None).unwrap();
+    let mut deletion = replica.update().unwrap();
+    deletion.passkey_keys.push(key);
+    assert!(deletion.validate().is_err());
+}

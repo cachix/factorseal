@@ -22,7 +22,18 @@ exclude = ["fuzz"]
 [features]
 fuzzing = ["vault-store", "key-protection", "vault-client", "transfer", "personal-sync", "dep:secret-service-protocol", "hardwareseal/fuzzing"]
 default = ["vault", "cli", "hardware", "secretspec-provider", "personal-sync-network", "browser"]
-browser = ["vault", "dep:ed25519-dalek"]
+browser = [
+    "vault",
+    "dep:aws-lc-rs",
+    "dep:coset",
+    "dep:ed25519-dalek",
+    "dep:passkey-client",
+    "dep:passkey-crypto",
+    "dep:passkey-types",
+    "dep:pollster",
+    "dep:public-suffix",
+    "dep:sec1",
+]
 vault-client = ["dep:interprocess", "dep:nix", "dep:nt-token"]
 vault-store = [
     "personal",
@@ -131,6 +142,14 @@ anyhow = { version = "1.0", optional = true }
 async-trait = { version = "0.1.89", optional = true }
 # Validate bundle counter encoding and lengths before expansion; upstream PR #1540.
 automerge = { git = "https://github.com/domenkozar/automerge.git", rev = "78cf972a705661b572f7427ff404600e05331b5e", version = "0.11.0", optional = true }
+aws-lc-rs = { version = "1.18.1", default-features = false, features = ["non-fips"], optional = true }
+coset = { version = "0.4.2", optional = true }
+passkey-client = { version = "0.6.1", default-features = false, optional = true }
+passkey-crypto = { version = "0.1.2", default-features = false, features = ["aws-lc-rs"], optional = true }
+passkey-types = { version = "0.6.1", default-features = false, optional = true }
+pollster = { version = "0.4", optional = true }
+public-suffix = { version = "0.2.0", optional = true }
+sec1 = { version = "0.8.1", default-features = false, features = ["der"], optional = true }
 base64 = "0.22.1"
 bip39 = { version = "2.2", features = ["zeroize"], optional = true }
 ciborium = { version = "0.2.2", optional = true }
@@ -189,6 +208,7 @@ libc = "0.2"
 web-time = "1.1"
 
 [dev-dependencies]
+p384 = { version = "0.14.0", default-features = false, features = ["alloc", "ecdsa", "pkcs8"] }
 # Exercise rejection of classical recipients with Age's legacy test types.
 age = { version = "0.13.0", default-features = false, features = ["legacy"] }
 qrcode = { version = "0.14.1", default-features = false }

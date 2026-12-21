@@ -3772,7 +3772,7 @@ impl DesktopView {
         let description = match (is_backup, is_import) {
             (true, true) => "Restore saved vault items from a FactorSeal backup.",
             (true, false) => {
-                "Save an encrypted backup of your Personal secrets, project secrets, and system-keyring items."
+                "Save an encrypted backup of your Personal secrets, website passkeys, project secrets, and system-keyring items."
             }
             (false, true) => {
                 "Choose an export from your password manager. You can review every item before anything is saved."

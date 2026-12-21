@@ -11,7 +11,6 @@ struct BrowserGlobal {
     hub: Arc<Mutex<Hub>>,
     cache: std::path::PathBuf,
     registration_error: Arc<Mutex<bool>>,
-    saved: Arc<std::sync::atomic::AtomicBool>,
     installed: Arc<Mutex<Vec<(Browser, bool)>>>,
 }
 impl Global for BrowserGlobal {}
@@ -21,7 +20,6 @@ pub(super) fn setup(root: &std::path::Path, runtime: Arc<DesktopRuntime>, cx: &m
     prompt::setup(cx);
     let hub = Hub::shared();
     let registration_error = Arc::new(Mutex::new(false));
-    let saved = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let cache = root.join("browser-pairings.json");
     let profiles = root.join("browser-profiles.json");
     let installed = Arc::new(Mutex::new(Vec::new()));
@@ -49,7 +47,6 @@ pub(super) fn setup(root: &std::path::Path, runtime: Arc<DesktopRuntime>, cx: &m
         hub: Arc::clone(&hub),
         cache: cache.clone(),
         registration_error: Arc::clone(&registration_error),
-        saved: Arc::clone(&saved),
         installed: Arc::clone(&installed),
     });
     let registration_root = root.to_path_buf();
@@ -143,13 +140,6 @@ pub(super) fn setup(root: &std::path::Path, runtime: Arc<DesktopRuntime>, cx: &m
             }
             for work in work {
                 let result = runtime.browser_request(work.action.clone());
-                if matches!(
-                    work.action,
-                    WorkerAction::Save { .. } | WorkerAction::SaveOneTime { .. }
-                ) && matches!(result, Ok(factorseal::browser::WorkerReply::Done))
-                {
-                    saved.store(true, std::sync::atomic::Ordering::Release);
-                }
                 if let Ok(mut h) = worker_hub.lock() {
                     h.complete(&work, result);
                     if matches!(
@@ -171,13 +161,6 @@ pub(super) fn setup(root: &std::path::Path, runtime: Arc<DesktopRuntime>, cx: &m
                 .timer(std::time::Duration::from_millis(200))
                 .await;
             cx.update(|cx| {
-                if cx
-                    .global::<BrowserGlobal>()
-                    .saved
-                    .swap(false, std::sync::atomic::Ordering::AcqRel)
-                {
-                    refresh_desktop_snapshot(Arc::clone(&cx.global::<RuntimeGlobal>().0), cx);
-                }
                 let unsealed = matches!(
                     &cx.global::<DesktopWindow>().snapshot,
                     Snapshot::Unsealed { owned: true, .. }

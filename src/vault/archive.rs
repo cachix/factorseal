@@ -5,10 +5,12 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use super::passkey_backup::PasskeyBackup;
 use super::{VaultEntryMetadata, VaultError, VaultResult, WireSecret};
 
 const FORMAT: &str = "factorseal-vault-archive";
 const VERSION: u16 = 2;
+const PASSKEY_VERSION: u16 = 3;
 const SALT_BYTES: usize = 16;
 const MAX_ARCHIVE_FILE_BYTES: usize = 256 * 1024 * 1024;
 // Base64 and the JSON envelope add roughly one third. Keeping the decrypted
@@ -47,6 +49,8 @@ pub struct VaultArchive {
     version: u16,
     pub created_at: u64,
     pub entries: Vec<VaultArchiveEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) passkeys: Option<PasskeyBackup>,
 }
 
 impl VaultArchive {
@@ -67,19 +71,33 @@ impl VaultArchive {
             version: VERSION,
             created_at,
             entries,
+            passkeys: None,
         }
     }
 
     pub(crate) fn validate(&self) -> VaultResult<()> {
-        if self.format != FORMAT || self.version != VERSION {
+        if self.format != FORMAT
+            || !matches!(
+                (self.version, &self.passkeys),
+                (VERSION, None) | (PASSKEY_VERSION, Some(_))
+            )
+        {
             return Err(VaultError::InvalidData(
                 "unsupported FactorSeal archive format or version".to_owned(),
             ));
         }
-        if self.entries.len() > MAX_ARCHIVE_ENTRIES {
+        if self.entries.len().saturating_add(
+            self.passkeys
+                .as_ref()
+                .map_or(0, |backup| backup.entries.len()),
+        ) > MAX_ARCHIVE_ENTRIES
+        {
             return Err(VaultError::InvalidData(
                 "FactorSeal archive contains too many entries".to_owned(),
             ));
+        }
+        if let Some(backup) = &self.passkeys {
+            backup.validate()?;
         }
         for entry in &self.entries {
             entry.metadata.validate_transfer()?;
@@ -221,6 +239,11 @@ pub fn decrypt_vault_archive(bytes: &[u8], passphrase: &[u8]) -> VaultResult<Vau
     let plaintext = crate::security::LockedBytes::from_zeroizing(plaintext)?;
     let mut archive: VaultArchive = serde_json::from_slice(&plaintext)
         .map_err(|error| VaultError::InvalidData(format!("invalid archive contents: {error}")))?;
+    if archive.version != envelope.header.version {
+        return Err(VaultError::InvalidData(
+            "archive header and contents use different versions".into(),
+        ));
+    }
     if archive.version == 1 {
         archive.upgrade_legacy_keyring()?;
     }
@@ -238,7 +261,7 @@ fn validate_passphrase(passphrase: &[u8]) -> VaultResult<()> {
 }
 
 fn validate_header(header: &ArchiveHeader) -> VaultResult<()> {
-    if header.format != FORMAT || ![1, VERSION].contains(&header.version) {
+    if header.format != FORMAT || ![1, VERSION, PASSKEY_VERSION].contains(&header.version) {
         return Err(VaultError::InvalidData(
             "unsupported FactorSeal archive format or version".to_owned(),
         ));
@@ -303,30 +326,90 @@ pub fn read_vault_export(
     client: &(impl super::VaultClient + ?Sized),
     include: impl Fn(&VaultEntryMetadata) -> bool,
 ) -> VaultResult<Vec<VaultArchiveEntry>> {
-    use super::{DocumentKind, MAX_LIST_PAGE_SIZE, VaultAction, VaultRequest, VaultResponseBody};
-    let request = |action| {
-        client
-            .request(&VaultRequest::new(action)?)?
-            .result
-            .map_err(|error| VaultError::Protocol(error.message))
-    };
-    let revision = || match request(VaultAction::ExportRevision)? {
+    consistent_export(client, || read_entries(client, include))
+}
+
+/// Read a complete native backup, including passkeys encrypted by the vault worker.
+pub fn read_vault_archive(
+    client: &(impl super::VaultClient + ?Sized),
+    created_at: u64,
+) -> VaultResult<VaultArchive> {
+    consistent_export(client, || {
+        let archive = VaultArchive::new(created_at, read_entries(client, |_| true)?);
+        #[cfg(all(feature = "personal", not(feature = "browser")))]
+        if archive.entries.iter().any(|entry| {
+            entry.metadata.document_kind == super::DocumentKind::LocalKeyring
+                && entry.metadata.partition == crate::personal::PERSONAL_SECRET_NAMESPACE
+                && crate::personal::PersonalSecret::decode_current(entry.value.expose())
+                    .is_ok_and(|item| item.passkey_sites().next().is_some())
+        }) {
+            return Err(VaultError::Protocol(
+                "backing up this vault requires a FactorSeal build with passkey support".into(),
+            ));
+        }
+        #[cfg(feature = "browser")]
+        let archive = match read_passkeys(client, archive.entries.len())? {
+            Some(passkeys) => VaultArchive {
+                version: PASSKEY_VERSION,
+                passkeys: Some(passkeys),
+                ..archive
+            },
+            None => archive,
+        };
+        archive.validate()?;
+        Ok(archive)
+    })
+}
+
+fn request(
+    client: &(impl super::VaultClient + ?Sized),
+    action: super::VaultAction,
+) -> VaultResult<super::VaultResponseBody> {
+    client
+        .request(&super::VaultRequest::new(action)?)?
+        .result
+        .map_err(|error| VaultError::Protocol(error.message))
+}
+
+fn consistent_export<T>(
+    client: &(impl super::VaultClient + ?Sized),
+    read: impl FnOnce() -> VaultResult<T>,
+) -> VaultResult<T> {
+    use super::{VaultAction, VaultResponseBody};
+    let revision = || match request(client, VaultAction::ExportRevision)? {
         VaultResponseBody::ExportRevision { revision } => Ok(revision),
         _ => Err(VaultError::Protocol(
             "unexpected export revision response".to_owned(),
         )),
     };
     let expected = revision()?;
+    let result = read()?;
+    if revision()? != expected {
+        return Err(VaultError::Protocol(
+            "vault changed during export; retry the export".to_owned(),
+        ));
+    }
+    Ok(result)
+}
+
+fn read_entries(
+    client: &(impl super::VaultClient + ?Sized),
+    include: impl Fn(&VaultEntryMetadata) -> bool,
+) -> VaultResult<Vec<VaultArchiveEntry>> {
+    use super::{DocumentKind, MAX_LIST_PAGE_SIZE, VaultAction, VaultResponseBody};
     let mut cursor = None;
     let mut archived = Vec::new();
     loop {
         let VaultResponseBody::VaultEntries {
             entries,
             next_cursor,
-        } = request(VaultAction::ListVaultEntries {
-            cursor: cursor.clone(),
-            limit: MAX_LIST_PAGE_SIZE,
-        })?
+        } = request(
+            client,
+            VaultAction::ListVaultEntries {
+                cursor: cursor.clone(),
+                limit: MAX_LIST_PAGE_SIZE,
+            },
+        )?
         else {
             return Err(VaultError::Protocol(
                 "unexpected export inventory response".to_owned(),
@@ -338,10 +421,12 @@ pub fn read_vault_export(
                 DocumentKind::Authorization | DocumentKind::SecretSpecProviderCache
             ) && include(entry)
         }) {
-            let VaultResponseBody::VaultEntrySecret { value, evict_at } =
-                request(VaultAction::ExportVaultEntry {
+            let VaultResponseBody::VaultEntrySecret { value, evict_at } = request(
+                client,
+                VaultAction::ExportVaultEntry {
                     entry: entry.clone(),
-                })?
+                },
+            )?
             else {
                 return Err(VaultError::Protocol(
                     "unexpected export entry response".to_owned(),
@@ -361,12 +446,57 @@ pub fn read_vault_export(
         }
         cursor = Some(next);
     }
-    if revision()? != expected {
-        return Err(VaultError::Protocol(
-            "vault changed during export; retry the export".to_owned(),
-        ));
-    }
     Ok(archived)
+}
+
+#[cfg(feature = "browser")]
+fn read_passkeys(
+    client: &(impl super::VaultClient + ?Sized),
+    existing_entries: usize,
+) -> VaultResult<Option<PasskeyBackup>> {
+    use super::{VaultAction, VaultResponseBody};
+    let mut key = crate::security::LockedBytes::zeroed(32)?;
+    getrandom::fill(&mut key)?;
+    let mut entries = Vec::new();
+    let mut cursor = None;
+    loop {
+        let VaultResponseBody::PasskeyBackupPage {
+            entries: page,
+            next_cursor,
+        } = request(
+            client,
+            VaultAction::ExportPasskeyBackup {
+                key: WireSecret::new(key.to_vec())?,
+                cursor: cursor.clone(),
+            },
+        )?
+        else {
+            return Err(VaultError::Protocol(
+                "unexpected passkey backup response".into(),
+            ));
+        };
+        entries.extend(page);
+        if existing_entries.saturating_add(entries.len()) > MAX_ARCHIVE_ENTRIES {
+            return Err(VaultError::InvalidData(
+                "FactorSeal archive contains too many entries".into(),
+            ));
+        }
+        let Some(next) = next_cursor else { break };
+        if cursor.as_ref().is_some_and(|old| old >= &next)
+            || entries
+                .last()
+                .is_none_or(|entry| entry.address_key() != next)
+        {
+            return Err(VaultError::Protocol(
+                "passkey backup cursor did not advance".into(),
+            ));
+        }
+        cursor = Some(next);
+    }
+    Ok((!entries.is_empty()).then(|| PasskeyBackup {
+        key: WireSecret::from_locked(key),
+        entries,
+    }))
 }
 
 impl VaultArchive {
@@ -492,7 +622,7 @@ mod tests {
         let encrypted =
             encrypt_vault_archive(&example(), b"opal nebula lantern saffron velocity").unwrap();
         let mut envelope: serde_json::Value = serde_json::from_slice(&encrypted).unwrap();
-        envelope["header"]["version"] = (VERSION + 1).into();
+        envelope["header"]["version"] = (PASSKEY_VERSION + 1).into();
         let changed = serde_json::to_vec(&envelope).unwrap();
         assert!(decrypt_vault_archive(&changed, b"right").is_err());
     }
