@@ -9,10 +9,10 @@ import { chromium } from 'playwright-core';
 
 const [phase, site, extensionId, origin, registrationOrigin] = process.argv.slice(2);
 const config = process.env.XDG_CONFIG_HOME;
-// Cold Chromium startup and virtual TPM operations can take longer under KVM.
-const guest = Boolean(process.env.FACTORSEAL_VM_ROLE);
-const browserTimeout = guest ? 90000 : 15000;
-const requestTimeout = guest ? 60000 : 10000;
+// Allow cold Chromium startup and hardware verification on busy hosts and guests.
+// These deadlines belong to the synthetic site and Playwright.
+const browserTimeout = 90000;
+const requestTimeout = 60000;
 assert.ok(['register', 'synced', 'restored', 'removed'].includes(phase) && config && extensionId,
   'Run this fixture through the Chromium lifecycle Rust test');
 const account = 'alice@example.test';
