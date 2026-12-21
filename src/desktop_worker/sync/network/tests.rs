@@ -521,3 +521,19 @@ async fn invitation_transport_timeout_does_not_call_the_joining_host() {
             .joining
     );
 }
+
+// The VM test uses the same direct-address injection as the in-process tests.
+#[cfg(all(target_os = "linux", feature = "browser", feature = "transfer"))]
+impl Manager {
+    pub(crate) fn test_address(&self) -> EndpointAddr {
+        self.inner.endpoint.addr()
+    }
+
+    pub(crate) fn add_test_peer(&self, address: EndpointAddr) {
+        self.inner
+            .peers
+            .lock()
+            .unwrap()
+            .insert(*address.id.as_bytes(), address);
+    }
+}

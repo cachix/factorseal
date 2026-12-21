@@ -33,6 +33,8 @@ use super::{HistoryPage, StorePage};
 
 mod integrity;
 mod mutation;
+#[cfg(feature = "browser")]
+mod passkey;
 mod state;
 #[cfg(feature = "personal-sync")]
 mod sync;
@@ -241,6 +243,42 @@ fn watch_shutdown(watched: &std::sync::Weak<WorkerStatus>) {
 }
 
 pub(super) enum Command {
+    #[cfg(feature = "browser")]
+    RegisterPasskey {
+        request: crate::vault::passkey::VerifiedRequest,
+        algorithm: crate::vault::passkey::Algorithm,
+        user: crate::vault::passkey::RegistrationUser,
+        provenance: Provenance,
+        now: u64,
+        response: mpsc::Sender<VaultResult<Option<crate::vault::passkey::Registration>>>,
+    },
+    #[cfg(feature = "browser")]
+    PasskeyAccounts {
+        rp_id: String,
+        allow: Option<Vec<[u8; 32]>>,
+        response: mpsc::Sender<VaultResult<Vec<crate::browser::passkey::PasskeyAccount>>>,
+    },
+    #[cfg(feature = "browser")]
+    AssertPasskey {
+        request: crate::vault::passkey::VerifiedRequest,
+        credential_id: [u8; 32],
+        response: mpsc::Sender<VaultResult<crate::vault::passkey::Assertion>>,
+    },
+    #[cfg(feature = "browser")]
+    ExportPasskeyBackup {
+        key: crate::vault::WireSecret,
+        cursor: Option<String>,
+        response: mpsc::Sender<VaultResult<super::StorePage<crate::vault::PasskeyBackupEntry>>>,
+    },
+    #[cfg(feature = "browser")]
+    RestorePasskeyBackup {
+        key: crate::vault::WireSecret,
+        entry: crate::vault::PasskeyBackupEntry,
+        validate_only: bool,
+        provenance: Provenance,
+        now: u64,
+        response: mpsc::Sender<VaultResult<crate::vault::VaultEntryImportStatus>>,
+    },
     #[cfg(feature = "personal-sync")]
     PersonalSync {
         action: SyncCommand,
@@ -439,6 +477,69 @@ fn execute_command(
     status: &WorkerStatus,
 ) -> bool {
     match command {
+        #[cfg(feature = "browser")]
+        Command::RegisterPasskey {
+            request,
+            algorithm,
+            user,
+            provenance,
+            now,
+            response,
+        } => {
+            let result = runtime.block_on(worker.register_passkey(
+                &request,
+                algorithm,
+                &user,
+                &provenance,
+                now,
+            ));
+            send_result(response, result, status);
+        }
+        #[cfg(feature = "browser")]
+        Command::PasskeyAccounts {
+            rp_id,
+            allow,
+            response,
+        } => {
+            let result = runtime.block_on(worker.passkey_accounts(&rp_id, allow.as_deref()));
+            send_result(response, result, status);
+        }
+        #[cfg(feature = "browser")]
+        Command::AssertPasskey {
+            request,
+            credential_id,
+            response,
+        } => {
+            let result = runtime.block_on(worker.assert_passkey(&request, credential_id));
+            send_result(response, result, status);
+        }
+        #[cfg(feature = "browser")]
+        Command::ExportPasskeyBackup {
+            key,
+            cursor,
+            response,
+        } => {
+            let result = runtime.block_on(worker.export_passkey_backup(&key, cursor.as_deref()));
+            send_result(response, result, status);
+        }
+        #[cfg(feature = "browser")]
+        Command::RestorePasskeyBackup {
+            key,
+            entry,
+            validate_only,
+            provenance,
+            now,
+            response,
+        } => {
+            let result = runtime.block_on(worker.restore_passkey_backup(
+                &key,
+                &entry,
+                validate_only,
+                &provenance,
+                now,
+            ));
+            send_result(response, result, status);
+        }
         #[cfg(feature = "personal-sync")]
         Command::PersonalSync { action, response } => {
             let result = runtime.block_on(worker.personal_sync(action));
@@ -793,7 +894,7 @@ impl StoreWorker {
         match read {
             SecretRead::Missing => Ok(None),
             SecretRead::Value(value) => Ok(Some(StoredSecret {
-                value: crate::security::LockedBytes::from_zeroizing(value)?,
+                value: crate::security::LockedBytes::from_zeroizing(document.public_value(value)?)?,
                 expires_at,
             })),
             SecretRead::Conflict => Err(VaultError::Conflict),
@@ -830,9 +931,9 @@ impl StoreWorker {
         addresses
             .iter()
             .map(|address| match document.get(address, now)? {
-                SecretRead::Value(value) => {
-                    Ok(Some(crate::security::LockedBytes::from_zeroizing(value)?))
-                }
+                SecretRead::Value(value) => Ok(Some(crate::security::LockedBytes::from_zeroizing(
+                    document.public_value(value)?,
+                )?)),
                 SecretRead::Missing | SecretRead::Expired => Ok(None),
                 SecretRead::Conflict => Err(VaultError::Conflict),
             })

@@ -143,11 +143,19 @@ pub(super) fn setup(root: &std::path::Path, runtime: Arc<DesktopRuntime>, cx: &m
             }
             for work in work {
                 let result = runtime.browser_request(work.action.clone());
+                use factorseal::browser::{WorkerReply, passkey::PasskeyCredential};
                 if matches!(
-                    work.action,
-                    WorkerAction::Save { .. } | WorkerAction::SaveOneTime { .. }
-                ) && matches!(result, Ok(factorseal::browser::WorkerReply::Done))
-                {
+                    (&work.action, &result),
+                    (
+                        WorkerAction::Save { .. } | WorkerAction::SaveOneTime { .. },
+                        Ok(WorkerReply::Done)
+                    ) | (
+                        _,
+                        Ok(WorkerReply::Passkey {
+                            credential: PasskeyCredential::Create { .. }
+                        })
+                    )
+                ) {
                     saved.store(true, std::sync::atomic::Ordering::Release);
                 }
                 if let Ok(mut h) = worker_hub.lock() {

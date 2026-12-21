@@ -118,6 +118,87 @@ pub(crate) struct HistoryPage {
 }
 
 impl VaultStore {
+    #[cfg(feature = "browser")]
+    pub(crate) fn register_passkey(
+        &self,
+        request_context: super::passkey::VerifiedRequest,
+        algorithm: super::passkey::Algorithm,
+        user: super::passkey::RegistrationUser,
+        provenance: Provenance,
+        now: u64,
+    ) -> VaultResult<Option<super::passkey::Registration>> {
+        request(&self.control.sender, |response| Command::RegisterPasskey {
+            request: request_context,
+            algorithm,
+            user,
+            provenance,
+            now,
+            response,
+        })
+    }
+
+    #[cfg(feature = "browser")]
+    pub(crate) fn passkey_accounts(
+        &self,
+        rp_id: String,
+        allow: Option<Vec<[u8; 32]>>,
+    ) -> VaultResult<Vec<crate::browser::passkey::PasskeyAccount>> {
+        request(&self.control.sender, |response| Command::PasskeyAccounts {
+            rp_id,
+            allow,
+            response,
+        })
+    }
+
+    #[cfg(feature = "browser")]
+    pub(crate) fn assert_passkey(
+        &self,
+        request_context: super::passkey::VerifiedRequest,
+        credential_id: [u8; 32],
+    ) -> VaultResult<super::passkey::Assertion> {
+        request(&self.control.sender, |response| Command::AssertPasskey {
+            request: request_context,
+            credential_id,
+            response,
+        })
+    }
+
+    #[cfg(feature = "browser")]
+    pub(crate) fn export_passkey_backup(
+        &self,
+        key: super::WireSecret,
+        cursor: Option<String>,
+    ) -> VaultResult<StorePage<super::PasskeyBackupEntry>> {
+        request(&self.control.sender, |response| {
+            Command::ExportPasskeyBackup {
+                key,
+                cursor,
+                response,
+            }
+        })
+    }
+
+    #[cfg(feature = "browser")]
+    pub(crate) fn restore_passkey_backup(
+        &self,
+        key: super::WireSecret,
+        entry: super::PasskeyBackupEntry,
+        validate_only: bool,
+        provenance: Provenance,
+        now: u64,
+    ) -> VaultResult<super::VaultEntryImportStatus> {
+        request(&self.control.sender, |response| {
+            Command::RestorePasskeyBackup {
+                key,
+                entry,
+                validate_only,
+                provenance,
+                now,
+                response,
+            }
+        })
+    }
+
     pub(crate) fn export_revision(&self) -> VaultResult<Option<[u8; 32]>> {
         request(&self.control.sender, |response| Command::ExportRevision {
             response,

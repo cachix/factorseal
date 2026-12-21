@@ -67,7 +67,11 @@ pub(super) fn sync(request: Option<Prompt>, cx: &mut App) {
             && view.read(cx).request.generation == request.generation
         {
             view.update(cx, |view, cx| {
-                if matches!(snapshot, Snapshot::Unsealed { .. }) {
+                if matches!(snapshot, Snapshot::Unsealed { .. })
+                    && !(view.request.state == "awaiting_approval"
+                        && request.state == "awaiting_approval"
+                        && request.passkey.is_some())
+                {
                     view.password.update(cx, SecretInputState::clear);
                 }
                 view.snapshot = snapshot;
@@ -164,6 +168,54 @@ fn open(request: &Prompt, snapshot: &Snapshot, cx: &mut App) {
 }
 
 impl BrowserView {
+    fn verify_passkey(&mut self, index: Option<usize>, allow_p384: bool, cx: &mut Context<Self>) {
+        let Some(group) = self.group.clone() else {
+            return;
+        };
+        let value = self.password.read(cx).value();
+        let requires_password = group.requires(factorseal::UnlockFactorKind::Password);
+        if requires_password && value.is_empty() {
+            self.error = Some("Enter your FactorSeal password.".into());
+            cx.notify();
+            return;
+        }
+        let hub = Arc::clone(&cx.global::<BrowserGlobal>().hub);
+        let session = self.request.session.clone();
+        let generation = self.request.generation;
+        let Some(approval) = hub.lock().ok().and_then(|mut hub| {
+            hub.begin_passkey_verification(&session, generation, index, allow_p384)
+        }) else {
+            return;
+        };
+        let password = Zeroizing::new(if requires_password {
+            value.as_bytes().to_vec()
+        } else {
+            Vec::new()
+        });
+        self.password.update(cx, SecretInputState::clear);
+        let runtime = Arc::clone(&cx.global::<RuntimeGlobal>().0);
+        self.error = None;
+        self.request.state = "verifying_passkey".into();
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            let consent = approval.clone();
+            let result =
+                smol::unblock(move || runtime.verify_passkey(group, password, consent)).await;
+            let (proof, error) = match result {
+                Ok(proof) => (Some(proof), None),
+                Err(error) => (None, Some(error)),
+            };
+            if let Ok(mut hub) = hub.lock() {
+                hub.complete_passkey_verification(&session, generation, approval, proof);
+            }
+            let _ = view.update(cx, |view, cx| {
+                view.error = error;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn unlock(&mut self, cx: &mut Context<Self>) {
         let Snapshot::Sealed { metadata, .. } = &self.snapshot else {
             return;
@@ -222,6 +274,9 @@ impl Render for BrowserView {
         let revoking = self.request.site == "Disconnect browser profile";
         let saving = self.request.save_username.is_some();
         let one_time = self.request.one_time;
+        let passkey = self.request.passkey.clone();
+        let verifying = unsealed && self.request.state == "verifying_passkey";
+        let passkey_review = unsealed && reviewing && passkey.is_some();
         let confirms = pairing || revoking || saving || one_time;
         let title = if pairing {
             "Pair browser profile"
@@ -231,12 +286,28 @@ impl Render for BrowserView {
             "Save login"
         } else if one_time {
             "Add one-time password"
+        } else if let Some(passkey) = &passkey {
+            if passkey.registration_account.is_some() {
+                "Create a passkey"
+            } else {
+                "Sign in with a passkey"
+            }
         } else {
             "Fill a login"
         };
         let mut summary = v_flex().p_4().gap_3().rounded_lg().bg(theme.muted)
             .child(div().text_heading().font_semibold().child(if pairing || revoking { "Browser extension".to_owned() } else { self.request.site.clone() }))
-            .child(if pairing { "Allow this browser profile to request logins. Every fill still needs your approval." } else if revoking { "Remove this profile’s permission to request logins." } else if saving { "Save this website’s login to Personal secrets." } else if one_time { "Add this website’s one-time password to Personal secrets." } else { "Choose one account to fill once. The browser will check the original page again." });
+            .child(if pairing { "Allow this browser profile to request logins. Every fill still needs your approval." } else if revoking { "Remove this profile’s permission to request logins." } else if saving { "Save this website’s login to Personal secrets." } else if one_time { "Add this website’s one-time password to Personal secrets." } else if let Some(passkey) = &passkey {
+                if passkey.p384_required { "This site offers P-384 for FactorSeal. Choose P-384 to create a classical passkey for this account." }
+                else if passkey.registration_account.is_some() { "Create a post-quantum passkey for this account." }
+                else { "Choose the account to sign in with." }
+            } else { "Choose one account to fill once. The browser will check the original page again." });
+        if let Some(passkey) = &passkey {
+            summary = summary.child(div().child(format!("Passkey domain: {}", passkey.rp_id)));
+            if let Some(account) = &passkey.registration_account {
+                summary = summary.child(div().child(account.clone()));
+            }
+        }
         if let Some(username) = &self.request.save_username {
             summary = summary
                 .child(div().child(format!("Username: {username}")))
@@ -302,6 +373,20 @@ impl Render for BrowserView {
                 ));
             }
         }
+        if passkey_review && let Some(passkey) = &passkey {
+            for (index, account) in passkey.accounts.iter().enumerate() {
+                requests = requests.child(
+                    button(("passkey-account", index))
+                        .label(personal_detail::passkey_choice(
+                            &account.credential_id,
+                            &account.account,
+                        ))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.verify_passkey(Some(index), false, cx);
+                        })),
+                );
+            }
+        }
         let mut groups = h_flex().gap_2().flex_wrap();
         if let Some(metadata) = self.snapshot.metadata() {
             for (index, group) in metadata.unlock_policy().groups().iter().enumerate() {
@@ -319,7 +404,7 @@ impl Render for BrowserView {
                 );
             }
         }
-        let needs_password = !unsealed
+        let needs_password = (!unsealed || passkey_review)
             && self
                 .group
                 .as_ref()
@@ -340,6 +425,14 @@ impl Render for BrowserView {
             "Unseal your vault to continue here."
         } else {
             match self.request.state.as_str() {
+                "awaiting_approval" if passkey_review => {
+                    "Verify with a vault unlock method to continue."
+                }
+                "verifying_passkey" => "Verifying your unlock factors…",
+                "matching" if passkey.is_some() => "Checking for passkeys…",
+                "awaiting_context" | "releasing" if passkey.is_some() => {
+                    "Checking the original page…"
+                }
                 "awaiting_approval" if pairing => {
                     "Pairing stays in effect until this profile is disconnected."
                 }
@@ -407,7 +500,7 @@ impl Render for BrowserView {
                             .child(status),
                     )
                     .when(
-                        !unsealed
+                        (!unsealed || passkey_review)
                             && self.snapshot.metadata().is_some_and(|metadata| {
                                 metadata.unlock_policy().groups().len() > 1
                             }),
@@ -440,6 +533,59 @@ impl Render for BrowserView {
                                     cx.defer(move |cx| deny(&session, generation, cx));
                                 }),
                             ))
+                            .when(
+                                passkey.is_some()
+                                    && !verifying
+                                    && matches!(
+                                        self.request.state.as_str(),
+                                        "awaiting_unseal" | "matching" | "awaiting_approval"
+                                    ),
+                                |element| {
+                                    element.child(
+                                        button("passkey-native")
+                                            .ghost()
+                                            .label("Use another provider")
+                                            .on_click(cx.listener(|view, _, _, cx| {
+                                                let session = view.request.session.clone();
+                                                let generation = view.request.generation;
+                                                cx.defer(move |cx| {
+                                                    let ended = cx
+                                                        .global::<BrowserGlobal>()
+                                                        .hub
+                                                        .lock()
+                                                        .is_ok_and(|mut hub| {
+                                                            hub.use_native_passkey(
+                                                                &session, generation,
+                                                            )
+                                                        });
+                                                    if ended {
+                                                        close(cx);
+                                                    }
+                                                });
+                                            })),
+                                    )
+                                },
+                            )
+                            .when_some(
+                                passkey.as_ref().filter(|passkey| {
+                                    passkey_review && passkey.registration_account.is_some()
+                                }),
+                                |element, passkey| {
+                                    let allow_p384 = passkey.p384_required;
+                                    element.child(
+                                        button("create-passkey")
+                                            .primary()
+                                            .label(if allow_p384 {
+                                                "Create P-384 passkey"
+                                            } else {
+                                                "Create passkey"
+                                            })
+                                            .on_click(cx.listener(move |view, _, _, cx| {
+                                                view.verify_passkey(None, allow_p384, cx);
+                                            })),
+                                    )
+                                },
+                            )
                             .when(!unsealed || confirms, |element| {
                                 element.child(
                                     button("approve-browser")

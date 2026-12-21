@@ -8,9 +8,15 @@ struct Device {
 }
 impl Device {
     fn new() -> Self {
+        Self::with_vault(Vault::create_for_test)
+    }
+
+    fn with_vault(
+        create: impl FnOnce(&std::path::Path) -> VaultResult<crate::UnsealedVault>,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("vault");
-        let store = VaultStore::open(&root, Vault::create_for_test(&root).unwrap()).unwrap();
+        let store = VaultStore::open(&root, create(&root).unwrap()).unwrap();
         Self { dir, store }
     }
     fn restart(&mut self) {
@@ -768,3 +774,6 @@ fn bilateral_merge_approval_survives_restart_and_cancel_preserves_groups() {
         gb.accept_extension(&restored).unwrap();
     }
 }
+
+#[cfg(feature = "browser")]
+mod passkeys;

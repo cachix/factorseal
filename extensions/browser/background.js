@@ -1,7 +1,8 @@
-/* Both browsers run this same coordinator. Only manifests/background loading differ. */
+/* Shared coordinator for Firefox and Chromium. */
 if (typeof importScripts === 'function') importScripts('core.js');
 const api = globalThis.browser || globalThis.chrome;
 const core = globalThis.FactorSealCore;
+const chromium = ['chrome','chromium','edge'].includes(core.browserKind(globalThis.navigator,typeof api.runtime.getBrowserInfo==='function'));
 let port, waiting, session, sequence=0, active, keyPromise;
 let status='Disconnected';
 // The tab and site a request's status is about; the popup shows it only there.
@@ -69,21 +70,27 @@ function recoverConnection() {
     }
   }).finally(()=>{recovery=null;});
 }
-function send(action,idleOnly=false) {
+function send(action,idleOnly=false,expectedFlow) {
   return serialized(async()=>{
-    if(idleOnly&&active)return;
+    if((idleOnly&&active) || (expectedFlow&&active!==expectedFlow))return;
     await connect(); const pair=await keys();
     let browser=core.browserKind(globalThis.navigator,typeof api.runtime.getBrowserInfo==='function');
     if(browser==='firefox' && !(await api.permissions.getAll()).data_collection?.includes('technicalAndInteraction'))browser=undefined;
     const payload=JSON.stringify({version:1,session,sequence:++sequence,action,browser});
     const signature=core.hex(await crypto.subtle.sign('Ed25519',pair.key,new TextEncoder().encode(payload)));
-    if(idleOnly&&active)return;
+    if((idleOnly&&active) || (expectedFlow&&active!==expectedFlow))return;
     return rpc({type:'signed',message:{key:pair.public,payload,signature}});
   });
 }
 async function current(flow) {
   const tab=await api.tabs.get(flow.tab);
   if (tab.incognito || !tab.active || core.origin(tab.url)!==flow.origin) return false;
+  if(flow.kind==='passkey'){
+    const {paired,paused,detection}=await settings(flow.origin);
+    if(!paired || paused || !detection)return false;
+    const check=await api.tabs.sendMessage(flow.tab,{type:'passkey-check',id:flow.id},{documentId:flow.document,frameId:0}).catch(()=>null);
+    return check?.valid===true;
+  }
   const check=await api.tabs.sendMessage(flow.tab,{type:'check',document:flow.document},{frameId:0});
   return check?.valid===true && check.document===flow.document;
 }
@@ -93,16 +100,18 @@ async function cancel() {
   try {await send({type:'cancel'});} catch {}
 }
 async function run(action,context) {
-  if (active) return {status:'Another browser request is pending'};
+  const passkey=action.type==='passkey';
+  if (active) return passkey?{type:'denied'}:{status:'Another browser request is pending'};
   const flow={...context,kind:action.type,token:crypto.randomUUID()}; active=flow;
   status='connecting';statusScope=context?{tab:context.tab,origin:context.origin}:null;
   try {
-    let response=await send(action);
+    const dispatch=command=>send(command,false,passkey?flow:undefined);
+    let response=await dispatch(action);
     // Desktop forgets a session when it restarts or after ten idle minutes,
     // and refuses it before acting on anything. Connect again and ask once more.
-    if(response.type==='finished' && response.reason==='unauthorized'){disconnect();response=await send(action);}
+    if(active===flow && response?.type==='finished' && response.reason==='unauthorized'){disconnect();response=await dispatch(action);}
     const deadline=Date.now()+300000;
-    while (active===flow && Date.now()<deadline) {
+    while (response && active===flow && Date.now()<deadline) {
       if (response.type==='finished') {
         status=response.reason==='done' && action.type==='save'?'saved':response.reason;
         if(response.reason==='done' && action.type==='pair'){
@@ -116,7 +125,17 @@ async function run(action,context) {
           await register().catch(()=>{});
           await refreshTabs();
         }
-        if(response.reason==='unauthorized')disconnect();break;
+        if(response.reason==='unauthorized')disconnect();
+        if(passkey && response.reason==='use_native' && await current(flow) && active===flow)return {type:'native'};
+        if(passkey && response.reason==='passkey_excluded' && await current(flow) && active===flow)return {type:'excluded'};
+        break;
+      }
+      if (passkey && response.type==='passkey') {
+        if(response.credential.type===action.request.ceremony.type && await current(flow) && active===flow){
+          status='done';
+          return response;
+        }
+        break;
       }
       if (response.type==='fill') {
         if (context && await current(flow) && active===flow) {
@@ -130,18 +149,20 @@ async function run(action,context) {
         const valid=context && await current(flow);
         if(active!==flow)break;
         if(!valid){await cancel();break;}
-        response=await send({type:'confirm',nonce:response.nonce});
+        response=await dispatch({type:'confirm',nonce:response.nonce});
       } else {
-        status=response.state;
+        status=passkey?({
+          matching:'matching_passkeys', releasing:'releasing_passkey',
+        }[response.state]||response.state):response.state;
         await sleep(350);
         if (active!==flow) break;
-        response=await send({type:'poll'});
+        response=await dispatch({type:'poll'});
       }
     }
-    if (Date.now()>=deadline) await cancel();
+    if (active===flow && Date.now()>=deadline) await cancel();
   } catch (error) {status=error.message==='NotSupportedError'?'This browser does not support Ed25519 pairing':String(error.message||'Request failed');}
   finally {if(active===flow)active=null;}
-  return {status};
+  return passkey?{type:'denied'}:{status};
 }
 function detectionEnabled(site,origins) {
   return !!site && (origins.includes('https://*/*') || origins.includes(core.sitePattern(site)));
@@ -183,18 +204,29 @@ async function refreshTabs() {
 }
 function register() {
   const update=registration.then(async()=>{
-    const id='factorseal-login';
     const {paired}=await api.storage.local.get('paired');
     const {origins=[]}=await api.permissions.getAll();
     const matches=paired===true?origins.filter(origin=>origin.startsWith('https://')).sort():[];
-    const [script]=await api.scripting.getRegisteredContentScripts({ids:[id]});
+    const scripts=[{id:'factorseal-login',js:['content.js'],runAt:'document_idle'}];
+    if(chromium)scripts.push(
+      {id:'factorseal-passkey-bridge',js:['core.js','passkey-bridge.js'],runAt:'document_start'},
+      {id:'factorseal-passkey-main',js:['passkey-main.js'],runAt:'document_start',world:'MAIN'},
+    );
+    const ids=scripts.map(script=>script.id);
+    const registered=new Map((await api.scripting.getRegisteredContentScripts({ids})).map(script=>[script.id,script]));
     if(!matches.length){
-      if(script)await api.scripting.unregisterContentScripts({ids:[id]});
-    }else if(!script){
-      await api.scripting.registerContentScripts([{id,matches,js:['content.js'],runAt:'document_idle',allFrames:false}]);
-    }else if(JSON.stringify([...script.matches].sort())!==JSON.stringify(matches)){
-      await api.scripting.updateContentScripts([{id,matches}]);
+      if(registered.size)await api.scripting.unregisterContentScripts({ids:[...registered.keys()]});
+      return;
     }
+    const missing=scripts.filter(script=>!registered.has(script.id));
+    if(missing.length)await api.scripting.registerContentScripts(missing.map(script=>({...script,matches,allFrames:false})));
+    const changed=scripts.filter(script=>{
+      const previous=registered.get(script.id);
+      return previous && (JSON.stringify([...previous.matches].sort())!==JSON.stringify(matches)
+        || JSON.stringify(previous.js)!==JSON.stringify(script.js)
+        || previous.runAt!==script.runAt || (previous.world||'ISOLATED')!==(script.world||'ISOLATED'));
+    });
+    if(changed.length)await api.scripting.updateContentScripts(changed.map(script=>({...script,matches,allFrames:false})));
   });
   registration=update.catch(()=>{});
   return update;
@@ -228,8 +260,29 @@ function saveValues(message) {
   if(encoder.encode(username).length>512 || bytes.length>4096)return null;
   return {username,password:btoa(String.fromCharCode(...bytes))};
 }
+async function passkeyMessage(message,sender) {
+  const tabId=sender.tab?.id;
+  const document=sender.documentId;
+  if(!chromium || sender.id!==api.runtime.id || sender.frameId!==0 || sender.documentLifecycle!=='active'
+      || !Number.isInteger(tabId) || typeof document!=='string' || !document || document.length>128
+      || typeof message.id!=='string' || !/^[a-f0-9-]{36}$/.test(message.id))return {type:'denied'};
+  if(message.type==='passkey-cancel'){
+    if(active?.kind==='passkey' && active.tab===tabId && active.document===document && active.id===message.id)await cancel();
+    return {type:'denied'};
+  }
+  const origin=core.origin(sender.url);
+  if(sender.origin!==origin || !core.passkeyRequest(message.request,origin))return {type:'denied'};
+  const tab=await api.tabs.get(tabId);
+  const context={kind:'passkey',tab:tabId,window:tab.windowId,origin,document,id:message.id};
+  if(!tab.active || tab.incognito || !(await api.windows.get(tab.windowId)).focused)return {type:'native'};
+  const site=await settings(origin);
+  if(!site.paired || site.paused || !site.detection)return {type:'native'};
+  if(!await current(context))return {type:'denied'};
+  return run({type:'passkey',origin,document,request:message.request},context);
+}
 api.runtime.onMessage.addListener((message,sender,reply)=>{
   (async()=>{
+    if(message?.type==='passkey-request' || message?.type==='passkey-cancel')return passkeyMessage(message,sender);
     const popupUrl=api.runtime.getURL('popup.html');
     // The browser supplies a tab for our own popup opened as a page too.
     // Only that extension's top-level page may use the popup controls.

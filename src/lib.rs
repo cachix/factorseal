@@ -91,7 +91,7 @@ pub use vault::{
 #[cfg(all(feature = "key-protection", feature = "vault-client"))]
 pub use vault::{
     VaultArchive, VaultArchiveEntry, decrypt_vault_archive, encrypt_vault_archive,
-    read_vault_export,
+    read_vault_archive, read_vault_export,
 };
 
 #[cfg(feature = "vault-store")]

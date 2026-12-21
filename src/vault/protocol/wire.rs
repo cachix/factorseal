@@ -593,6 +593,19 @@ pub enum VaultAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_version: Option<[u8; 32]>,
     },
+    /// Export a page of passkeys encrypted inside the vault worker. Managers only.
+    #[cfg(feature = "browser")]
+    ExportPasskeyBackup {
+        key: WireSecret,
+        cursor: Option<String>,
+    },
+    /// Validate or restore one encrypted passkey without replacing a credential.
+    #[cfg(feature = "browser")]
+    RestorePasskeyBackup {
+        key: WireSecret,
+        entry: crate::vault::PasskeyBackupEntry,
+        validate_only: bool,
+    },
     /// Read from the durable local keyring.
     Get {
         namespace: Vec<u8>,
@@ -853,6 +866,19 @@ impl VaultAction {
             Self::ExportVaultEntry { entry } | Self::ImportVaultEntry { entry, .. } => {
                 validate_transfer_entry(entry)
             }
+            #[cfg(feature = "browser")]
+            Self::ExportPasskeyBackup { key, cursor } => {
+                crate::vault::passkey_backup::backup_key(key)?;
+                if let Some(cursor) = cursor {
+                    crate::vault::passkey_backup::validate_cursor(cursor)?;
+                }
+                Ok(())
+            }
+            #[cfg(feature = "browser")]
+            Self::RestorePasskeyBackup { key, entry, .. } => {
+                crate::vault::passkey_backup::backup_key(key)?;
+                entry.validate()
+            }
             Self::WaitPermissions { timeout_ms, .. } | Self::WaitPermission { timeout_ms, .. } => {
                 if !(1..=MAX_PERMISSION_WAIT_MS).contains(timeout_ms) {
                     return Err(VaultError::Protocol(
@@ -998,6 +1024,12 @@ pub enum VaultMutation {
     Delete {
         address: WireSecretAddress,
     },
+    #[cfg(feature = "browser")]
+    RemovePasskey {
+        address: WireSecretAddress,
+        rp_id: String,
+        credential_id: [u8; 32],
+    },
 }
 
 impl VaultMutation {
@@ -1005,6 +1037,18 @@ impl VaultMutation {
         match self {
             Self::Check { address, .. } | Self::Put { address, .. } | Self::Delete { address } => {
                 address.resolve().map(|_| ())
+            }
+            #[cfg(feature = "browser")]
+            Self::RemovePasskey { address, rp_id, .. } => {
+                if !crate::passkey_validation::valid_rp_id(rp_id)
+                    || address
+                        .resolve()?
+                        .as_local()
+                        .is_none_or(|(_, field)| field.is_some())
+                {
+                    return Err(VaultError::Protocol("invalid passkey address".into()));
+                }
+                Ok(())
             }
         }
     }
@@ -1130,6 +1174,11 @@ pub enum VaultResponseBody {
     },
     VaultEntryImported {
         status: VaultEntryImportStatus,
+    },
+    #[cfg(feature = "browser")]
+    PasskeyBackupPage {
+        entries: Vec<crate::vault::PasskeyBackupEntry>,
+        next_cursor: Option<String>,
     },
     Secret {
         value: Option<WireSecret>,

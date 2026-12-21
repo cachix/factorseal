@@ -2,10 +2,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use factorseal::{
-    DocumentKind, MAX_LIST_PAGE_SIZE, UnlockGroup, VaultAction, VaultArchive, VaultClient,
-    VaultEntryMetadata, VaultMetadata, VaultMutation, VaultRequest, VaultResponseBody,
-    VaultResponseErrorCode, WireSecret, WireSecretAddress, decrypt_vault_archive,
-    encrypt_vault_archive,
+    DocumentKind, MAX_LIST_PAGE_SIZE, UnlockGroup, VaultAction, VaultClient, VaultEntryMetadata,
+    VaultMetadata, VaultMutation, VaultRequest, VaultResponseBody, VaultResponseErrorCode,
+    WireSecret, WireSecretAddress, decrypt_vault_archive, encrypt_vault_archive,
 };
 use sha2::{Digest as _, Sha256};
 use web_time::{SystemTime, UNIX_EPOCH};
@@ -258,6 +257,25 @@ impl DesktopRuntime {
         self.change_personal_secret(id, expected, mutation)
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn remove_personal_passkey(
+        &self,
+        id: &str,
+        expected: Option<ItemVersion>,
+        rp_id: String,
+        credential_id: [u8; 32],
+    ) -> Result<VaultContents, PersonalWriteError> {
+        self.change_personal_secret(
+            id,
+            expected,
+            VaultMutation::RemovePasskey {
+                address: WireSecretAddress::new(id.to_owned(), None),
+                rp_id,
+                credential_id,
+            },
+        )
+    }
+
     fn change_personal_secret(
         &self,
         id: &str,
@@ -297,9 +315,8 @@ impl DesktopRuntime {
         metadata: &VaultMetadata,
         passphrase: &[u8],
     ) -> Result<Zeroizing<Vec<u8>>, String> {
-        let archived = factorseal::read_vault_export(&self.client(metadata), |_| true)
+        let archive = factorseal::read_vault_archive(&self.client(metadata), unix_time()?)
             .map_err(|error| error.to_string())?;
-        let archive = VaultArchive::new(unix_time()?, archived);
         encrypt_vault_archive(&archive, passphrase).map_err(|error| error.to_string())
     }
 

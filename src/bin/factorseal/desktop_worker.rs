@@ -55,6 +55,23 @@ fn run_inner(root: &Path, socket: Option<&Path>, reported: &mut bool) -> Result<
         ));
     }
     let operation = match operation {
+        #[cfg(feature = "browser")]
+        Operation::SignPasskey { group, approval } => {
+            let result = (|| -> Result<Vec<u8>, CliError> {
+                let unsealed = Vault::unseal_with_unlock_group(
+                    root,
+                    &group,
+                    UnlockCredentials::with_password(password.expose()),
+                )?;
+                drop(password);
+                Ok(unsealed.sign_passkey_approval(&approval)?)
+            })()
+            .map_err(|error| error.to_string());
+            send(&mut std::io::stdout(), &result)
+                .map_err(|error| CliError::DesktopLaunch(error.to_string()))?;
+            *reported = true;
+            return result.map(|_| ()).map_err(CliError::DesktopLaunch);
+        }
         Operation::SignPermissions { group, requests } => {
             let result = (|| -> Result<Vec<Vec<u8>>, CliError> {
                 if requests.is_empty() || requests.len() > 128 {
@@ -107,6 +124,10 @@ fn run_inner(root: &Path, socket: Option<&Path>, reported: &mut bool) -> Result<
         || identify_hosts(&desktop_executable),
         || {
             let unlocked = match operation {
+                #[cfg(feature = "browser")]
+                Operation::SignPasskey { .. } => {
+                    unreachable!("signing does not start a vault worker")
+                }
                 Operation::SignPermissions { .. } => {
                     unreachable!("signing does not start a vault worker")
                 }

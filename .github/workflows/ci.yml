@@ -79,6 +79,14 @@ jobs:
             bash scripts/test-with-dbus.sh cargo test --workspace --all-targets --all-features
             bash scripts/test-with-dbus.sh env FACTORSEAL_TEST_SECRET_TOOL=/usr/bin/secret-tool cargo test --lib libsecret_store_seal_lookup
           '
+      - name: Verify the Chromium passkey lifecycle
+        run: |
+          devenv shell -- npm ci --prefix extensions/browser/tests --ignore-scripts --no-audit
+          chromium=$(nix --extra-experimental-features 'nix-command flakes' build --inputs-from . --no-link --print-out-paths nixpkgs#chromium)
+          devenv shell -- env FACTORSEAL_CHROMIUM="$chromium/bin/chromium" \
+            FACTORSEAL_WEBAUTHN_SERVER=extensions/browser/tests/node_modules/@simplewebauthn/server/esm/index.js \
+            cargo test -p factorseal --lib --all-features -- --ignored --nocapture \
+            chromium::chromium_passkey_lifecycle verifies_passkey_with_simplewebauthn
       - name: Run SecretSpec provider transport conformance
         run: devenv shell -- python3 scripts/test-provider-conformance.py --endpoint target/debug/factorseal
       - name: Check the feature combinations packagers and embedders build

@@ -198,6 +198,22 @@ impl DesktopRuntime {
         live_status(&self.config, metadata).ok().flatten()
     }
 
+    pub(crate) fn verify_passkey(
+        &self,
+        group: factorseal::UnlockGroup,
+        password: Zeroizing<Vec<u8>>,
+        approval: factorseal::browser::passkey::PasskeyApproval,
+    ) -> Result<Vec<u8>, String> {
+        let password = LockedBytes::from_zeroizing(password).map_err(|error| error.to_string())?;
+        let mut worker = self.spawn_worker(
+            factorseal::desktop_worker::Operation::SignPasskey { group, approval },
+            password,
+        )?;
+        let proof = worker.read_response::<Vec<u8>>()?;
+        worker.wait()?;
+        Ok(proof)
+    }
+
     #[cfg(target_os = "linux")]
     pub(crate) fn approve_permissions(
         &self,

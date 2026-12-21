@@ -129,6 +129,10 @@ pub(super) fn execute_action(
         | VaultAction::ListCacheHistory { .. } => Ok((context.history(action)?, true)),
         VaultAction::ClearCache { project } => Ok((context.clear(project.as_bytes())?, true)),
         VaultAction::SealCache { project } => Ok((context.seal(project.as_bytes())?, false)),
+        #[cfg(feature = "browser")]
+        VaultAction::ExportPasskeyBackup { .. } | VaultAction::RestorePasskeyBackup { .. } => {
+            unreachable!("passkey backup was handled before execution")
+        }
         VaultAction::ListVaultEntries { .. }
         | VaultAction::ExportVaultEntry { .. }
         | VaultAction::ImportVaultEntry { .. }
@@ -542,6 +546,27 @@ impl ActionContext<'_> {
                     let address = address.resolve()?;
                     self.require(namespace, Some(&address), GrantPermission::Delete)?;
                     operations.push(DocumentOperation::Delete { address });
+                }
+                #[cfg(feature = "browser")]
+                VaultMutation::RemovePasskey {
+                    address,
+                    rp_id,
+                    credential_id,
+                } => {
+                    if self.scope != DocumentKind::LocalKeyring
+                        || namespace != crate::personal::PERSONAL_SECRET_NAMESPACE
+                    {
+                        return Err(VaultError::Protocol(
+                            "passkeys require a website login".into(),
+                        ));
+                    }
+                    let address = address.resolve()?;
+                    self.require(namespace, Some(&address), GrantPermission::Put)?;
+                    operations.push(DocumentOperation::RemovePasskey {
+                        address,
+                        rp_id,
+                        credential_id,
+                    });
                 }
             }
         }
