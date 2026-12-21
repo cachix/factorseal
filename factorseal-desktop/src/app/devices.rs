@@ -142,6 +142,15 @@ impl DesktopView {
                     .await;
                 if view
                     .update(cx, |view, cx| {
+                        // Coalesce browser saves and incoming sync updates. Keep the
+                        // change pending until the user finishes editing a draft.
+                        #[cfg(not(target_family = "wasm"))]
+                        if view.is_unsealed()
+                            && view.item_editor.is_none()
+                            && view.runtime.take_inventory_change()
+                        {
+                            super::refresh_desktop_snapshot(Arc::clone(&view.runtime), cx);
+                        }
                         if matches!(view.device_pairing, Some(PairingScreen::Show))
                             && view.devices.state.invitation.is_some()
                         {

@@ -1,6 +1,8 @@
 //! Management frames for inherited Desktop pipes and the in-process mobile
 //! courier. Never application IPC.
-use crate::personal::sync::{MemberId, PacketId, PairingInvitation, PairingRequest, VerifiedGroup};
+use crate::personal::sync::{
+    MemberId, PacketId, PairingInvitation, PairingRequest, ReceiveOutcome, VerifiedGroup,
+};
 use crate::{VaultError, VaultResult, VaultService};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
@@ -71,6 +73,7 @@ pub enum Reply {
     Group(PublicGroup),
     Packet(Option<Vec<u8>>),
     Done,
+    InventoryChanged,
 }
 impl Command {
     pub fn execute(self, service: &VaultService) -> VaultResult<Reply> {
@@ -156,8 +159,10 @@ impl Command {
                 return Ok(Reply::Done);
             }
             Self::Receive(bytes) => {
-                service.receive_personal_sync(&bytes)?;
-                return Ok(Reply::Done);
+                return Ok(match service.receive_personal_sync(&bytes)? {
+                    ReceiveOutcome::Applied | ReceiveOutcome::Conflict => Reply::InventoryChanged,
+                    ReceiveOutcome::Duplicate => Reply::Done,
+                });
             }
         };
         Ok(Reply::Group(PublicGroup::new(&group)?))

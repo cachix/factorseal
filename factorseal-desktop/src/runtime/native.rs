@@ -28,16 +28,26 @@ pub(crate) struct DesktopRuntime {
     events: async_channel::Sender<Snapshot>,
     lifeline: Mutex<Option<std::process::ChildStdin>>,
     unlock_in_progress: AtomicBool,
+    inventory_changed: AtomicBool,
     sync_output: Mutex<Option<std::process::ChildStdout>>,
     sync_io: Mutex<()>,
     sync_manager: Mutex<Option<Arc<SyncManager>>>,
 }
 
 impl DesktopRuntime {
+    pub(crate) fn take_inventory_change(&self) -> bool {
+        self.inventory_changed.swap(false, Ordering::AcqRel)
+    }
+
     pub(crate) fn browser_request(
         &self,
         action: factorseal::browser::WorkerAction,
     ) -> Result<factorseal::browser::WorkerReply, WorkerFailure> {
+        use factorseal::browser::{WorkerAction, WorkerReply, passkey::PasskeyCredential};
+        let saves_login = matches!(
+            action,
+            WorkerAction::Save { .. } | WorkerAction::SaveOneTime { .. }
+        );
         let metadata = Vault::inspect(&self.config.root).map_err(|_| WorkerFailure::Rejected)?;
         let request = VaultRequest::new(VaultAction::Browser { action })
             .map_err(|_| WorkerFailure::Rejected)?;
@@ -45,7 +55,19 @@ impl DesktopRuntime {
             .request(&request)
             .map_err(|_| WorkerFailure::Rejected)?;
         match response.result {
-            Ok(VaultResponseBody::Browser { reply }) => Ok(reply),
+            Ok(VaultResponseBody::Browser { reply }) => {
+                if (saves_login && matches!(reply, WorkerReply::Done))
+                    || matches!(
+                        reply,
+                        WorkerReply::Passkey {
+                            credential: PasskeyCredential::Create { .. }
+                        }
+                    )
+                {
+                    self.inventory_changed.store(true, Ordering::Release);
+                }
+                Ok(reply)
+            }
             Err(error) if error.code == factorseal::VaultResponseErrorCode::Conflict => {
                 Err(WorkerFailure::Changed)
             }
@@ -63,6 +85,7 @@ impl DesktopRuntime {
                 unlock_in_progress: AtomicBool::new(false),
                 sync_output: Mutex::new(None),
                 sync_io: Mutex::new(()),
+                inventory_changed: AtomicBool::new(false),
                 sync_manager: Mutex::new(None),
             }),
             receiver,
@@ -694,8 +717,15 @@ impl DesktopRuntime {
         }
         let weak = Arc::downgrade(self);
         let host = Arc::new(move |command| {
+            use factorseal::desktop_worker::sync::Reply;
             let runtime = weak.upgrade().ok_or("Desktop is closing")?;
-            runtime.sync_command(&command)
+            match runtime.sync_command(&command)? {
+                Reply::InventoryChanged => {
+                    runtime.inventory_changed.store(true, Ordering::Release);
+                    Ok(Reply::Done)
+                }
+                reply => Ok(reply),
+            }
         });
         let created = {
             let desktop = std::env::current_exe().map_err(|error| error.to_string())?;
