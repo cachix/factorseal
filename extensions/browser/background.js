@@ -79,7 +79,11 @@ function send(action,idleOnly=false,expectedFlow) {
     const payload=JSON.stringify({version:1,session,sequence:++sequence,action,browser});
     const signature=core.hex(await crypto.subtle.sign('Ed25519',pair.key,new TextEncoder().encode(payload)));
     if((idleOnly&&active) || (expectedFlow&&active!==expectedFlow))return;
-    return rpc({type:'signed',message:{key:pair.public,payload,signature}});
+    const response=await rpc({type:'signed',message:{key:pair.public,payload,signature}});
+    // A native host can outlive Desktop. Reconnect for the next request.
+    // The failed exchange may already have reached Desktop, so never replay it.
+    if(response.type==='finished' && response.reason==='desktop_unavailable')disconnect();
+    return response;
   });
 }
 async function current(flow) {

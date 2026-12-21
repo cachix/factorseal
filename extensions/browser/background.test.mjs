@@ -91,6 +91,7 @@ async function harness({navigate=false,chrome=false,pairReason="done",nativeErro
       const change=removed.length?api.permissions.onRemoved:api.permissions.onAdded;
       for(const listener of change.listeners)listener({origins:removed});
     },
+    setPasskeyOutcome(value){passkeyOutcome=value;},
     setNativeError(value){nativeError=value;},killPort(){deadPort=true;},get connects(){return connects;},get signatures(){return signatures;},get stored(){return stored;}};
 }
 async function until(condition){for(let i=0;i<300;i++){if(condition())return;await new Promise(r=>setTimeout(r,10));}throw new Error('timed out');}
@@ -122,6 +123,21 @@ test('passkey denial and navigation fail closed, and explicit fallback returns c
     assert.equal((await h.message(message,sender)).type,expected);
     assert.equal(h.commands.some(command=>command.action.type==='confirm'),false);
   }
+});
+test('a lost Desktop connection denies the pending passkey and reconnects only for a new request',async()=>{
+  const h=await harness({chrome:true,paired:true,passkeyOutcome:'desktop_unavailable'});
+  const sender={...h.sender,origin:'https://example.com',documentId:'passkey-document',documentLifecycle:'active'};
+  const request={rp_id:'example.com',challenge:'A'.repeat(43),ceremony:{type:'get',allow:null}};
+  const message={type:'passkey-request',id:'a'.repeat(36),request};
+  assert.equal((await h.message(message,sender)).type,'denied');
+  assert.equal(h.connects,1);
+  assert.equal(h.commands.filter(c=>c.action.type==='passkey').length,1);
+  assert.equal(h.commands.some(c=>c.action.type==='confirm'),false);
+  h.setPasskeyOutcome('passkey');
+  const next={...message,id:'b'.repeat(36),request:{...request,challenge:'B'.repeat(42)+'A'}};
+  assert.equal((await h.message(next,sender)).type,'passkey');
+  assert.equal(h.connects,2);
+  assert.equal(h.commands.filter(c=>c.action.type==='passkey').length,2);
 });
 test('submitted save survives navigation and never persists credentials in extension storage',async()=>{
   const h=await harness({paired:true,navigate:true});
