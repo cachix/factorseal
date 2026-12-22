@@ -50,8 +50,11 @@ CI checks the package and OpenPAM entry points without changing host policy.
    in Desktop and verify that no key or PAM rule was written.
 2. Enroll from the unlocked vault, comparing the account and fingerprint in
    the system prompt. Run `sudo -k id -u`, check the command, and approve.
-   Expect `0`. Repeat with a denial, a timeout and a locked vault. Each
-   must fail without falling back to a password or Touch ID.
+   Expect `0`. Seal the vault and hide Desktop. Run the same command again.
+   Desktop should appear. Unlocking must open a separate approval prompt.
+   Approving should complete the original command. Repeat with cancellation,
+   denial, a timeout, sealing during review and a stopped Desktop. Each must
+   fail without falling back to a password or Touch ID.
 3. Check that `sudoedit` is labeled correctly and that a second, unenrolled
    account still uses its existing authentication. Verify that changing the
    enrolled key during a pending approval invalidates the old request.

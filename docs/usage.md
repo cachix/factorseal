@@ -66,10 +66,16 @@ ID for sudo or have a custom PAM setup, ask an administrator to review the
 
 Unlock the vault and choose **Settings → Security → Enable sudo approvals**.
 Compare the fingerprint in Settings with the administrator prompt before
-authenticating. After enrollment, check each sudo request in Desktop and
-choose **Approve** or **Deny**. The account password cannot override a denial
-or a locked vault. Only enroll on a desktop session you trust. Keep another
+authenticating. Only enroll on a desktop session you trust. Keep another
 way to administer the machine in case you lose access to the vault.
+
+Keep Desktop running, even if its window is hidden. When sudo needs fresh
+authentication and the vault is locked, Desktop brings up the unlock screen.
+Unlock the vault, then review the command and choose **Approve** or **Deny**.
+The terminal waits for both steps, so you only run the command once.
+Choose **Cancel sudo request** to dismiss it while the vault is locked.
+If you cancel, Desktop is stopped or the request expires, sudo fails
+without falling back to the account password.
 
 Run `sudo -k id -u` to test a fresh prompt. Approval should print `0`.
 Normal sudo caching still applies, so subsequent commands may run without
@@ -78,8 +84,9 @@ prompting until the cached authorization expires.
 Desktop shows `sudoedit` for file edits invoked through that command. It
 handles one sudo prompt at a time. If another terminal reports that Desktop
 is busy, finish the open request and retry. Each request expires after 30
-seconds. The full command must fit in 32 KiB both before and after quoting
-and escaping. Longer commands are rejected without showing a partial prompt.
+seconds, including time spent unlocking. The full command must fit in 32 KiB
+both before and after quoting and escaping. Longer commands are rejected
+without showing a partial prompt.
 
 ## Troubleshooting
 

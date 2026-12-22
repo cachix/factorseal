@@ -62,8 +62,10 @@ that check, the existing prompts still apply. For example, enabling Google
 Authenticator for sudo can prompt for a password and OTP before Desktop.
 
 Keep an independent administrator session available while testing. Once
-enrolled, a sealed vault, a stopped Desktop, a denial or a timeout blocks
-fresh sudo authentication, even with the correct account password.
+enrolled, leave Desktop running. If the vault is sealed, a fresh sudo request
+opens the unlock screen. Unlock the vault and approve the command within the
+same 30-second request. A stopped Desktop, cancellation, denial or timeout
+blocks fresh sudo authentication, even with the correct account password.
 
 1. Unlock your vault in a trusted local desktop session with a polkit agent.
 2. Open **Settings → Security → Enable sudo approvals**. Compare the fingerprint

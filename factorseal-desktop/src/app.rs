@@ -3094,6 +3094,9 @@ impl DesktopView {
                     .on_click(cx.listener(|view, _, window, cx| view.unlock(window, cx))),
             );
 
+        let title = "Vault is sealed";
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let (title, form) = sudo::unlock_form(title, form, cx);
         vault_card(&theme)
             .gap_0()
             .child(
@@ -3104,7 +3107,13 @@ impl DesktopView {
                         &theme,
                         self.unseal_motion.filter(|_| !cx.reduce_motion()),
                     ))
-                    .child(div().text_title().font_semibold().child("Vault is sealed"))
+                    .child(
+                        div()
+                            .text_title()
+                            .font_semibold()
+                            .text_center()
+                            .child(title),
+                    )
                     .child(
                         div()
                             .id("unseal-status")
@@ -4610,6 +4619,15 @@ fn toggle_desktop(_: &ToggleDesktop, cx: &mut App) {
 }
 
 fn show_desktop(cx: &mut App) {
+    if present_desktop(cx) {
+        let runtime = Arc::clone(&cx.global::<RuntimeGlobal>().0);
+        refresh_desktop_snapshot(runtime, cx);
+    }
+}
+
+// Sudo may arrive during an unlock. Raise the window without replacing
+// the live unlock steps with a fresh inspection.
+fn present_desktop(cx: &mut App) -> bool {
     // Activate the app to bring its window to the foreground on macOS.
     #[cfg(target_os = "macos")]
     cx.activate(true);
@@ -4619,9 +4637,7 @@ fn show_desktop(cx: &mut App) {
         if window_activation::desktop(handle, cx).is_ok() {
             cx.global_mut::<DesktopWindow>().visible = true;
             refresh_tray(cx);
-            let runtime = Arc::clone(&cx.global::<RuntimeGlobal>().0);
-            refresh_desktop_snapshot(runtime, cx);
-            return;
+            return true;
         }
         forget_desktop_window(handle, cx);
     }
@@ -4631,7 +4647,7 @@ fn show_desktop(cx: &mut App) {
         let desktop = cx.global::<DesktopWindow>();
         let view = Arc::clone(&desktop.view);
         let snapshot = desktop.snapshot.clone();
-        match open_desktop_window(Arc::clone(&runtime), snapshot, view, true, cx) {
+        match open_desktop_window(runtime, snapshot, view, true, cx) {
             Ok(handle) => {
                 let desktop = cx.global_mut::<DesktopWindow>();
                 desktop.handle = Some(handle);
@@ -4640,12 +4656,12 @@ fn show_desktop(cx: &mut App) {
             Err(error) => {
                 factorseal::diagnostics::event("desktop", "open_window", "error");
                 eprintln!("failed to open FactorSeal Desktop: {error}");
-                return;
+                return false;
             }
         }
     }
     refresh_tray(cx);
-    refresh_desktop_snapshot(runtime, cx);
+    true
 }
 
 fn hide_desktop(cx: &mut App) {
@@ -4657,7 +4673,7 @@ fn hide_desktop(cx: &mut App) {
         return;
     };
     cx.global_mut::<DesktopWindow>().visible = false;
-    dismiss_secret_service_prompts(cx);
+    dismiss_unlock_prompts(cx);
     refresh_tray(cx);
     if let Err(error) = handle.update(cx, |_, window, cx| {
         remember_desktop(window, cx);
@@ -4928,7 +4944,7 @@ fn open_desktop_window(
                 }
                 window.set_visible(false);
                 cx.global_mut::<DesktopWindow>().visible = false;
-                dismiss_secret_service_prompts(cx);
+                dismiss_unlock_prompts(cx);
                 refresh_tray(cx);
                 false
             });
@@ -5076,6 +5092,12 @@ fn sync_secret_service(snapshot: &Snapshot, cx: &mut App) {
 
 /// A hidden window cannot answer an unlock prompt. Complete pending prompts
 /// as dismissed so waiting clients get an answer instead of a hang.
+fn dismiss_unlock_prompts(cx: &mut App) {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    sudo::cancel_unlock(cx);
+    dismiss_secret_service_prompts(cx);
+}
+
 fn dismiss_secret_service_prompts(cx: &mut App) {
     #[cfg(target_os = "linux")]
     if access::is_open(cx) {

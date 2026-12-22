@@ -14,12 +14,14 @@ use gpui_component::{
 };
 use smol::{Async, Timer, channel, future};
 
-use super::{DesktopRuntime, RuntimeGlobal, Snapshot};
+use super::{DesktopRuntime, DesktopWindow, RuntimeGlobal, Snapshot};
 use crate::controls::button;
 
 #[derive(Default)]
 struct SudoApproval {
     listener: Option<([u8; 32], Task<()>)>,
+    // Unlocking can only resume the review. Only the prompt can approve.
+    unlock: Option<channel::Sender<()>>,
     prompt: Option<(AnyWindowHandle, channel::Sender<bool>)>,
 }
 impl Global for SudoApproval {}
@@ -37,11 +39,15 @@ pub(crate) fn listening(fingerprint: &[u8; 32], cx: &App) -> bool {
 }
 
 pub(super) fn update(snapshot: &Snapshot, cx: &mut App) {
-    let Snapshot::Unsealed {
+    // The public key is available while sealed. Keep the same listener and
+    // PAM connection alive across the transition to the owned, live vault.
+    let (Snapshot::Sealed { metadata, .. }
+    | Snapshot::Unlocking { metadata, .. }
+    | Snapshot::Unsealed {
         metadata,
         owned: true,
         ..
-    } = snapshot
+    }) = snapshot
     else {
         cx.global_mut::<SudoApproval>().listener = None;
         close(cx);
@@ -50,6 +56,17 @@ pub(super) fn update(snapshot: &Snapshot, cx: &mut App) {
     let key = metadata.public_signing_key();
     let fingerprint = sudo::key_fingerprint(key);
     if listening(&fingerprint, cx) {
+        match snapshot {
+            Snapshot::Unsealed { .. } => {
+                if let Some(resume) = cx.global_mut::<SudoApproval>().unlock.take() {
+                    let _ = resume.try_send(());
+                }
+            }
+            Snapshot::Sealed { error: Some(_), .. } => close(cx),
+            // A refresh while sealed must not dismiss a pending unlock.
+            Snapshot::Sealed { .. } | Snapshot::Unlocking { .. } => close_review(cx),
+            _ => {}
+        }
         return;
     }
     cx.global_mut::<SudoApproval>().listener = None;
@@ -84,7 +101,7 @@ async fn serve(
 ) -> std::io::Result<()> {
     loop {
         let (socket, _) = listener.accept().await?;
-        // Include request parsing and window creation in the prompt budget.
+        // Parsing, unlocking and review share the original PAM deadline.
         let deadline =
             Instant::now() + sudo::APPROVAL_TIMEOUT.saturating_sub(Duration::from_secs(2));
         let Ok((socket, request)) = smol::unblock(move || read_request(socket.into_inner()?)).await
@@ -97,17 +114,23 @@ async fn serve(
         if Instant::now() >= deadline {
             continue;
         }
-        let Some(decision) = cx.update(|cx| show(&request, cx)) else {
-            continue;
-        };
         let active = async {
-            let approved = approved_before(&socket, decision, deadline).await;
-            cx.update(close);
-            if !approved {
+            let unlock = cx.update(request_unlock);
+            let approved = approved_before(&socket, deadline, unlock, || {
+                cx.update(|cx| show(&request, cx))
+            })
+            .await;
+            let still_open = cx.update(|cx| {
+                let open = cx.global::<SudoApproval>().prompt.is_some();
+                close(cx);
+                open
+            });
+            if !approved || !still_open {
                 return;
             }
             let runtime = Arc::clone(&runtime);
             if let Ok(signature) = smol::unblock(move || runtime.sign_sudo_approval(request)).await
+                && Instant::now() < deadline
                 && let Ok(socket) = socket.into_inner()
             {
                 let _ = smol::unblock(move || {
@@ -127,8 +150,9 @@ async fn serve(
 
 async fn approved_before(
     socket: &Async<UnixStream>,
-    decision: channel::Receiver<bool>,
     deadline: Instant,
+    unlock: Option<channel::Receiver<()>>,
+    review: impl FnOnce() -> Option<channel::Receiver<bool>>,
 ) -> bool {
     let disconnected = async {
         let _ = socket.read_with(|mut socket| socket.read(&mut [0])).await;
@@ -138,7 +162,20 @@ async fn approved_before(
         Timer::at(deadline).await;
         false
     };
-    let response = async { decision.recv().await.unwrap_or(false) };
+    let response = async {
+        if let Some(unlock) = unlock
+            && unlock.recv().await.is_err()
+        {
+            return false;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        let Some(decision) = review() else {
+            return false;
+        };
+        decision.recv().await.unwrap_or(false)
+    };
     future::or(expired, future::or(disconnected, response)).await && Instant::now() < deadline
 }
 
@@ -170,7 +207,70 @@ fn read_request(socket: UnixStream) -> std::io::Result<(UnixStream, Request)> {
     Ok((socket, request))
 }
 
+fn request_unlock(cx: &mut App) -> Option<channel::Receiver<()>> {
+    if !matches!(
+        cx.global::<DesktopWindow>().snapshot,
+        Snapshot::Sealed { .. } | Snapshot::Unlocking { .. }
+    ) {
+        return None;
+    }
+    let (resume, wait) = channel::bounded(1);
+    if !super::present_desktop(cx) {
+        // The sender drops, so the waiting request is denied.
+        return Some(wait);
+    }
+    let view = cx
+        .global::<DesktopWindow>()
+        .view
+        .lock()
+        .ok()
+        .and_then(|view| view.clone());
+    if let Some(view) = view {
+        cx.global_mut::<SudoApproval>().unlock = Some(resume);
+        view.update(cx, |view, cx| {
+            view.settings_open = false;
+            view.focus_password = true;
+            cx.notify();
+        });
+    }
+    Some(wait)
+}
+
+pub(super) fn unlock_form(
+    title: &'static str,
+    form: gpui::Div,
+    cx: &App,
+) -> (&'static str, gpui::Div) {
+    if cx
+        .try_global::<SudoApproval>()
+        .is_none_or(|sudo| sudo.unlock.is_none())
+    {
+        return (title, form);
+    }
+    (
+        "Unseal to review a sudo request",
+        form.child(
+            button("cancel-sudo-unlock")
+                .label("Cancel sudo request")
+                .w_full()
+                .on_click(|_, _, cx| cancel_unlock(cx)),
+        ),
+    )
+}
+
+pub(super) fn cancel_unlock(cx: &mut App) {
+    if cx.global_mut::<SudoApproval>().unlock.take().is_some() {
+        cx.refresh_windows();
+    }
+}
+
 fn show(request: &Request, cx: &mut App) -> Option<channel::Receiver<bool>> {
+    if !matches!(
+        cx.global::<DesktopWindow>().snapshot,
+        Snapshot::Unsealed { owned: true, .. }
+    ) {
+        return None;
+    }
     let (respond, receive) = channel::bounded(1);
     let layered = cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some();
     let options = |layered, cx: &App| {
@@ -207,6 +307,11 @@ fn show(request: &Request, cx: &mut App) -> Option<channel::Receiver<bool>> {
 }
 
 fn close(cx: &mut App) {
+    cancel_unlock(cx);
+    close_review(cx);
+}
+
+fn close_review(cx: &mut App) {
     if let Some((handle, _)) = cx.global_mut::<SudoApproval>().prompt.take() {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
     }
@@ -267,6 +372,95 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unlocking_only_opens_review_and_requires_a_separate_decision() {
+        for approve in [true, false] {
+            let (client, _peer) = UnixStream::pair().unwrap();
+            let socket = Async::new(client).unwrap();
+            let (resume, unlock) = channel::bounded(1);
+            let (respond, decision) = channel::bounded(1);
+            let shown = std::cell::Cell::new(false);
+            let mut pending = std::pin::pin!(approved_before(
+                &socket,
+                Instant::now() + sudo::APPROVAL_TIMEOUT,
+                Some(unlock),
+                || {
+                    shown.set(true);
+                    Some(decision)
+                }
+            ));
+
+            assert_eq!(smol::block_on(future::poll_once(&mut pending)), None);
+            assert!(!shown.get());
+            resume.try_send(()).unwrap();
+            assert_eq!(smol::block_on(future::poll_once(&mut pending)), None);
+            assert!(shown.get());
+            respond.try_send(approve).unwrap();
+            assert_eq!(smol::block_on(pending), approve);
+        }
+    }
+
+    #[test]
+    fn cancelling_unlock_cannot_resume_a_later_request() {
+        let (client, _peer) = UnixStream::pair().unwrap();
+        let socket = Async::new(client).unwrap();
+        let (resume, unlock) = channel::bounded(1);
+        drop(resume);
+        assert!(!smol::block_on(approved_before(
+            &socket,
+            Instant::now() + sudo::APPROVAL_TIMEOUT,
+            Some(unlock),
+            || panic!("a cancelled unlock must not open review"),
+        )));
+    }
+
+    #[test]
+    fn disconnect_while_locked_discards_the_pending_request() {
+        let (client, peer) = UnixStream::pair().unwrap();
+        let socket = Async::new(client).unwrap();
+        let (resume, unlock) = channel::bounded(1);
+        let mut pending = std::pin::pin!(approved_before(
+            &socket,
+            Instant::now() + sudo::APPROVAL_TIMEOUT,
+            Some(unlock),
+            || panic!("a disconnected terminal must not open review"),
+        ));
+        assert_eq!(smol::block_on(future::poll_once(&mut pending)), None);
+        drop(peer);
+        assert!(!smol::block_on(pending));
+        assert!(resume.is_closed());
+    }
+
+    #[test]
+    fn unlock_cannot_restart_an_expired_approval_budget() {
+        let (client, _peer) = UnixStream::pair().unwrap();
+        let socket = Async::new(client).unwrap();
+        let (resume, unlock) = channel::bounded(1);
+        resume.try_send(()).unwrap();
+        assert!(!smol::block_on(approved_before(
+            &socket,
+            Instant::now(),
+            Some(unlock),
+            || panic!("an expired request must not open review"),
+        )));
+    }
+
+    #[test]
+    fn sealing_during_review_cancels_the_decision() {
+        let (client, _peer) = UnixStream::pair().unwrap();
+        let socket = Async::new(client).unwrap();
+        let (respond, decision) = channel::bounded(1);
+        let mut pending = std::pin::pin!(approved_before(
+            &socket,
+            Instant::now() + sudo::APPROVAL_TIMEOUT,
+            None,
+            || Some(decision),
+        ));
+        assert_eq!(smol::block_on(future::poll_once(&mut pending)), None);
+        drop(respond);
+        assert!(!smol::block_on(pending));
+    }
+
+    #[test]
     fn expired_prompt_cannot_accept_a_queued_click() {
         let (client, _peer) = UnixStream::pair().unwrap();
         let socket = Async::new(client).unwrap();
@@ -274,8 +468,9 @@ mod tests {
         respond.try_send(true).unwrap();
         assert!(!smol::block_on(approved_before(
             &socket,
-            receive,
-            Instant::now()
+            Instant::now(),
+            None,
+            || Some(receive)
         )));
     }
 
