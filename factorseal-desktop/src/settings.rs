@@ -23,9 +23,28 @@ pub(crate) struct DesktopSettings {
     pub(crate) idle_seconds: u64,
     pub(crate) maximum_seconds: u64,
     pub(crate) generator: factorseal::personal::generator::Options,
+    pub(crate) panes: PaneSizes,
     pub(crate) window: Option<WindowPlacement>,
     pub(crate) page: Option<Page>,
     pub(crate) shortcuts: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct PaneSizes {
+    pub(crate) collapsed: bool,
+    pub(crate) sidebar: f32,
+    pub(crate) list: f32,
+}
+
+impl Default for PaneSizes {
+    fn default() -> Self {
+        Self {
+            collapsed: false,
+            sidebar: 232.,
+            list: 280.,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -72,6 +91,7 @@ impl Default for DesktopSettings {
             idle_seconds: 300,
             maximum_seconds: 28_800,
             generator: factorseal::personal::generator::Options::default(),
+            panes: PaneSizes::default(),
             window: None,
             page: None,
             shortcuts: BTreeMap::new(),
@@ -223,6 +243,11 @@ mod tests {
                 words: 18,
                 digits: false,
                 symbols: true,
+            },
+            panes: PaneSizes {
+                collapsed: true,
+                sidebar: 260.,
+                list: 332.,
             },
             window: Some(WindowPlacement {
                 x: 120.,

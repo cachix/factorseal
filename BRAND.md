@@ -99,10 +99,10 @@ files are historical concepts, not approved production assets.
 | Token | Value | Use |
 | --- | --- | --- |
 | Ink | `#151515` | Primary mark, type, controls, selected navigation |
-| Paper | `#F7F3EA` | Primary light canvas and negative space |
-| Surface | `#FFFCF6` | Cards and raised light surfaces |
-| Quiet | `#68635B` | Supporting text |
-| Border | `#D9D2C7` | Dividers and control outlines |
+| Paper | `#FAFAFA` | Primary light canvas and negative space |
+| Surface | `#FFFFFF` | Cards and raised light surfaces |
+| Quiet | `#606060` | Supporting text |
+| Border | `#DEDEDE` | Dividers and control outlines |
 
 Dark surfaces invert Ink and Paper. The mark remains one color.
 

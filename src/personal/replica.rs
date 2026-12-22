@@ -21,6 +21,10 @@ pub struct PersonalUpdate {
     item_id: String,
     #[serde(with = "changes_encoding")]
     changes: Vec<Vec<u8>>,
+    // Added only at publication time. Replica saves contain changes alone.
+    #[cfg(feature = "personal-sync")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) passkey_keys: Vec<super::passkey::PasskeyKey>,
 }
 impl Drop for PersonalUpdate {
     fn drop(&mut self) {
@@ -35,7 +39,12 @@ impl std::fmt::Debug for PersonalUpdate {
 }
 impl PersonalUpdate {
     pub fn new(item_id: String, changes: Vec<Vec<u8>>) -> VaultResult<Self> {
-        let update = Self { item_id, changes };
+        let update = Self {
+            item_id,
+            changes,
+            #[cfg(feature = "personal-sync")]
+            passkey_keys: Vec::new(),
+        };
         update.validate()?;
         Ok(update)
     }
@@ -47,7 +56,29 @@ impl PersonalUpdate {
         PersonalReplica::from_update(self, b"packet-reader")
     }
     pub(crate) fn validate(&self) -> VaultResult<()> {
-        self.replica().map(|_| ())
+        let replica = self.replica()?;
+        #[cfg(feature = "personal-sync")]
+        if !self.passkey_keys.is_empty() {
+            let values = replica.values()?;
+            let [Some(login)] = values.as_slice() else {
+                return Err(invalid());
+            };
+            let mut ids = std::collections::BTreeSet::new();
+            if self.passkey_keys.len() > login.passkeys.len()
+                || !self.passkey_keys.iter().all(|key| {
+                    key.valid()
+                        && ids.insert((&key.rp_id, key.credential_id))
+                        && login
+                            .passkeys
+                            .iter()
+                            .any(|reference| key.matches(&self.item_id, reference))
+                })
+            {
+                return Err(invalid());
+            }
+        }
+        drop(replica);
+        Ok(())
     }
 }
 
@@ -153,6 +184,8 @@ impl PersonalReplica {
         }
         Ok(PersonalUpdate {
             item_id: self.id.clone(),
+            #[cfg(feature = "personal-sync")]
+            passkey_keys: Vec::new(),
             changes: changes.iter().map(|c| c.raw_bytes().to_vec()).collect(),
         })
     }

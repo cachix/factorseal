@@ -655,10 +655,6 @@ async fn dbus_caller_identity_async(name: &str) -> VaultResult<(CallerIdentity, 
     let cwd = fs::canonicalize(format!("/proc/{pid}/cwd"))
         .map_err(|_| VaultError::AuthorizationRequired)?;
     let folder = cwd
-        .ancestors()
-        .find(|folder| folder.join("secretspec.toml").is_file())
-        .unwrap_or(&cwd);
-    let folder = folder
         .to_str()
         .ok_or(VaultError::AuthorizationRequired)?
         .to_owned();

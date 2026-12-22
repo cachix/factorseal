@@ -415,10 +415,10 @@ private fun highlighted(
 ): AnnotatedString {
     val start = if (query.isEmpty()) -1 else text.lowercase().indexOf(query)
     if (start < 0) return AnnotatedString(text)
-    val color = Theme.colors.warning.copy(alpha = 0.35f)
+    val match = SpanStyle(color = Theme.colors.background, background = Theme.colors.foreground)
     return buildAnnotatedString {
         append(text.substring(0, start))
-        withStyle(SpanStyle(background = color)) { append(text.substring(start, start + query.length)) }
+        withStyle(match) { append(text.substring(start, start + query.length)) }
         append(text.substring(start + query.length))
     }
 }

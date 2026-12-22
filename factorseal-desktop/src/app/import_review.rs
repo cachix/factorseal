@@ -217,6 +217,7 @@ fn change_label(change: &ImportChange) -> &str {
         ImportChange::Source => "Other data",
         ImportChange::Field(label) => label,
         ImportChange::OtherFields => "Other fields",
+        ImportChange::Passkeys => "Passkeys",
     }
 }
 
@@ -402,7 +403,9 @@ impl DesktopView {
             .w_full()
             .min_w_0()
             .items_center()
-            .gap_4()
+            .flex_wrap()
+            .gap_x_4()
+            .gap_y_3()
             .child(
                 Self::section_header_tile(
                     icon_tile(56. / 16., theme).child(
@@ -414,9 +417,17 @@ impl DesktopView {
                     file_name,
                     cx,
                 )
-                .flex_1(),
+                .flex_grow(1.)
+                .flex_basis(rems(14.)),
             )
-            .child(h_flex().flex_none().gap_2().children(actions))
+            .child(
+                h_flex()
+                    .ml_auto()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap_2()
+                    .children(actions),
+            )
     }
 
     fn render_import_message(
@@ -492,11 +503,15 @@ impl DesktopView {
             } else {
                 "Import"
             };
-            let label = match (busy, review.is_restore, count) {
-                (true, true, _) => "Restoring".to_owned(),
-                (true, false, _) => "Importing".to_owned(),
-                (false, _, 0) => action.to_owned(),
-                (false, _, count) => format!("{action} {}", items_label(count)),
+            let label = if count == 0 {
+                action.to_owned()
+            } else {
+                format!("{action} {}", items_label(count))
+            };
+            let progress = if review.is_restore {
+                "Restoring"
+            } else {
+                "Importing"
             };
             (
                 vec![
@@ -504,10 +519,8 @@ impl DesktopView {
                         .label("Cancel")
                         .disabled(busy)
                         .on_click(cx.listener(|view, _, _, cx| view.cancel_import_review(cx))),
-                    button("confirm-import-review")
+                    crate::controls::status_button("confirm-import-review", label, progress, busy)
                         .primary()
-                        .label(label)
-                        .loading(busy)
                         .disabled(busy || count == 0)
                         .on_click(cx.listener(|view, _, _, cx| view.confirm_import_review(cx))),
                 ],

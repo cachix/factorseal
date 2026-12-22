@@ -71,9 +71,33 @@ jobs:
           devenv shell -- node --test extensions/browser/*.test.mjs
       - name: Run Clippy
         run: devenv shell -- cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - name: Build native binaries
+        run: devenv shell -- cargo build -p factorseal --all-features --bins
+      - name: Verify the Chromium passkey lifecycle
+        run: |
+          devenv shell -- npm ci --prefix extensions/browser/tests --ignore-scripts --no-audit
+          chromium=$(nix --extra-experimental-features 'nix-command flakes' build --inputs-from . --no-link --print-out-paths nixpkgs#chromium)
+          # Give only this pinned executable the user namespaces Chromium needs
+          # for its sandbox on Ubuntu. The Nix store has no setuid helpers.
+          if [[ $(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null) == 1 ]]; then
+            unwrapped=$(nix-store --query --references "$chromium" | grep -E '/[a-z0-9]+-chromium-unwrapped-[0-9.]+$')
+            browser="$unwrapped/libexec/chromium/chromium"
+            test -x "$browser"
+            cat > "$RUNNER_TEMP/factorseal-chromium" <<EOF
+          abi <abi/4.0>,
+          include <tunables/global>
+          $browser flags=(unconfined) {
+            userns,
+          }
+          EOF
+            sudo apparmor_parser -r "$RUNNER_TEMP/factorseal-chromium"
+          fi
+          devenv shell -- env FACTORSEAL_CHROMIUM="$chromium/bin/chromium" \
+            FACTORSEAL_WEBAUTHN_SERVER=extensions/browser/tests/node_modules/@simplewebauthn/server/esm/index.js \
+            cargo test -p factorseal --lib --all-features -- --ignored --nocapture \
+            chromium::chromium_passkey_lifecycle verifies_passkey_with_simplewebauthn
       - name: Run tests
         run: |
-          devenv shell -- cargo build -p factorseal --all-features --bins
           devenv shell -- sh -c '
             set -eu
             bash scripts/test-with-dbus.sh cargo test --workspace --all-targets --all-features

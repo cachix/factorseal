@@ -14,6 +14,7 @@ apple-credential-exchange = []
 
 [dependencies]
 anyhow = "1.0"
+base64 = "0.22.1"
 directories = "6.0"
 factorseal = { path = "..", default-features = false, features = ["vault-client", "key-protection", "personal-tools", "personal-qr", "diagnostics", "transfer"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
@@ -46,7 +47,6 @@ sentry = { version = "0.49.2", default-features = false, features = ["backtrace"
 smol = "2.0"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-base64 = "0.22.1"
 getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"] }
 getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
 getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }

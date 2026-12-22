@@ -24,6 +24,7 @@ pub enum ImportChange {
     Source,
     Field(String),
     OtherFields,
+    Passkeys,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

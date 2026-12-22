@@ -6,6 +6,7 @@ use gpui::Keystroke;
 pub(crate) enum Shortcut {
     OpenPalette,
     FocusSearch,
+    ToggleSidebar,
     NewLogin,
     EditItem,
     SaveItem,
@@ -20,9 +21,10 @@ pub(crate) enum Shortcut {
 }
 
 impl Shortcut {
-    pub(crate) const ALL: [Self; 13] = [
+    pub(crate) const ALL: [Self; 14] = [
         Self::OpenPalette,
         Self::FocusSearch,
+        Self::ToggleSidebar,
         Self::NewLogin,
         Self::EditItem,
         Self::SaveItem,
@@ -40,6 +42,7 @@ impl Shortcut {
         match self {
             Self::OpenPalette => "open-palette",
             Self::FocusSearch => "focus-search",
+            Self::ToggleSidebar => "toggle-sidebar",
             Self::NewLogin => "new-login",
             Self::EditItem => "edit-item",
             Self::SaveItem => "save-item",
@@ -58,6 +61,7 @@ impl Shortcut {
         match self {
             Self::OpenPalette => "Search items and actions",
             Self::FocusSearch => "Search the vault",
+            Self::ToggleSidebar => "Toggle sidebar",
             Self::NewLogin => "New login",
             Self::EditItem => "Edit item",
             Self::SaveItem => "Save changes",
@@ -76,6 +80,7 @@ impl Shortcut {
         match self {
             Self::OpenPalette => &["secondary-k", "secondary-shift-p"],
             Self::FocusSearch => &["secondary-f"],
+            Self::ToggleSidebar => &["secondary-b"],
             Self::NewLogin => &["secondary-n"],
             Self::EditItem => &["secondary-e"],
             Self::SaveItem => &["secondary-s"],

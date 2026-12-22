@@ -19,6 +19,15 @@ test('origin boundaries include scheme, subdomain, credentials, and port',()=>{
   assert.notEqual(origin('https://evil.example.com'),origin('https://example.com'));
   for(const url of ['http://example.com','https://u:p@example.com','data:text/html,hi'])assert.throws(()=>origin(url));
 });
+test('passkey prefilter keeps HTTPS host and parent label boundaries',()=>{
+  const request={rp_id:'example.com',challenge:'A'.repeat(43),ceremony:{type:'get',allow:null}};
+  const accepts=site=>globalThis.FactorSealCore.passkeyRequest(request,site);
+  assert.equal(accepts('https://example.com'),true);
+  assert.equal(accepts('https://login.example.com:8443'),true);
+  for(const site of ['https://badexample.com','https://example.com.test','http://login.example.com']) {
+    assert.equal(accepts(site),false);
+  }
+});
 test('strict responses and UTF-8 field decoding',()=>{
   assert.equal(decode(Buffer.from('秘密').toString('base64')),'秘密');
   assert.throws(()=>validateResponse({type:'fill',username:'a',password:'b',export:'all'}));

@@ -2,7 +2,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" role="img" aria-labelledby="title description">
   <title id="title">FactorSeal application icon</title>
   <desc id="description">An Ink chip and tapered keyhole on a Paper application tile.</desc>
-  <rect width="160" height="160" rx="34" fill="#F7F3EA"/>
+  <rect width="160" height="160" rx="34" fill="#FAFAFA"/>
   <g transform="translate(16 16) scale(.8)">
   <g fill="#151515">
     <path fill-rule="evenodd" d="M37 32H123A5 5 0 0 1 128 37V123A5 5 0 0 1 123 128H37A5 5 0 0 1 32 123V37A5 5 0 0 1 37 32Z M80 50 C71.36 50 64.356 57.004 64.356 65.644 C64.356 72.097 68.263 77.636 73.84 80.028 L69.142 110 H91.965 L86.702 79.783 C91.988 77.273 95.644 71.886 95.644 65.644 C95.644 57.004 88.64 50 80 50 Z"/>

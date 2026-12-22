@@ -298,6 +298,11 @@ impl SecretInputState {
     pub(crate) fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
     }
+    pub(crate) fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.selection = 0..self.secret.text.len();
+        self.reversed = false;
+        cx.notify();
+    }
     fn range_byte_offset(&self, range: Range<usize>) -> Range<usize> {
         self.secret.byte_offset(range.start)..self.secret.byte_offset(range.end)
     }
@@ -358,11 +363,7 @@ impl SecretInputState {
                 secondary: false,
                 shift: modifiers.shift,
             }),
-            "a" if command => {
-                self.selection = 0..self.secret.text.len();
-                self.reversed = false;
-                cx.notify();
-            }
+            "a" if command => self.select_all(cx),
             "v" if command => {
                 if let Some(item) = cx.read_from_clipboard() {
                     match item.text() {

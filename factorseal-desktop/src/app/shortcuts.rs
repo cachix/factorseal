@@ -17,6 +17,8 @@ use crate::{keymap::Shortcut, settings_view::Section};
 pub(super) const CONTEXT: &str = "FactorsealDesktop";
 pub(super) const LIST_CONTEXT: &str = "FactorsealList";
 pub(super) const SIDEBAR_CONTEXT: &str = "FactorsealSidebar";
+pub(super) const EXPIRY_MONTH: &str = "FactorsealExpiryMonth";
+pub(super) const EXPIRY_YEAR: &str = "FactorsealExpiryYear";
 const SIDEBAR_INPUT_CONTEXT: &str = "FactorsealSidebar > Input";
 const OUTSIDE_DIALOG_CONTEXT: &str = "FactorsealDesktop && !Dialog";
 const OUTSIDE_TEXT_CONTEXT: &str = "FactorsealDesktop && !Dialog && !Input && !FactorsealSecret";
@@ -27,9 +29,11 @@ actions!(
     factorseal_desktop,
     [
         OpenPalette,
+        ToggleSidebar,
         SelectNext,
         SelectPrevious,
         OpenSelected,
+        SwitchExpiryPart,
         CopyPassword,
         CopyUsername,
         GoBack,
@@ -46,7 +50,7 @@ const ACTIONS_SECTION: usize = 0;
 const PAGES_SECTION: usize = 1;
 const ITEMS_SECTION: usize = 2;
 
-const PALETTE_ACTIONS: [Shortcut; 12] = [
+const PALETTE_ACTIONS: [Shortcut; 13] = [
     Shortcut::NewLogin,
     Shortcut::EditItem,
     Shortcut::SaveItem,
@@ -56,6 +60,7 @@ const PALETTE_ACTIONS: [Shortcut; 12] = [
     Shortcut::Undo,
     Shortcut::Redo,
     Shortcut::FocusSearch,
+    Shortcut::ToggleSidebar,
     Shortcut::OpenSettings,
     Shortcut::ShowShortcuts,
     Shortcut::SealVault,
@@ -64,6 +69,7 @@ const PALETTE_ACTIONS: [Shortcut; 12] = [
 fn shortcut_icon(shortcut: Shortcut) -> gpui_component::Icon {
     match shortcut {
         Shortcut::NewLogin => IconName::Plus.into(),
+        Shortcut::ToggleSidebar => IconName::PanelLeft.into(),
         Shortcut::EditItem => Glyph::Pencil.into(),
         Shortcut::SaveItem => IconName::Check.into(),
         Shortcut::CopyPassword | Shortcut::CopyUsername => IconName::Copy.into(),
@@ -100,12 +106,12 @@ impl PalettePage {
     fn icon(&self) -> gpui_component::Icon {
         match self {
             Self::PersonalSecrets => IconName::User.into(),
-            Self::Select(VaultSelection::Category(kind)) => sidebar_category_icon(*kind),
+            Self::Select(VaultSelection::Category(kind)) => sidebar_category_icon(*kind).outline(),
             Self::Select(VaultSelection::Devices) => IconName::Network.into(),
             Self::Select(VaultSelection::TransferCredentials) => Glyph::Transfer.into(),
             Self::Select(VaultSelection::BackupVault) => IconName::HardDrive.into(),
             Self::Select(_) => IconName::Inbox.into(),
-            Self::Settings(section) => section.icon(),
+            Self::Settings(section) => section.icon().outline(),
         }
     }
 
@@ -191,6 +197,7 @@ fn shortcut_action(shortcut: Shortcut) -> Box<dyn gpui::Action> {
     match shortcut {
         Shortcut::OpenPalette => Box::new(OpenPalette),
         Shortcut::FocusSearch => Box::new(FocusSearch),
+        Shortcut::ToggleSidebar => Box::new(ToggleSidebar),
         Shortcut::NewLogin => Box::new(NewLogin),
         Shortcut::EditItem => Box::new(EditItem),
         Shortcut::SaveItem => Box::new(SaveItem),
@@ -208,6 +215,11 @@ fn shortcut_action(shortcut: Shortcut) -> Box<dyn gpui::Action> {
 fn shortcut_bindings(shortcut: Shortcut, keys: &str) -> Vec<KeyBinding> {
     match shortcut {
         Shortcut::OpenPalette => vec![KeyBinding::new(keys, OpenPalette, Some(CONTEXT))],
+        Shortcut::ToggleSidebar => vec![KeyBinding::new(
+            keys,
+            ToggleSidebar,
+            Some(OUTSIDE_TEXT_CONTEXT),
+        )],
         Shortcut::FocusSearch => vec![
             KeyBinding::new(keys, FocusSearch, None),
             KeyBinding::new(keys, FocusSearch, Some("Input")),
@@ -273,6 +285,9 @@ pub(super) fn bind_keys(cx: &mut App) {
         KeyBinding::new("up", SelectPrevious, Some(OUTSIDE_DIALOG_CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(SIDEBAR_INPUT_CONTEXT)),
         KeyBinding::new("enter", OpenSelected, Some(LIST_CONTEXT)),
+        KeyBinding::new("tab", SwitchExpiryPart, Some(EXPIRY_MONTH)),
+        KeyBinding::new("/", SwitchExpiryPart, Some(EXPIRY_MONTH)),
+        KeyBinding::new("shift-tab", SwitchExpiryPart, Some(EXPIRY_YEAR)),
     ]);
     apply_shortcuts(cx);
 }
@@ -406,24 +421,14 @@ fn revealed_offset(
 }
 
 fn copy_field_index(item: &PersonalSecret, target: CopyTarget) -> Option<usize> {
-    let fields: Vec<_> = item
-        .sections
-        .iter()
-        .flat_map(|section| &section.fields)
-        .collect();
-    let by_id = |id: &str| fields.iter().position(|field| field.id == id);
-    match target {
-        CopyTarget::Password => by_id("password").or_else(|| {
-            fields
-                .iter()
-                .position(|field| field.field_type == PersonalFieldType::Concealed)
-        }),
-        CopyTarget::Username => by_id("username").or_else(|| {
-            fields
-                .iter()
-                .position(|field| field.field_type == PersonalFieldType::Email)
-        }),
-    }
+    let (id, fallback) = match target {
+        CopyTarget::Password => ("password", PersonalFieldType::Concealed),
+        CopyTarget::Username => ("username", PersonalFieldType::Email),
+    };
+    let fields = || item.sections.iter().flat_map(|section| &section.fields);
+    fields()
+        .position(|field| field.id == id)
+        .or_else(|| fields().position(|field| field.field_type == fallback))
 }
 
 fn list_entries<'a>(
@@ -580,9 +585,9 @@ fn palette_items(entries: &[factorseal::VaultEntryMetadata]) -> CommandGroup {
             let (label, detail) = vault_entry_label(entry);
             let row_label = label.clone();
             let icon = if is_personal_secret(entry) {
-                personal_kind_icon(personal_entry_kind(entry))
+                personal_kind_icon(personal_entry_kind(entry)).outline()
             } else {
-                sidebar_category_icon(entry.document_kind)
+                sidebar_category_icon(entry.document_kind).outline()
             };
             CommandItem::new()
                 .label(label)
@@ -620,6 +625,9 @@ impl DesktopView {
             .capture_action(cx.listener(Self::paste_qr_action))
             .on_action(cx.listener(Self::paste_qr_code))
             .on_action(cx.listener(Self::open_palette))
+            .on_action(
+                cx.listener(|view, _: &ToggleSidebar, window, cx| view.toggle_sidebar(window, cx)),
+            )
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::open_selected))
@@ -829,6 +837,7 @@ impl DesktopView {
                 if is_personal_secret(entry));
         match shortcut {
             Shortcut::EditItem => viewing,
+            Shortcut::ToggleSidebar => !self.panes.single(),
             Shortcut::CopyPassword => viewing && self.copy_index(CopyTarget::Password).is_some(),
             Shortcut::CopyUsername => viewing && self.copy_index(CopyTarget::Username).is_some(),
             Shortcut::SaveItem => self.item_editor.is_some(),
@@ -971,6 +980,16 @@ impl DesktopView {
                 .and_then(|item| copy_field_index(item, target))
                 .filter(|index| self.personal_detail.has_value(*index)),
             _ => None,
+        }
+    }
+
+    pub(super) fn copy_button_hint(&self, button: Button, index: usize, title: String) -> Button {
+        if self.copy_index(CopyTarget::Password) == Some(index) {
+            button.tooltip_with_action(title, &CopyPassword, Some(CONTEXT))
+        } else if self.copy_index(CopyTarget::Username) == Some(index) {
+            button.tooltip_with_action(title, &CopyUsername, Some(CONTEXT))
+        } else {
+            button
         }
     }
 
@@ -1150,7 +1169,7 @@ impl DesktopView {
             dialog
                 .on_close(move |_, _, _| overlay.set(false))
                 .py(SHEET_PADDING)
-                .width(px(440.))
+                .width(window.rem_size() * 28.)
                 .when_some(height.get(), |dialog, height| {
                     dialog.margin_top(centered_top(view_height, height))
                 })

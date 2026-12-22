@@ -20,6 +20,19 @@ after 5 minutes idle and 8 hours in total. Change both in **Settings**.
 
 Only personal secrets sync.
 
+## Website passkeys
+
+Update FactorSeal on all paired devices before using passkeys. In the
+[Chromium extension](../extensions/browser/README.md#website-passkeys), pair
+the browser, enable detection for the HTTPS site and reload it. Choose the
+site's passkey option. Check the domain and account in Desktop, then verify
+with a vault unlock method. Unsupported requests go to the browser.
+
+Open the Website Login to see or remove individual passkeys. Active passkeys
+sync with the login and are included in encrypted FactorSeal backups. Skipping
+a login during restore skips its passkeys too. To revoke access for all copies,
+remove the credential in the website's account settings as well.
+
 ## Back up
 
 **Back up vault** saves an encrypted file with its own passphrase. Restore it

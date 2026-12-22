@@ -18,6 +18,15 @@ mod envelope;
 pub mod fuzzing;
 mod history;
 mod keys;
+#[cfg(feature = "browser")]
+pub mod passkey;
+#[cfg(any(
+    feature = "browser",
+    all(feature = "key-protection", feature = "vault-client")
+))]
+pub(crate) mod passkey_backup;
+#[cfg(feature = "browser")]
+pub use passkey_backup::PasskeyBackupEntry;
 #[cfg(feature = "key-protection")]
 mod protection;
 mod protocol;
@@ -92,7 +101,7 @@ use sha2::{Digest, Sha256};
 #[cfg(all(feature = "key-protection", feature = "vault-client"))]
 pub use archive::{
     VaultArchive, VaultArchiveEntry, decrypt_vault_archive, encrypt_vault_archive,
-    read_vault_export,
+    read_vault_archive, read_vault_export,
 };
 #[cfg(feature = "vault-store")]
 pub(crate) use document::{

@@ -52,6 +52,6 @@ private fun shield(controller: UIViewController): UIView = UIView(frame = contro
         if (controller.traitCollection.userInterfaceStyle == UIUserInterfaceStyle.UIUserInterfaceStyleDark) {
             UIColor(red = 0x15 / 255.0, green = 0x15 / 255.0, blue = 0x15 / 255.0, alpha = 1.0)
         } else {
-            UIColor(red = 0xF7 / 255.0, green = 0xF3 / 255.0, blue = 0xEA / 255.0, alpha = 1.0)
+            UIColor(red = 0xFA / 255.0, green = 0xFA / 255.0, blue = 0xFA / 255.0, alpha = 1.0)
         }
 }

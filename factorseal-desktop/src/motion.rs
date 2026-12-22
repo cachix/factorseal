@@ -1,18 +1,14 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationElement, AnimationExt as _, ElementId, IntoElement, Motion, Styled, px,
+    Animation, AnimationElement, AnimationExt as _, ElementId, Hsla, IntoElement, Motion,
+    ParentElement, Styled,
 };
 use gpui_component::animation::ease_out_cubic;
 
 const ENTER_DURATION: Duration = Duration::from_millis(160);
-const NAVIGATE_DURATION: Duration = Duration::from_millis(200);
-const NAVIGATE_TRAVEL: f32 = 20.;
-const PATIENCE: Duration = Duration::from_millis(400);
-pub(crate) const SETTLE: Duration = Duration::from_millis(400);
 const HOVER_DURATION: Duration = Duration::from_millis(120);
 pub(crate) const LEAVE_DURATION: Duration = Duration::from_millis(140);
-const ENTER_TRAVEL: f32 = 6.;
 
 pub(crate) fn enter<E: IntoElement + Styled + 'static>(
     id: impl Into<ElementId>,
@@ -21,28 +17,7 @@ pub(crate) fn enter<E: IntoElement + Styled + 'static>(
     element.with_animation(
         id,
         Animation::new(ENTER_DURATION).with_easing(ease_out_cubic),
-        |element, delta| element.top(px(ENTER_TRAVEL * (1. - delta))).opacity(delta),
-    )
-}
-
-pub(crate) fn navigate<E: IntoElement + Styled + 'static>(
-    id: impl Into<ElementId>,
-    direction: i8,
-    element: E,
-) -> AnimationElement<E> {
-    element.with_animation(
-        id,
-        Animation::new(NAVIGATE_DURATION).with_easing(ease_out_cubic),
-        move |element, delta| {
-            let rest = 1. - delta;
-            if direction == 0 {
-                element.top(px(ENTER_TRAVEL * rest)).opacity(delta)
-            } else {
-                element
-                    .left(px(NAVIGATE_TRAVEL * f32::from(direction) * rest))
-                    .opacity(delta)
-            }
-        },
+        |element, delta| element.opacity(0.32 + 0.68 * delta),
     )
 }
 
@@ -57,26 +32,13 @@ pub(crate) fn fade<E: IntoElement + Styled + 'static>(
     )
 }
 
-pub(crate) fn after_a_moment<E: IntoElement + Styled + 'static>(
-    id: impl Into<ElementId>,
-    element: E,
-) -> AnimationElement<E> {
-    element.with_animation(
-        id,
-        Animation::new(PATIENCE).with_easing(|delta| ((delta - 0.6) / 0.4).clamp(0., 1.)),
-        Styled::opacity,
-    )
-}
-
 pub(crate) fn leave<E: IntoElement + Styled + 'static>(
     id: impl Into<ElementId>,
     element: E,
 ) -> AnimationElement<E> {
-    element.with_animation(
-        id,
-        Animation::new(LEAVE_DURATION).with_easing(ease_out_cubic),
-        |element, delta| element.top(px(ENTER_TRAVEL * delta)).opacity(1. - delta),
-    )
+    element.with_animation(id, Animation::new(LEAVE_DURATION), |element, delta| {
+        element.opacity(1. - delta * delta)
+    })
 }
 
 pub(crate) fn change() -> Motion {
@@ -85,4 +47,22 @@ pub(crate) fn change() -> Motion {
 
 pub(crate) fn hover() -> Motion {
     Motion::new(HOVER_DURATION).with_easing(ease_out_cubic)
+}
+
+pub(crate) fn copy_check(copy: u64, color: Hsla) -> impl IntoElement {
+    gpui::div().size_4().child(
+        gpui::div()
+            .h_full()
+            .overflow_hidden()
+            .child(
+                gpui_component::Icon::new(gpui_component::IconName::Check)
+                    .size_4()
+                    .text_color(color),
+            )
+            .with_animation(
+                ("copy-check", copy),
+                Animation::new(Duration::from_millis(180)),
+                |clip, t| clip.w(gpui::relative(t)),
+            ),
+    )
 }

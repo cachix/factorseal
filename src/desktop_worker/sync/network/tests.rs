@@ -9,6 +9,7 @@ struct Device {
     inner: Arc<Inner>,
     task: tokio::task::JoinHandle<()>,
     join_callbacks: Arc<AtomicUsize>,
+    inventory_changes: Arc<AtomicUsize>,
 }
 impl Device {
     async fn new(item: Option<&PersonalSecret>) -> Self {
@@ -40,6 +41,8 @@ impl Device {
         );
         let host = Arc::clone(&service);
         let join_callbacks = Arc::new(AtomicUsize::new(0));
+        let inventory_changes = Arc::new(AtomicUsize::new(0));
+        let changes = Arc::clone(&inventory_changes);
         let joins = Arc::clone(&join_callbacks);
         let endpoint = Endpoint::builder(presets::Minimal)
             .alpns(vec![ALPN.to_vec(), PAIR_ALPN.to_vec(), GROUP_ALPN.to_vec()])
@@ -53,7 +56,11 @@ impl Device {
                 if matches!(&command, Command::Join { .. }) {
                     joins.fetch_add(1, Ordering::Relaxed);
                 }
-                command.execute(&host).map_err(err)
+                let reply = command.execute(&host).map_err(err)?;
+                if matches!(reply, Reply::InventoryChanged) {
+                    changes.fetch_add(1, Ordering::Relaxed);
+                }
+                Ok(reply)
             }),
             group: Mutex::new(None),
             courier: Mutex::new(None),
@@ -74,6 +81,7 @@ impl Device {
             inner,
             task,
             join_callbacks,
+            inventory_changes,
         }
     }
     fn know(&self, other: &Self) {
@@ -272,6 +280,10 @@ async fn approved_pairing_and_sealed_courier_deliver_after_sender_disconnects() 
             > 0
     );
     c.inner.local().await.unwrap();
+    assert_eq!(c.inventory_changes.load(Ordering::Relaxed), 1);
+    // Polling the same spool again must not invalidate an open login.
+    c.inner.local().await.unwrap();
+    assert_eq!(c.inventory_changes.load(Ordering::Relaxed), 1);
     let values = c.service.personal_sync_conflicts(&item.id).unwrap().values;
     assert_eq!(values, vec![Some(item)]);
     assert_eq!(c.service.personal_sync_status().unwrap().readers, 3);
@@ -520,4 +532,20 @@ async fn invitation_transport_timeout_does_not_call_the_joining_host() {
             .unwrap()
             .joining
     );
+}
+
+// The VM test uses the same direct-address injection as the in-process tests.
+#[cfg(all(target_os = "linux", feature = "browser", feature = "transfer"))]
+impl Manager {
+    pub(crate) fn test_address(&self) -> EndpointAddr {
+        self.inner.endpoint.addr()
+    }
+
+    pub(crate) fn add_test_peer(&self, address: EndpointAddr) {
+        self.inner
+            .peers
+            .lock()
+            .unwrap()
+            .insert(*address.id.as_bytes(), address);
+    }
 }

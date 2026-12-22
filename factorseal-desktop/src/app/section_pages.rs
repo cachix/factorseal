@@ -33,17 +33,17 @@ impl SectionRow {
         }
     }
 
-    fn icon(self) -> gpui_component::Icon {
+    fn icon(self) -> NavigationIcon {
         match self {
             Self::Settings(section) => section.icon(),
             Self::Transfer { import: false } | Self::Backup { restore: false } => {
-                Glyph::Download.into()
+                NavigationIcon::Download
             }
             Self::Transfer { import: true } | Self::Backup { restore: true } => {
-                Glyph::Upload.into()
+                NavigationIcon::Upload
             }
-            Self::Device(_) => IconName::Network.into(),
-            Self::Activity(_) => Glyph::Clock.into(),
+            Self::Device(_) => NavigationIcon::Network,
+            Self::Activity(_) => NavigationIcon::Clock,
         }
     }
 }
@@ -163,7 +163,7 @@ impl DesktopView {
     }
 
     pub(super) fn render_section_list(&self, cx: &mut Context<Self>) -> Div {
-        let header = Self::list_header(self.section_list_title(), cx).when(
+        let header = Self::list_header(self.section_list_title()).when(
             self.selected_vault_item == Some(VaultSelection::Devices)
                 && !self.settings_open
                 && !self.device_list(cx).is_empty(),
@@ -202,18 +202,15 @@ impl DesktopView {
                 item
             } else {
                 let (title, detail) = self.section_row_text(row, cx);
-                item.child(
-                    icon_tile(2., &theme)
-                        .child(row.icon().size(rems(1.)).text_color(theme.foreground)),
-                )
-                .child(list_row_text(title, detail, &theme))
+                item.child(list_icon(row.icon(), current, &theme))
+                    .child(list_row_text(current, title, detail, &theme))
             };
             list = list.child(
                 item.when(self.shortcuts.compact, |row| {
                     row.child(
                         gpui_component::Icon::new(IconName::ChevronRight)
                             .flex_none()
-                            .text_color(theme.muted_foreground),
+                            .text_color(row_secondary(current, &theme)),
                     )
                 })
                 .when(highlighted == Some(index), |row| {
@@ -270,6 +267,7 @@ impl DesktopView {
                         div()
                             .text_body()
                             .text_color(theme.muted_foreground)
+                            .truncate()
                             .child(detail),
                     )
                 }),
@@ -286,22 +284,27 @@ impl DesktopView {
     }
 
     pub(super) fn render_section_pane(&self, cx: &mut Context<Self>) -> Div {
-        let pane = v_flex().w_full().gap_4().p_6();
+        let pane = v_flex()
+            .w_full()
+            .min_w_0()
+            .max_w(personal_detail::CONTENT_WIDTH)
+            .mx_auto()
+            .gap_4()
+            .p_6();
         let Some(row) = self.selected_section(cx) else {
             return pane;
         };
         if matches!(row, SectionRow::Transfer { .. } | SectionRow::Backup { .. }) {
             if let Some(review) = &self.import_review {
-                return pane.h_full().min_h_0().child(
-                    self.render_import_review(review, cx)
-                        .max_w(rems(820. / 16.)),
-                );
+                return pane
+                    .h_full()
+                    .min_h_0()
+                    .child(self.render_import_review(review, cx));
             }
             if let Some((restore, summary, file_name)) = self.import_complete.clone() {
-                return pane.child(
-                    Self::render_import_complete(restore, summary, file_name, cx)
-                        .max_w(rems(820. / 16.)),
-                );
+                return pane.child(Self::render_import_complete(
+                    restore, summary, file_name, cx,
+                ));
             }
         }
         if let SectionRow::Activity(index) = row {
@@ -373,13 +376,13 @@ impl DesktopView {
                         })),
                 )
             });
-        let content = if matches!(row, SectionRow::Transfer { .. } | SectionRow::Backup { .. }) {
-            content.max_w(rems(820. / 16.))
-        } else {
-            content
-        };
-        pane.child(Self::section_header(row.icon(), title, detail, cx))
-            .child(content)
+        pane.child(Self::section_header(
+            row.icon().outline(),
+            title,
+            detail,
+            cx,
+        ))
+        .child(content)
     }
 
     fn render_section_detail(&self, cx: &mut Context<Self>) -> Div {
@@ -419,7 +422,6 @@ impl DesktopView {
                 .h_full()
                 .child(self.scroll_detail(state));
         }
-        let theme = cx.theme().clone();
         if compact {
             let page = if self.section_opened {
                 self.render_section_detail(cx)
@@ -432,32 +434,14 @@ impl DesktopView {
             .flex_1()
             .min_w_0()
             .h_full()
-            .child(
-                div()
-                    .w(rems(280. / 16.))
-                    .flex_none()
-                    .h_full()
-                    .border_r_1()
-                    .border_color(theme.border)
-                    .child(crate::motion::enter(
-                        if self.settings_open {
-                            "section-list-settings".to_owned()
-                        } else {
-                            format!("section-list-{:?}", self.selected_vault_item)
-                        },
-                        self.render_section_list(cx),
-                    )),
-            )
+            .child(self.list_pane(cx).child(self.render_section_list(cx)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
                     .h_full()
-                    .child(crate::motion::enter(
-                        format!("section-{:?}", self.selected_section(cx)),
-                        self.render_section_detail(cx),
-                    )),
+                    .child(self.render_section_detail(cx)),
             )
     }
 }
