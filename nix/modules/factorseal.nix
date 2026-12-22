@@ -150,8 +150,8 @@ in
         && (config.security.sudo.enable || (config.security.sudo-rs.enable or false))
       '';
       description = ''
-        Allow vaults to enroll for FactorSeal sudo approval from Desktop.
-        Each enrollment requires administrator authorization. Keys are stored
+        Allow users to enable, replace or disable FactorSeal sudo approvals
+        from Desktop. Each change requires administrator authorization. Keys are stored
         in {file}`/var/lib/factorseal/sudo`.
         Accounts with declaratively configured sudo keys are managed through NixOS.
       '';

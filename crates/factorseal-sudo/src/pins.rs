@@ -71,6 +71,37 @@ pub(super) fn read(dir: &Path, uid: u32) -> io::Result<Option<PublicKey>> {
 }
 
 #[cfg(feature = "enrollment-service")]
+pub(super) fn check_revocation(uid: u32, expected: &[u8; 32]) -> io::Result<()> {
+    if read(Path::new(DECLARATIVE_DIR), uid)?.is_some() {
+        return Err(io::Error::other(
+            "The system manages this account’s sudo key.",
+        ));
+    }
+    let current = read(Path::new(ENROLLMENT_DIR), uid)?;
+    if current
+        .as_ref()
+        .map(|key| crate::key_fingerprint(key))
+        .as_ref()
+        != Some(expected)
+    {
+        return Err(io::Error::other(
+            "The enrolled sudo key changed. Refresh Settings and try again.",
+        ));
+    }
+    Ok(())
+}
+
+/// Caller holds the same lock as enrollment. Never remove a managed key or a
+/// replacement that arrived while the administrator prompt was open.
+#[cfg(feature = "enrollment-service")]
+pub(super) fn revoke(uid: u32, expected: &[u8; 32]) -> io::Result<()> {
+    check_revocation(uid, expected)?;
+    let dir = Path::new(ENROLLMENT_DIR);
+    std::fs::remove_file(key_path(dir, uid))?;
+    std::fs::File::open(dir)?.sync_all()
+}
+
+#[cfg(feature = "enrollment-service")]
 pub(super) fn write(dir: &Path, uid: u32, key: &PublicKey) -> io::Result<()> {
     use std::io::Write as _;
 

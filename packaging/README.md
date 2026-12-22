@@ -35,7 +35,7 @@ Keep an independent administrator session available while changing PAM.
    modify these files or their parent directories.
 2. Install the system unit from `share/systemd/system` in `/etc/systemd/system`,
    the system bus policy from `share/dbus-1/system.d` in `/etc/dbus-1/system.d`,
-   and the action from `share/polkit-1/actions` in the system polkit action
+   and the policy from `share/polkit-1/actions` in the system polkit action
    directory. Reload systemd and the system D-Bus configuration, then enable
    and start `factorseal-sudo-enrollment.service`.
 3. Add the following auth rule to the sudo PAM stack before the password
@@ -51,6 +51,9 @@ auth [success=done ignore=ignore default=die] /usr/local/lib/security/pam_factor
 Follow the [Desktop enrollment steps](../docs/usage.md#approve-sudo).
 Accounts without a key continue through the existing PAM stack. Enrolled
 accounts require approval from the unlocked vault for fresh authentication.
+To revoke an interactive key, choose **Disable sudo approvals** in Desktop's
+Security settings. Install the updated polkit policy and restart the
+enrollment service when upgrading to a version with revocation support.
 
 For administrator-managed keys only, omit step 2 and the `allow_enrollment`
 argument. Verify the vault's `public_signing_key` from `factorseal status`
@@ -93,7 +96,10 @@ The first rule stops authentication on denial or failure for an enrolled
 account. The second consumes a successful approval once. Both rules defer
 to the existing configuration for accounts without a key.
 
-To revoke access, remove the account's interactive and managed keys from
+**Disable sudo approvals** in Desktop's Security settings asks macOS for
+administrator authorization and removes only the account's interactive key.
+It leaves the shared PAM rules in place and clears the user's sudo cache.
+For manual recovery, remove the account's interactive and managed keys from
 the independent administrator session, then run `sudo -K` as that user.
 Before uninstalling the system components, remove both FactorSeal rules
 from `sudo_local`, preserving any other entries. Verify ordinary authentication

@@ -222,6 +222,8 @@ pkgs.runCommand "factorseal-desktop-module-evaluation" { } ''
   grep -Fx "Exec=$executable" ${desktop}/share/applications/dev.factorseal.Desktop.desktop
   grep -Fx "SystemdService=dev.factorseal.Desktop.service" ${desktop}/share/dbus-1/services/org.freedesktop.secrets.service
   grep -F '<allow own="dev.factorseal.SudoEnrollment"/>' ${enrollmentPolicy}/share/dbus-1/system.d/dev.factorseal.SudoEnrollment.conf
-  grep -F '<allow_active>auth_admin</allow_active>' ${enrollmentPolicy}/share/polkit-1/actions/dev.factorseal.sudo.policy
+  policy=${enrollmentPolicy}/share/polkit-1/actions/dev.factorseal.sudo.policy
+  grep -F '<action id="dev.factorseal.sudo.revoke">' "$policy"
+  test "$(grep -c '<allow_active>auth_admin</allow_active>' "$policy")" = 2
   touch "$out"
 ''

@@ -78,6 +78,32 @@ fn prove_key(mut stream: UnixStream, uid: u32, expected: [u8; 32]) -> io::Result
     Ok(key)
 }
 
+fn confirm_revocation(mut stream: UnixStream, previous: &str) -> io::Result<[u8; 32]> {
+    let mut expected = [0; 32];
+    hex::decode_to_slice(previous, &mut expected).map_err(invalid_data)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut confirmed = [0; 32];
+    stream.read_exact(&mut confirmed)?;
+    if confirmed != expected {
+        return Err(io::Error::other(
+            "Desktop requested removal of a different sudo key",
+        ));
+    }
+    Ok(expected)
+}
+
+fn lock_enrollment(dir: &Path) -> io::Result<fs::File> {
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(nix::libc::O_NOFOLLOW)
+        .open(dir.join(".enroll.lock"))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
 pub fn enroll_as_admin() -> io::Result<()> {
     if !geteuid().is_root() {
         return Err(io::Error::other("administrator authorization required"));
@@ -91,27 +117,27 @@ pub fn enroll_as_admin() -> io::Result<()> {
     if matches!(uid, 0 | u32::MAX) || pid == 0 {
         return Err(io::Error::other("invalid enrollment identity"));
     }
-    let mut expected = [0; 32];
-    hex::decode_to_slice(fingerprint, &mut expected).map_err(invalid_data)?;
     let stream = UnixStream::connect(enrollment_path(uid, pid))?;
     check_peer(&stream, uid, pid)?;
-    let key = prove_key(stream, uid, expected)?;
-
     let dir = Path::new(pins::ENROLLMENT_DIR);
+    // A missing target requests removal. Never create or change PAM policy
+    // during revocation, since it is shared by all enrolled accounts.
+    if fingerprint == "-" {
+        let expected = confirm_revocation(stream, previous)?;
+        pins::check_revocation(uid, &expected)?;
+        let _lock = lock_enrollment(dir)?;
+        return pins::revoke(uid, &expected);
+    }
+    let mut expected = [0; 32];
+    hex::decode_to_slice(fingerprint, &mut expected).map_err(invalid_data)?;
+    let key = prove_key(stream, uid, expected)?;
     for path in [Path::new("/private/etc/factorseal"), dir] {
         if !pins::check_directory(path)? {
             fs::DirBuilder::new().mode(0o755).create(path)?;
             fs::set_permissions(path, Permissions::from_mode(0o755))?;
         }
     }
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .custom_flags(nix::libc::O_NOFOLLOW)
-        .open(dir.join(".enroll.lock"))?;
-    lock.lock()?;
+    let _lock = lock_enrollment(dir)?;
     if pins::read(Path::new(pins::DECLARATIVE_DIR), uid)?.is_some()
         || interactive_pin(uid)?.map_or_else(|| "-".to_owned(), hex::encode) != *previous
     {
@@ -131,6 +157,20 @@ mod tests {
         KeyExport as _, KeyInit as _, Keypair as _, MlDsa65, Seed, Signature,
         SignatureEncoding as _, Signer as _, SigningKey,
     };
+
+    #[test]
+    fn revocation_requires_desktop_to_confirm_the_displayed_key() {
+        let fingerprint = [7; 32];
+        for (previous, accept) in [
+            (hex::encode(fingerprint), true),
+            (hex::encode([8; 32]), false),
+            ("-".into(), false),
+        ] {
+            let (admin, mut desktop) = UnixStream::pair().unwrap();
+            desktop.write_all(&fingerprint).unwrap();
+            assert_eq!(confirm_revocation(admin, &previous).is_ok(), accept);
+        }
+    }
 
     #[test]
     fn check_desktop_identity_on_a_darwin_socket() {

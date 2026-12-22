@@ -19,7 +19,8 @@ use crate::{
     key_fingerprint, verify_signature,
 };
 
-const ACTION: &str = "dev.factorseal.sudo.enroll";
+const ENROLL: &str = "dev.factorseal.sudo.enroll";
+const REVOKE: &str = "dev.factorseal.sudo.revoke";
 const CHALLENGE_LIFETIME: Duration = Duration::from_secs(30);
 const MAX_PENDING: usize = 64;
 
@@ -50,6 +51,13 @@ impl Caller {
             .await?
             .get_connection_unix_user(name.as_ref().into())
             .await
+    }
+
+    async fn recheck(&self, bus: &Connection) -> fdo::Result<()> {
+        if Self::lookup_uid(bus, &self.name).await? != self.uid {
+            return Err(denied("the enrollment caller changed"));
+        }
+        Ok(())
     }
 }
 
@@ -144,16 +152,18 @@ impl Enrollment {
             &signature,
         )
         .map_err(|_| denied("the vault did not prove possession of this key"))?;
-        authorize(bus, &caller, &enrollment).await?;
-        if Caller::lookup_uid(bus, &caller.name).await? != caller.uid {
-            return Err(denied("the enrollment caller changed"));
-        }
+        let verb = if enrollment.previous.is_some() {
+            "replace"
+        } else {
+            "enroll"
+        };
+        authorize(bus, &caller, ENROLL, verb, &enrollment.request.fingerprint).await?;
+        caller.recheck(bus).await?;
         let pid = DBusProxy::new(bus)
             .await?
             .get_connection_unix_process_id(caller.name.as_ref().into())
             .await?;
-        // The vault could have sealed during authorization. Check the same
-        // endpoint PAM will use and require the enrolling process to own it.
+        // Check the same endpoint PAM will use and require the enrolling process to own it.
         check_listener(caller.uid, pid, &enrollment.public_key)?;
         // Two approved requests may finish in either order. The second must
         // start over if the pin changed while its prompt was open.
@@ -169,6 +179,25 @@ impl Enrollment {
             &enrollment.public_key,
         )
         .map_err(failed)
+    }
+
+    async fn revoke_enrollment(
+        &self,
+        fingerprint: Vec<u8>,
+        #[zbus(connection)] bus: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<()> {
+        let caller = Caller::lookup(bus, &header).await?;
+        let expected: [u8; 32] = fingerprint
+            .try_into()
+            .map_err(|_| fdo::Error::InvalidArgs("Invalid sudo key fingerprint".into()))?;
+        pins::check_revocation(caller.uid, &expected).map_err(failed)?;
+        authorize(bus, &caller, REVOKE, "remove", &expected).await?;
+        caller.recheck(bus).await?;
+        let mut pending = self.lock()?;
+        pins::revoke(caller.uid, &expected).map_err(failed)?;
+        pending.remove(&caller.uid);
+        Ok(())
     }
 }
 
@@ -221,7 +250,13 @@ fn interactive_pin(uid: u32) -> fdo::Result<Option<PublicKey>> {
     pins::read(Path::new(ENROLLMENT_DIR), uid).map_err(failed)
 }
 
-async fn authorize(bus: &Connection, caller: &Caller, enrollment: &Pending) -> fdo::Result<()> {
+async fn authorize(
+    bus: &Connection,
+    caller: &Caller,
+    action: &str,
+    verb: &str,
+    fingerprint: &[u8; 32],
+) -> fdo::Result<()> {
     let proxy = Proxy::new(
         bus,
         "org.freedesktop.PolicyKit1",
@@ -233,23 +268,18 @@ async fn authorize(bus: &Connection, caller: &Caller, enrollment: &Pending) -> f
         "system-bus-name",
         HashMap::from([("name", Variant::from(caller.name.as_str()))]),
     );
-    let verb = if enrollment.previous.is_some() {
-        "replace"
-    } else {
-        "enroll"
-    };
-    let fingerprint = display_fingerprint(&enrollment.request.fingerprint);
+    let fingerprint = display_fingerprint(fingerprint);
     let message = format!(
         "Authenticate to {verb} the FactorSeal sudo key for UID {}. Verify the key fingerprint. {fingerprint}",
         caller.uid
     );
     let details = HashMap::from([("polkit.message", message)]);
     let (authorized, _, _): (bool, bool, HashMap<String, String>) = proxy
-        .call("CheckAuthorization", &(subject, ACTION, details, 1_u32, ""))
+        .call("CheckAuthorization", &(subject, action, details, 1_u32, ""))
         .await?;
     if !authorized {
         return Err(denied(
-            "administrator authorization is required to enroll a sudo key",
+            "Administrator authorization is required to change sudo approvals.",
         ));
     }
     Ok(())

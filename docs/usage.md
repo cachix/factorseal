@@ -81,6 +81,14 @@ Run `sudo -k id -u` to test a fresh prompt. Approval should print `0`.
 Normal sudo caching still applies, so subsequent commands may run without
 prompting until the cached authorization expires.
 
+To turn approvals off for your account, choose **Settings → Security → Disable
+sudo approvals**. Compare the enrolled fingerprint with the one in the
+administrator prompt and authenticate. You can do this even if you can no
+longer unlock the enrolled vault. Desktop removes the enrollment and runs
+`sudo -K` to clear cached credentials across terminals. The next fresh
+request uses the system's usual sudo authentication. An administrator must
+change system-managed keys in the system configuration.
+
 Desktop shows `sudoedit` for file edits invoked through that command. It
 handles one sudo prompt at a time. If another terminal reports that Desktop
 is busy, finish the open request and retry. Each request expires after 30

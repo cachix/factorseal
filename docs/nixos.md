@@ -82,8 +82,11 @@ On systems with an ephemeral root, persist the directory with a bind mount.
 FactorSeal rejects symlinks in this path. To change vaults, choose **Replace
 sudo key** and authenticate again.
 
-To revoke enrollment, an administrator removes that account's file and the
-user runs `sudo -K` to clear cached credentials. To disable interactive enrollment
+To revoke enrollment, choose **Settings → Security → Disable sudo approvals**
+and confirm the enrolled fingerprint in the administrator prompt. Desktop
+clears the account's cached sudo credentials. If Desktop is unavailable,
+an administrator can remove that account's file from an independent session.
+Then run `sudo -K` as the affected user. To disable interactive enrollment
 and ignore stored keys, set `services.factorseal.sudo.enrollment.enable = false;`
 and rebuild.
 

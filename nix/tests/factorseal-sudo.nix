@@ -26,7 +26,8 @@ let
       # Stand in for the interactive administrator in this isolated VM.
       security.polkit.extraConfig = ''
         polkit.addRule(function(action, subject) {
-          if (action.id == "dev.factorseal.sudo.enroll" && subject.user == "alice")
+          if (subject.user == "alice" &&
+              (action.id == "dev.factorseal.sudo.enroll" || action.id == "dev.factorseal.sudo.revoke"))
             return polkit.Result.YES;
         });
       '';

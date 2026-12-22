@@ -64,7 +64,7 @@ def request(client):
     return header, invocation
 
 
-def approve(listener, key, *, login=False, replace=False, long_arg=None):
+def approve(listener, key, *, login=False, replace=False, revoke=False, long_arg=None):
     args = sudo("-i") if login else sudo()
     if long_arg:
         args = ["sudo", "-k", "-S", "echo", long_arg]
@@ -80,11 +80,13 @@ def approve(listener, key, *, login=False, replace=False, long_arg=None):
                 assert (b'"-i"' in invocation) == login
             if replace:
                 enroll(key.with_name("replacement")).close()
+            if revoke:
+                service.RevokeEnrollment(service.GetEnrollment()[1])
             client.sendall(sign(key, header + invocation))
         output, error = command.communicate(timeout=15)
         assert b"PASSWORD" not in error, error
-        if replace:
-            assert command.returncode != 0, "accepted an approval from the replaced key"
+        if replace or revoke:
+            assert command.returncode != 0, "accepted an approval from an obsolete key"
         else:
             expected = long_arg.encode() if long_arg else b"0"
             assert command.returncode == 0 and output.strip() == expected, (output, error)
@@ -135,6 +137,25 @@ with tempfile.TemporaryDirectory() as work:
             stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
         )
         assert oversized.returncode != 0 and b"Shorten" in oversized.stderr, oversized.stderr
+        original = bytes(service.GetEnrollment()[1])
         approve(listener, key, replace=True)
     # Once enrolled, an unavailable listener must never fall back to a password.
     assert subprocess.run(sudo(), input=b"vm-password\n", timeout=15).returncode != 0
+    replacement = bytes(service.GetEnrollment()[1])
+    assert len(replacement) == 32 and replacement != original
+    for invalid, reason in [(original, "key changed"), (replacement[:-1], "Invalid sudo key fingerprint")]:
+        try:
+            service.RevokeEnrollment(dbus.ByteArray(invalid))
+        except dbus.DBusException as error:
+            assert reason in str(error), error
+            assert bytes(service.GetEnrollment()[1]) == replacement
+        else:
+            raise AssertionError("removed a key with a stale or malformed fingerprint")
+    # Recovery works without the old vault or a running listener.
+    service.RevokeEnrollment(dbus.ByteArray(replacement))
+    assert bytes(service.GetEnrollment()[1]) == b""
+    assert subprocess.check_output(sudo(), input=b"vm-password\n").strip() == b"0"
+    with enroll(key) as listener:
+        approve(listener, key, revoke=True)
+    assert bytes(service.GetEnrollment()[1]) == b""
+    assert subprocess.check_output(sudo(), input=b"vm-password\n").strip() == b"0"

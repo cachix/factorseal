@@ -35,6 +35,11 @@ fn enrollment_path(uid: u32, pid: u32) -> PathBuf {
 }
 
 pub(super) fn listen(key: &[u8]) -> io::Result<UnixListener> {
+    ensure_directory()?;
+    bind(&socket_path(current_uid(), key))
+}
+
+fn ensure_directory() -> io::Result<()> {
     let dir = directory(current_uid());
     match fs::DirBuilder::new().mode(0o700).create(&dir) {
         Ok(()) => {}
@@ -45,7 +50,7 @@ pub(super) fn listen(key: &[u8]) -> io::Result<UnixListener> {
     if !metadata.is_dir() || metadata.uid() != current_uid() || metadata.mode() & 0o077 != 0 {
         return Err(io::Error::other("invalid sudo socket directory"));
     }
-    bind(&socket_path(current_uid(), key))
+    Ok(())
 }
 
 fn bind(path: &Path) -> io::Result<UnixListener> {
@@ -133,13 +138,50 @@ pub fn enroll(
         Status::Enrolled(old) => Some(old),
         _ => return Err("Check the system sudo configuration before enrolling.".into()),
     };
+    let fingerprint = key_fingerprint(key);
+    change_pin(prior, Some(fingerprint), |mut stream| {
+        let mut challenge = [0; 32];
+        stream
+            .read_exact(&mut challenge)
+            .map_err(|e| e.to_string())?;
+        let proof = sign(EnrollmentRequest {
+            uid: current_uid(),
+            challenge,
+            fingerprint,
+        })?;
+        stream.write_all(key).map_err(|e| e.to_string())?;
+        super::send_signature(stream, &proof).map_err(|e| e.to_string())
+    })?;
+    Ok(fingerprint)
+}
+
+/// Removal must work even when the user can no longer unlock the old vault.
+pub fn revoke(expected: [u8; 32]) -> Result<(), String> {
+    if status().map_err(|e| e.to_string())? != Status::Enrolled(expected) {
+        return Err("The enrolled sudo key changed. Refresh Settings and try again.".into());
+    }
+    change_pin(Some(expected), None, |mut stream| {
+        stream.write_all(&expected).map_err(|e| e.to_string())
+    })
+}
+
+fn change_pin(
+    prior: Option<[u8; 32]>,
+    target: Option<[u8; 32]>,
+    respond: impl FnOnce(UnixStream) -> Result<(), String>,
+) -> Result<(), String> {
     let uid = current_uid();
     let pid = std::process::id();
-    let fingerprint = key_fingerprint(key);
+    let (verb, fingerprint) = match (prior, target) {
+        (Some(old), None) => ("disable", old),
+        (Some(_), Some(new)) => ("replace", new),
+        (None, Some(new)) => ("enable", new),
+        (None, None) => return Err("No sudo key is enrolled.".into()),
+    };
+    ensure_directory().map_err(|e| e.to_string())?;
     let path = enrollment_path(uid, pid);
     let listener = bind(&path).map_err(|e| e.to_string())?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-    let verb = if prior.is_some() { "replace" } else { "enable" };
     let previous = prior.map_or_else(|| "-".to_owned(), hex::encode);
     let prompt = format!(
         "Authenticate to {verb} FactorSeal sudo approvals for UID {uid}. Verify the key fingerprint. {}",
@@ -150,7 +192,7 @@ pub fn enroll(
         .args([
             uid.to_string(),
             pid.to_string(),
-            hex::encode(fingerprint),
+            target.map_or_else(|| "-".to_owned(), hex::encode),
             previous,
             prompt,
         ])
@@ -158,14 +200,14 @@ pub fn enroll(
         .map_err(|e| e.to_string())?;
     let deadline = Instant::now() + Duration::from_secs(125);
     let result = (|| {
-        let mut sign = Some(sign);
+        let mut respond = Some(respond);
         loop {
             if let Some(exit) = child.try_wait().map_err(|e| e.to_string())? {
                 if exit.success()
-                    && sign.is_none()
-                    && interactive_pin(uid).map_err(|e| e.to_string())? == Some(fingerprint)
+                    && respond.is_none()
+                    && interactive_pin(uid).map_err(|e| e.to_string())? == target
                 {
-                    return Ok(fingerprint);
+                    return Ok(());
                 }
                 return Err(
                     "Sudo enrollment was cancelled or failed. Check Settings and try again."
@@ -176,8 +218,10 @@ pub fn enroll(
                 return Err("Sudo enrollment timed out. Check Settings and try again.".to_owned());
             }
             match listener.accept() {
-                Ok((mut stream, _)) if matches!(peer_uid(&stream), Ok(0)) => {
-                    let Some(sign) = sign.take() else { continue };
+                Ok((stream, _)) if matches!(peer_uid(&stream), Ok(0)) => {
+                    let Some(respond) = respond.take() else {
+                        continue;
+                    };
                     // Darwin can inherit nonblocking mode from the listener.
                     stream.set_nonblocking(false).map_err(|e| e.to_string())?;
                     let timeout = Some(Duration::from_secs(5));
@@ -187,17 +231,7 @@ pub fn enroll(
                     stream
                         .set_write_timeout(timeout)
                         .map_err(|e| e.to_string())?;
-                    let mut challenge = [0; 32];
-                    stream
-                        .read_exact(&mut challenge)
-                        .map_err(|e| e.to_string())?;
-                    let proof = sign(EnrollmentRequest {
-                        uid,
-                        challenge,
-                        fingerprint,
-                    })?;
-                    stream.write_all(key).map_err(|e| e.to_string())?;
-                    super::send_signature(stream, &proof).map_err(|e| e.to_string())?;
+                    respond(stream)?;
                 }
                 Ok(_) => {}
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {

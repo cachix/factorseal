@@ -38,6 +38,12 @@ pub(crate) fn listening(fingerprint: &[u8; 32], cx: &App) -> bool {
         .is_some_and(|(active, _)| active == fingerprint)
 }
 
+pub(crate) fn revoked(fingerprint: &[u8; 32], cx: &mut App) {
+    if listening(fingerprint, cx) {
+        close(cx);
+    }
+}
+
 pub(super) fn update(snapshot: &Snapshot, cx: &mut App) {
     // The public key is available while sealed. Keep the same listener and
     // PAM connection alive across the transition to the owned, live vault.

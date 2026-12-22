@@ -58,8 +58,12 @@ CI checks the package and OpenPAM entry points without changing host policy.
 3. Check that `sudoedit` is labeled correctly and that a second, unenrolled
    account still uses its existing authentication. Verify that changing the
    enrolled key during a pending approval invalidates the old request.
-4. Revoke enrollment and verify ordinary authentication. With an existing
-   custom `sudo_local`, check that enrollment preserves the file.
+4. Lock the vault. Choose **Disable sudo approvals** in Security settings
+   and cancel the administrator prompt. Verify that enrollment still applies.
+   Repeat and authorize removal. Verify that `sudo id -u` asks for ordinary
+   authentication even in a terminal with cached credentials. Confirm that
+   re-enrollment works and that managed keys have no disable button.
+   With an existing custom `sudo_local`, check that the file is preserved.
 
 ## Linux desktop dependencies
 
