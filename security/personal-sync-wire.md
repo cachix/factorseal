@@ -95,7 +95,7 @@ revision packets are rejected. Each packet:
 4. Signs the complete envelope body under a separate ML-DSA-65 domain.
 5. Uses SHA-256 of the full encoded ciphertext packet as its storage address.
 
-The implementation pins `hpke` 0.14.1. Its ML-KEM construction follows
+The implementation pins `hpke` 0.15.3. Its ML-KEM construction follows
 [draft-ietf-hpke-pq-04](https://datatracker.ietf.org/doc/html/draft-ietf-hpke-pq-04),
 an extension to [RFC 9180](https://www.rfc-editor.org/rfc/rfc9180.html).
 The construction remains experimental and requires protocol review; this is not

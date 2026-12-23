@@ -19,9 +19,8 @@ directories = "6.0"
 factorseal = { path = "..", default-features = false, features = ["vault-client", "key-protection", "personal-tools", "personal-qr", "diagnostics", "transfer"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
 gpui = { package = "gpui-ce", version = "0.3.0" }
-# GPUI CE 0.3 compatibility PR, pinned until upstream merges or releases it.
-gpui-component = { package = "gpui_ce_components", git = "https://github.com/domenkozar/gpui-kit.git", rev = "540da44d442e7e5be870e44a02858d95fd74b153" }
-gpui-component-assets = { package = "gpui_ce_components_assets", git = "https://github.com/domenkozar/gpui-kit.git", rev = "540da44d442e7e5be870e44a02858d95fd74b153" }
+gpui-component = { package = "gpui_ce_components", version = "0.3.0" }
+gpui-component-assets = { package = "gpui_ce_components_assets", version = "0.3.0" }
 gpui_platform = { package = "gpui_ce_platform", version = "0.3.0", default-features = false, features = ["font-kit", "x11", "wayland"] }
 gpui-tray = { version = "=0.3.0", default-features = false, features = ["gpui-ce", "menu-state"] }
 jiff = { version = "0.2.35", features = ["js"] }
@@ -58,7 +57,7 @@ wasm-bindgen-futures = "0.4.77"
 web-sys = { version = "0.3.104", features = ["Blob", "Document", "Element", "File", "FileList", "HtmlAnchorElement", "HtmlInputElement", "Location", "MessageEvent", "Url", "UrlSearchParams", "Window"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { version = "=0.14.0", default-features = false, features = ["async-io", "screenshot", "settings"] }
+ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "screenshot", "settings"] }
 zbus = { version = "6.2.1", default-features = false, features = ["tokio", "proxy", "service", "object-manager", "tracing"] }
 tokio = { version = "1.47.1", features = ["time"] }
 detect-desktop-environment = "=1.3.0"

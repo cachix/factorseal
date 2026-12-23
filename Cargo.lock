@@ -221,7 +221,7 @@ dependencies = [
  "cookie-factory",
  "hkdf 0.13.0",
  "hmac 0.13.0",
- "hpke 0.15.2",
+ "hpke",
  "i18n-embed",
  "i18n-embed-fl",
  "ml-kem",
@@ -250,7 +250,7 @@ dependencies = [
  "chacha20poly1305",
  "cookie-factory",
  "hkdf 0.13.0",
- "hpke 0.15.2",
+ "hpke",
  "io_tee",
  "nom 8.0.0",
  "rand 0.10.2",
@@ -558,7 +558,8 @@ dependencies = [
 [[package]]
 name = "ashpd"
 version = "0.13.13"
-source = "git+https://github.com/domenkozar/ashpd.git?rev=718c60e4786923916860daacec69295be7cef8bb#718c60e4786923916860daacec69295be7cef8bb"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb8421aaa9644a5faf26735f258b669b15f063313ef8f8e2bdb28912a1a6f111"
 dependencies = [
  "enumflags2",
  "futures-channel",
@@ -569,14 +570,14 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
- "zbus 6.2.1",
+ "zbus 5.19.0",
 ]
 
 [[package]]
 name = "ashpd"
-version = "0.14.0"
+version = "0.14.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8ba377f1fb1e3972907220f1f8e7c0a45164580905c981d872c1fb90d921cbcc"
+checksum = "b60a01f4fbcba6a522ec4d285893bd0ce36f5987a8b3bf636e6aeb2d2acdf8ac"
 dependencies = [
  "bitflags 2.13.2",
  "futures-util",
@@ -1088,7 +1089,7 @@ dependencies = [
  "arrayvec",
  "cc",
  "cfg-if",
- "constant_time_eq",
+ "constant_time_eq 0.4.2",
  "cpufeatures 0.3.0",
 ]
 
@@ -1702,6 +1703,15 @@ name = "constant_time_eq"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
+
+[[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
+]
 
 [[package]]
 name = "convert_case"
@@ -2918,7 +2928,7 @@ dependencies = [
  "hardwareseal",
  "hex",
  "hmac 0.12.1",
- "hpke 0.14.1",
+ "hpke",
  "image",
  "interprocess",
  "iroh",
@@ -2976,7 +2986,7 @@ name = "factorseal-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "ashpd 0.14.0",
+ "ashpd 0.14.3",
  "async-channel",
  "base64 0.22.1",
  "clap",
@@ -3151,11 +3161,11 @@ dependencies = [
 
 [[package]]
 name = "find-crate"
-version = "0.7.1"
+version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93b8e09277be3b89fccfc23ddbcbf496c6890f0cbaeefcdbe76aa747ec38cdd2"
+checksum = "59a98bbaacea1c0eb6a0876280051b892eb73594fd90cf3b20e9c817029c57d2"
 dependencies = [
- "toml 1.1.6+spec-1.1.0",
+ "toml 0.5.11",
 ]
 
 [[package]]
@@ -4075,8 +4085,9 @@ dependencies = [
 
 [[package]]
 name = "gpui_ce_components"
-version = "0.2.0"
-source = "git+https://github.com/domenkozar/gpui-kit.git?rev=540da44d442e7e5be870e44a02858d95fd74b153#540da44d442e7e5be870e44a02858d95fd74b153"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0235815956baed0ce2e3e2ed6c39815c01f80b859978fe42375755d80b292c3f"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4087,12 +4098,10 @@ dependencies = [
  "gpui_ce_components_base",
  "gpui_ce_components_macros",
  "gpui_ce_macros",
- "html5ever",
  "itertools 0.13.0",
  "log",
  "lsp-types",
  "markdown",
- "markup5ever_rcdom",
  "notify",
  "num-traits",
  "objc2 0.6.4",
@@ -4121,8 +4130,9 @@ dependencies = [
 
 [[package]]
 name = "gpui_ce_components_assets"
-version = "0.2.0"
-source = "git+https://github.com/domenkozar/gpui-kit.git?rev=540da44d442e7e5be870e44a02858d95fd74b153#540da44d442e7e5be870e44a02858d95fd74b153"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3dce8d0e671a0e11a3a962f7729841d488324effba36b9727aac4708db02b341"
 dependencies = [
  "anyhow",
  "gpui-ce",
@@ -4135,8 +4145,9 @@ dependencies = [
 
 [[package]]
 name = "gpui_ce_components_base"
-version = "0.2.0"
-source = "git+https://github.com/domenkozar/gpui-kit.git?rev=540da44d442e7e5be870e44a02858d95fd74b153#540da44d442e7e5be870e44a02858d95fd74b153"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f28adf00718f91a5fb54054b5026b26e828367196176df4adff3e5ef46a96e3a"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -4165,7 +4176,6 @@ dependencies = [
  "serde_json",
  "smallvec",
  "smol",
- "syntect",
  "tracing",
  "unicode-segmentation",
  "web-time",
@@ -4175,8 +4185,9 @@ dependencies = [
 
 [[package]]
 name = "gpui_ce_components_macros"
-version = "0.2.0"
-source = "git+https://github.com/domenkozar/gpui-kit.git?rev=540da44d442e7e5be870e44a02858d95fd74b153#540da44d442e7e5be870e44a02858d95fd74b153"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "88420790b3bfbbe34affc1f8994c0e22d9a6d92412fd14b34ab89494e24a6f90"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -4879,35 +4890,15 @@ dependencies = [
 
 [[package]]
 name = "hpke"
-version = "0.14.1"
+version = "0.15.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5324110b02044183df000f0bd7d2d7e61f1000631508627e77f63983b6fdffb"
+checksum = "3b4701beb608543585b5bfe6bb8e8b3cad9ed9164146917f438d40bd02878b38"
 dependencies = [
  "aead 0.6.1",
  "aes-gcm 0.11.1",
- "getrandom 0.4.3",
- "hkdf 0.13.0",
- "hybrid-array",
- "ml-kem",
- "rand_core 0.10.1",
- "sha2 0.11.0",
- "sha3 0.12.0",
- "shake",
- "subtle",
- "turboshake",
- "x-wing",
- "zeroize",
-]
-
-[[package]]
-name = "hpke"
-version = "0.15.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34d620bb85b79e01a3447fa82ac496a7b8e1c4e63d961c18593f0a80f2f4741b"
-dependencies = [
- "aead 0.6.1",
  "chacha20poly1305",
  "curve25519-dalek",
+ "getrandom 0.4.3",
  "hkdf 0.13.0",
  "hybrid-array",
  "ml-kem",
@@ -5070,7 +5061,8 @@ dependencies = [
 [[package]]
 name = "i18n-embed"
 version = "0.16.0"
-source = "git+https://github.com/kellpossible/cargo-i18n.git?rev=10e345470d97c9cffb3bc611182f595ad93251bf#10e345470d97c9cffb3bc611182f595ad93251bf"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a217bbb075dcaefb292efa78897fc0678245ca67f265d12c351e42268fcb0305"
 dependencies = [
  "arc-swap",
  "fluent",
@@ -5081,8 +5073,7 @@ dependencies = [
  "log",
  "parking_lot",
  "rust-embed",
- "sys-locale",
- "thiserror 2.0.20",
+ "thiserror 1.0.69",
  "unic-langid",
  "walkdir",
 ]
@@ -5090,7 +5081,8 @@ dependencies = [
 [[package]]
 name = "i18n-embed-fl"
 version = "0.10.1"
-source = "git+https://github.com/kellpossible/cargo-i18n.git?rev=10e345470d97c9cffb3bc611182f595ad93251bf#10e345470d97c9cffb3bc611182f595ad93251bf"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "602e6bd30c3db2749e13e38b363a3d98d9d41de1d8de7a79c31bb69e45b47cda"
 dependencies = [
  "find-crate",
  "fluent",
@@ -5101,20 +5093,21 @@ dependencies = [
  "proc-macro2",
  "quote",
  "strsim",
- "syn 3.0.3",
+ "syn 2.0.119",
  "unic-langid",
 ]
 
 [[package]]
 name = "i18n-embed-impl"
 version = "0.8.4"
-source = "git+https://github.com/kellpossible/cargo-i18n.git?rev=10e345470d97c9cffb3bc611182f595ad93251bf#10e345470d97c9cffb3bc611182f595ad93251bf"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0f2cc0e0523d1fe6fc2c6f66e5038624ea8091b3e7748b5e8e0c84b1698db6c2"
 dependencies = [
  "find-crate",
  "i18n-config",
  "proc-macro2",
  "quote",
- "syn 3.0.3",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -9829,17 +9822,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serde-wincode"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9aa9d3a86c66cf10ce79df36f555a5a4c8d72a82515d9ea8ca420e02c925c30f"
-dependencies = [
- "serde",
- "thiserror 2.0.20",
- "wincode",
-]
-
-[[package]]
 name = "serde_bytes"
 version = "0.11.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10613,35 +10595,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "syntect"
-version = "5.3.0"
-source = "git+https://github.com/trishume/syntect.git?rev=7acaeb58af26f7686af10529f69a77020a34d352#7acaeb58af26f7686af10529f69a77020a34d352"
-dependencies = [
- "aho-corasick",
- "fancy-regex",
- "flate2",
- "memchr",
- "regex-syntax",
- "serde",
- "serde-wincode",
- "serde_derive",
- "thiserror 2.0.20",
- "walkdir",
-]
-
-[[package]]
-name = "sys-locale"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
-dependencies = [
- "js-sys",
- "libc",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
 name = "sysinfo"
 version = "0.31.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11037,6 +10990,15 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-util",
+]
+
+[[package]]
+name = "toml"
+version = "0.5.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4f7f0dd8d50a853a531c426359045b1998f04219d88799810762cd4ad314234"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -11475,9 +11437,9 @@ dependencies = [
 
 [[package]]
 name = "typed-path"
-version = "0.12.3"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e28f89b80c87b8fb0cf04ab448d5dd0dd0ade2f8891bae878de66a75a28600e"
+checksum = "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
 
 [[package]]
 name = "typeid"
@@ -12318,18 +12280,6 @@ name = "winapi-x86_64-pc-windows-gnu"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
-
-[[package]]
-name = "wincode"
-version = "0.6.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "063b5affe63fb4e584a33101d8808f01f2348b4f533db6223bf27263a0fdb9e9"
-dependencies = [
- "pastey 0.2.3",
- "proc-macro2",
- "quote",
- "thiserror 2.0.20",
-]
 
 [[package]]
 name = "windows"
@@ -13615,16 +13565,21 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "9.0.5"
+version = "9.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e04976da629d3b04204ba8105b396a193af8ad2583b2c79bfb3ab8af580a11e"
+checksum = "9fffaf455379727f22cc7e9c3cbb53957829e61d7d92d8462d626e7f9114d304"
 dependencies = [
+ "constant_time_eq 0.6.2",
  "crc32fast",
  "flate2",
+ "getrandom 0.4.3",
  "indexmap 2.14.0",
+ "libc",
  "memchr",
  "nix",
  "typed-path",
+ "windows-sys 0.61.2",
+ "zeroize",
  "zopfli",
 ]
 
