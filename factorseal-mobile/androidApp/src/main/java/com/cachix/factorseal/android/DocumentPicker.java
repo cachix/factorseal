@@ -15,13 +15,13 @@ import java.util.concurrent.Executors;
 final class DocumentPicker {
     private static final int OPEN = 421, SAVE = 422;
     private static final int LIMIT = 256 * 1024 * 1024;
-    private final Activity activity;
+    private volatile Activity activity;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private byte[] output;
     private volatile int generation;
     boolean pending;
 
-    DocumentPicker(Activity activity) { this.activity = activity; }
+    void attach(Activity activity) { this.activity = activity; }
 
     private native void picked(byte[] bytes);
 

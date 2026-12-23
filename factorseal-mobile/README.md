@@ -26,7 +26,12 @@ On Android, choose **Settings** and **Autofill settings** to enable FactorSeal.
 Review the destination before sharing a login. **Fill once** leaves it
 unlinked. **Fill and link** remembers that specific app or HTTPS origin.
 
-The vault seals when the screen locks. Copied secrets expire after 30 seconds.
+The vault seals when you leave the app or the screen locks. Unsaved edits stay
+in memory for 10 minutes and return after you unlock. They are lost if the
+system closes the app.
+
+Copied secrets expire after 30 seconds, so you can still paste them in another
+app. Sealing the vault yourself or locking the screen clears them at once.
 Android retries clipboard cleanup on return if background access was blocked.
 See the [privacy policy](https://factorseal.dev/privacy/#android-and-ios).
 

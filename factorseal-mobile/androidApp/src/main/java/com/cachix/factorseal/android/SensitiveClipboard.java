@@ -17,6 +17,7 @@ final class SensitiveClipboard {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static String pending;
     private static long deadline;
+    private static long copied;
 
     private SensitiveClipboard() {}
 
@@ -34,7 +35,8 @@ final class SensitiveClipboard {
             return false;
         }
         pending = token;
-        deadline = SystemClock.elapsedRealtime() + TTL;
+        copied = SystemClock.elapsedRealtime();
+        deadline = copied + TTL;
         MAIN.postDelayed(() -> expire(context), TTL);
         return true;
     }
@@ -44,13 +46,18 @@ final class SensitiveClipboard {
         expire(context);
     }
 
-    // Android can deny background access. Retry on focus, retaining only the ownership token.
+    // Android hides the clipboard from background apps but still lets them clear it.
+    // Near the deadline the copy is almost certainly ours. Any later, wait for focus
+    // and check the ownership token, so a newer copy is never lost.
     static synchronized void expire(Context context) {
         if (pending == null || SystemClock.elapsedRealtime() < deadline) return;
         try {
             ClipboardManager clipboard = context.getSystemService(ClipboardManager.class);
             ClipDescription description = clipboard.getPrimaryClipDescription();
-            if (description == null) return;
+            if (description == null) {
+                if (SystemClock.elapsedRealtime() - copied < 2 * TTL) clipboard.clearPrimaryClip();
+                return;
+            }
             PersistableBundle extras = description.getExtras();
             if (extras != null && pending.equals(extras.getString(OWNER))) {
                 clipboard.clearPrimaryClip();

@@ -113,6 +113,15 @@ pub(crate) fn access(record: AccessRecord) -> Access {
     }
 }
 
+/// A login that holds only passkeys has no password to fill.
+pub(crate) fn fillable(item: &PersonalSecret) -> bool {
+    item.is_fillable_login()
+        && (item.passkey_sites().next().is_none()
+            || item
+                .login_credentials()
+                .is_some_and(|(_, password)| !password.is_empty()))
+}
+
 pub(crate) fn login(
     item: &PersonalSecret,
     version: [u8; 32],

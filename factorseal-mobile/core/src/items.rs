@@ -1,4 +1,4 @@
-use crate::api::{Draft, ErrorCode, Field, FieldType, Item, Kind, Section, Summary};
+use crate::api::{Draft, ErrorCode, Field, FieldType, Item, Kind, Passkey, Section, Summary};
 use crate::core::{Failure, Outcome};
 use factorseal::DocumentKind;
 use factorseal::personal::{
@@ -186,6 +186,13 @@ pub(crate) fn view(item: &PersonalSecret, version: Option<&[u8; 32]>, values: bo
                         }
                     })
                     .collect(),
+            })
+            .collect(),
+        passkeys: item
+            .website_passkeys()
+            .map(|(site, _, account)| Passkey {
+                site: site.to_owned(),
+                account: account.map(str::to_owned),
             })
             .collect(),
         version: version.map(hex::encode),

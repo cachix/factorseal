@@ -16,9 +16,9 @@ use gpui::{
 use item::ItemPage;
 use secret_input::SecretInputState;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
-        Mutex,
+        Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -50,6 +50,10 @@ use crate::gpui_android as native;
 use crate::gpui_ios as native;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod native {
+    pub fn biometric_available() -> bool {
+        true
+    }
+    pub fn cancel_requests() {}
     pub fn clear_clipboard() {}
     pub fn copy(_: &str) -> bool {
         false
@@ -140,6 +144,7 @@ enum Recovery {
     StartSync,
     BiometricUnlock,
     SaveEdits,
+    List,
     Reveal,
     Autofill,
     Item,
@@ -163,7 +168,7 @@ static LOCKED_FRAME: AtomicU64 = AtomicU64::new(0);
 fn post(event: Event) {
     if let Some(tx) = EVENTS
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .unwrap_or_else(PoisonError::into_inner)
         .as_ref()
     {
         let _ = tx.try_send((EPOCH.load(Ordering::Acquire), event));
@@ -171,6 +176,17 @@ fn post(event: Event) {
 }
 pub(crate) fn scanned(result: Scan) {
     post(Event::Scan(result));
+}
+/// Drop a camera result if the vault sealed while the frame was being read.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn scan_frame(read: impl FnOnce() -> Scan) -> bool {
+    let epoch = EPOCH.load(Ordering::Acquire);
+    let result = read();
+    let found = !matches!(result, Scan::Nothing);
+    if found && epoch == EPOCH.load(Ordering::Acquire) {
+        scanned(result);
+    }
+    found
 }
 pub(crate) fn file_picked(bytes: Option<Vec<u8>>) {
     post(Event::File(bytes.map(Zeroizing::new)));
@@ -196,9 +212,18 @@ pub(crate) fn foreground() {
     post(Event::Foreground);
 }
 pub(crate) fn lock() {
+    seal();
+    native::clear_clipboard();
+}
+/// Leaving the app seals it too, but a copied password still has to reach the
+/// app it was copied for. The host clears it when the copy expires.
+pub(crate) fn background() {
+    seal();
+}
+fn seal() {
     EPOCH.fetch_add(1, Ordering::AcqRel);
     crate::seal();
-    native::clear_clipboard();
+    native::cancel_requests();
     post(Event::Lock);
 }
 pub(crate) fn locked_frame_ready() -> bool {
@@ -240,6 +265,7 @@ struct Mobile {
     colors: Colors,
     inputs: HashMap<String, Entity<SecretInputState>>,
     items: Vec<Summary>,
+    list: home::List,
     quick: Option<Item>,
     menu: Option<Menu>,
     home_offset: usize,
@@ -258,6 +284,7 @@ struct Mobile {
     status: Option<Status>,
     lease: Lease,
     busy: bool,
+    saving: bool,
     // A foreground action can take this handle and supersede a passive read.
     poll: Option<async_channel::Receiver<()>>,
     notice: Option<(String, Instant)>,
@@ -268,6 +295,9 @@ struct Mobile {
     active_lease: Lease,
     save_attempt: Option<Instant>,
     resume_item: Option<String>,
+    parked: Option<item::Parked>,
+    // Inputs changed while a request was running.
+    edited: HashSet<gpui::EntityId>,
     last_exchange: Option<u64>,
     sync_poll: Instant,
     scroll: ScrollHandle,
@@ -301,20 +331,16 @@ pub(crate) fn launch(
     platform: api::Platform,
     request: Option<Zeroizing<String>>,
 ) {
-    let autofill = if let Some(json) = request {
-        let Some(form) = autofill::Autofill::parse(&json) else {
+    let autofill = match request.map(|json| autofill::Autofill::parse(&json)) {
+        Some(None) => {
             finish_autofill(None, None);
             return;
-        };
-        Some(form)
-    } else {
-        None
+        }
+        form => form.flatten(),
     };
     register_fonts(cx);
     let (tx, rx) = async_channel::unbounded();
-    *EVENTS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tx);
+    *EVENTS.lock().unwrap_or_else(PoisonError::into_inner) = Some(tx);
     cx.open_window(WindowOptions::default(), move |window, cx| {
         cx.new(|cx| {
             let now = Instant::now();
@@ -326,6 +352,7 @@ pub(crate) fn launch(
                 autofill,
                 inputs: HashMap::new(),
                 items: Vec::new(),
+                list: home::List::Loading,
                 quick: None,
                 menu: None,
                 home_offset: 0,
@@ -344,6 +371,7 @@ pub(crate) fn launch(
                 status: None,
                 lease: DEFAULT_LEASE,
                 busy: false,
+                saving: false,
                 poll: None,
                 notice: None,
                 epoch: EPOCH.load(Ordering::Acquire),
@@ -352,6 +380,8 @@ pub(crate) fn launch(
                 last_touch: now,
                 save_attempt: None,
                 resume_item: None,
+                parked: None,
+                edited: HashSet::new(),
                 last_exchange: None,
                 sync_poll: now,
                 active_lease: DEFAULT_LEASE,
@@ -407,15 +437,20 @@ impl Mobile {
     fn handle(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             Event::Keyboard(bottom) => self.move_keyboard(px(bottom.max(0.))),
-            Event::Lock => self.reset(cx),
+            Event::Lock => {
+                window.blur(cx);
+                self.reset(cx);
+            }
             Event::Foreground => self.offer_biometrics(cx),
             Event::Scan(Scan::Pairing { ticket }) if matches!(self.page, Page::Devices(_)) => {
                 self.join_scan(ticket.0, cx);
             }
-            Event::Scan(Scan::OneTimePassword { value, .. })
-                if matches!(self.page, Page::Item(_)) =>
-            {
-                self.item_scan(value.0, window, cx);
+            Event::Scan(Scan::OneTimePassword {
+                value,
+                issuer,
+                account,
+            }) if matches!(self.page, Page::Item(_)) => {
+                self.item_scan(value.0, issuer, account, window, cx);
             }
             Event::Scan(Scan::Nothing) => {}
             Event::Scan(_) => self.message("This code is for a different action."),
@@ -453,14 +488,18 @@ impl Mobile {
         cx.notify();
     }
     fn reset(&mut self, cx: &mut Context<Self>) {
-        // Retain only the opaque ID. The next session must load a fresh, redacted item.
+        // Retain only the opaque ID and unsaved edits. The next session must
+        // load a fresh, redacted item.
         if self.unsealed() {
             self.resume_item = self.saved_item_id();
+            self.park_edits(cx);
         }
         self.epoch = EPOCH.load(Ordering::Acquire);
         self.page = Page::Starting;
         self.clear_inputs();
         self.items.clear();
+        self.list = home::List::Loading;
+        self.edited.clear();
         self.quick = None;
         self.menu = None;
         self.status = None;
@@ -474,7 +513,8 @@ impl Mobile {
         self.undo_delete = None;
         self.generated = None;
         self.slider = None;
-        if self.autofill.is_some() {
+        if let Some(form) = &mut self.autofill {
+            form.clear();
             finish_autofill(None, None);
             return;
         }
@@ -494,6 +534,9 @@ impl Mobile {
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
+        if let Some(parked) = &mut self.parked {
+            parked.expire(factorseal::personal::totp::unix_now());
+        }
         if self.epoch != EPOCH.load(Ordering::Acquire) {
             self.reset(cx);
             return;
@@ -687,6 +730,7 @@ impl Mobile {
             | Request::Delete { .. }
             | Request::Favorite { .. } => Recovery::Item,
             Request::Restore => Recovery::Restore,
+            Request::Items => Recovery::List,
             _ => Recovery::Other,
         };
         let job = cx.background_executor().spawn(async move {
@@ -699,6 +743,7 @@ impl Mobile {
             let response = job.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
+                this.saving = false;
                 let Some(response) = response.filter(|_| epoch == EPOCH.load(Ordering::Acquire))
                 else {
                     this.reset(cx);
@@ -773,6 +818,10 @@ impl Mobile {
                     self.refresh_list(cx);
                 }
                 self.message("That item is no longer available.");
+                return;
+            }
+            (Recovery::List, _) if self.items.is_empty() => {
+                self.list = home::List::Failed(error.message);
                 return;
             }
             (Recovery::Restore, _) => self.undo_delete = None,
@@ -979,6 +1028,10 @@ impl Mobile {
             || (self.viewport_height > self.available_height(window)
                 && input.read(cx).focus_handle(cx).is_focused(window)
                 && !(matches!(self.page, Page::Access) && self.room_for_access_form(window)));
+        // GPUI reuses a child's last frame when it changes while its parent draws.
+        // A new id redraws the field at once, so a hidden secret never lingers.
+        let look = usize::from(secret) | usize::from(grouped) << 1;
+        let input = div().id(("input", look)).w_full().child(input);
         let field = if let Some(error) = validation {
             div()
                 .flex()
@@ -1031,6 +1084,9 @@ impl Mobile {
         } else if matches!(event, input_style::InputEvent::Change) {
             if matches!(self.menu, Some(Menu::Device(_))) {
                 self.notice = None;
+            }
+            if self.busy {
+                self.edited.insert(source.entity_id());
             }
             self.clear_field_error(source);
             self.rate_login_password(source, cx);
@@ -1171,6 +1227,10 @@ impl Mobile {
         self.request(Request::Items, cx, |this, response, _, cx| {
             if let Response::Items { items } = response {
                 this.items = items;
+                this.list = home::List::Ready;
+                if this.restore_edits(cx) {
+                    return;
+                }
                 if let Some(id) = this.resume_item.take()
                     && this.items.iter().any(|item| item.id == id)
                 {

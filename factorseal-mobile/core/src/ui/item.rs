@@ -2,7 +2,7 @@
 use super::*;
 mod picker;
 mod review;
-use factorseal::personal::generator::Strength;
+use factorseal::personal::{generator::Strength, totp};
 use picker::type_name;
 use review::{Confirmation, Save};
 use serde_json::Value;
@@ -12,7 +12,9 @@ use std::time::Instant;
 
 mod card;
 mod creation;
+mod recover;
 use creation::Creation;
+pub(super) use recover::Parked;
 
 // Rows keep their index until Save, even after Remove or Undo.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -267,6 +269,19 @@ impl ItemPage {
         }
     }
 
+    // A new item takes its name and username from the code. A saved one keeps its own.
+    fn scan_names(&self, issuer: Option<&str>, account: Option<&str>) -> Vec<(String, String)> {
+        if self.item.version.is_some() {
+            return Vec::new();
+        }
+        let username = template_field(&self.item, "username").map(|(row, ..)| row.key("value"));
+        [(Some("item-title".to_owned()), issuer), (username, account)]
+            .into_iter()
+            .filter_map(|(key, name)| Some((key?, scan_name(name))))
+            .filter(|(_, name)| !name.is_empty())
+            .collect()
+    }
+
     pub(super) fn generator_preview(&self) -> Option<&super::generator::Preview> {
         self.generate.as_ref()?.1.as_ref()
     }
@@ -400,18 +415,20 @@ impl ItemPage {
         moved
     }
 
-    fn add(&mut self, kind: FieldType, website: bool) {
-        let item = &self.item;
+    fn free_id(&self, prefix: &str) -> String {
+        (0..=rows(&self.item).count())
+            .map(|i| format!("{prefix}-{i}"))
+            .find(|id| !rows(&self.item).any(|(_, _, f)| f.id == *id))
+            .unwrap()
+    }
 
+    fn add(&mut self, kind: FieldType, website: bool) {
         let (section, label, prefix) = if website {
             ("account", "Login", "url")
         } else {
             ("custom", "Custom fields", "custom")
         };
-        let id = (0..=rows(item).count())
-            .map(|i| format!("{prefix}-{i}"))
-            .find(|id| !rows(item).any(|(_, _, f)| f.id == *id))
-            .unwrap();
+        let id = self.free_id(prefix);
         let name = match kind {
             FieldType::Url if website => "Website",
             _ => "",
@@ -419,10 +436,8 @@ impl ItemPage {
         self.append(section, label, empty_field(id, name, kind));
     }
 
-    fn append(&mut self, section: &str, label: &str, field: Field) {
-        let Some(item) = Rc::get_mut(&mut self.item) else {
-            return;
-        };
+    fn append(&mut self, section: &str, label: &str, field: Field) -> Option<Row> {
+        let item = Rc::get_mut(&mut self.item)?;
         let index = item
             .sections
             .iter()
@@ -444,6 +459,7 @@ impl ItemPage {
         self.added.insert(row);
         item.sections[index].fields.push(field);
         self.picker = None;
+        Some(row)
     }
 
     pub(super) fn invalidate_codes(&mut self) {
@@ -596,6 +612,24 @@ impl ItemPage {
     }
 }
 
+// The code names its own account, so treat it as untrusted text.
+fn scan_name(name: Option<&str>) -> String {
+    name.map(activity::visible_text)
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
+fn scan_message(account: Option<&str>, replaced: bool) -> String {
+    let action = if replaced { "replaced" } else { "added" };
+    let name: String = scan_name(account).chars().take(40).collect();
+    if name.is_empty() {
+        format!("Setup key {action}. Save to keep it.")
+    } else {
+        format!("Setup key for {name} {action}. Save to keep it.")
+    }
+}
+
 impl Mobile {
     // A round trip through detail or edit keeps the filtered list in place.
     fn show_item(
@@ -714,16 +748,23 @@ impl Mobile {
 
     fn item_changed(&self, page: &ItemPage, cx: &App) -> bool {
         page.editing
-            && (self.value("item-title", cx) != page.item.title
+            && (self.edited_text("item-title", &page.item.title, cx)
                 || !page.removed.is_empty()
                 || !page.original.is_empty()
                 || rows(&page.item)
                     .filter(|(r, _, _)| !page.hidden.contains(r))
                     .any(|(row, section, field)| {
-                        Zeroizing::new(self.value(&row.key("value"), cx)) != text(field)
+                        self.edited_text(&row.key("value"), &text(field), cx)
                             || (custom(section, field)
-                                && self.value(&row.key("label"), cx) != field.label)
+                                && self.edited_text(&row.key("label"), &field.label, cx))
                     }))
+    }
+
+    // A field that has not been drawn yet has no input and no edits.
+    fn edited_text(&self, key: &str, saved: &str, cx: &App) -> bool {
+        self.inputs
+            .get(key)
+            .is_some_and(|input| input.read(cx).value().as_str() != saved)
     }
 
     // Give a valid edit one chance to finish before the deadline. A lock
@@ -754,11 +795,17 @@ impl Mobile {
             .iter()
             .any(|(key, input)| key != "search" && input.read(cx).allocation_failed())
         {
-            self.message("An input could not be stored securely. Nothing was saved.");
+            self.message("One field could not be loaded. Nothing was saved.");
             return;
         }
         let version = page.item.version.clone();
-        let item = match page.draft(|key| self.value(key, cx)) {
+        let item = match page.draft(|key| {
+            if self.inputs.contains_key(key) {
+                self.value(key, cx)
+            } else {
+                std::mem::take(&mut *page.saved_text(key))
+            }
+        }) {
             Ok(item) => item,
             Err((key, message)) => {
                 if let Page::Item(page) = &mut self.page
@@ -801,11 +848,26 @@ impl Mobile {
     }
 
     fn write_draft(&mut self, request: Request, cx: &mut Context<Self>) {
+        self.edited.clear();
         self.request(request, cx, |this, response, _, cx| {
             if let Response::Saved { id, .. } = response {
-                this.open_item(id, cx);
+                this.finish_save(id, cx);
             }
         });
+        // Most saves finish before a progress label could be read.
+        let epoch = self.epoch;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(300))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.busy && this.epoch == epoch {
+                    this.saving = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(super) fn item_back(&mut self, cx: &mut Context<Self>) {
@@ -837,32 +899,65 @@ impl Mobile {
             return;
         };
         let id = page.item.id.clone();
-        self.request(Request::Delete { id, version }, cx, |this, _, _, cx| {
-            // A deleted item can no longer be opened from its old event.
-            if let Page::Item(page) = &mut this.page {
-                page.activity = None;
-            }
-            this.return_to_list(cx);
-            this.notice = None;
-            this.undo_delete = Some(Instant::now());
-        });
+        let restorable = page.item.passkeys.is_empty();
+        self.request(
+            Request::Delete { id, version },
+            cx,
+            move |this, _, _, cx| {
+                // A deleted item can no longer be opened from its old event.
+                if let Page::Item(page) = &mut this.page {
+                    page.activity = None;
+                }
+                this.return_to_list(cx);
+                if restorable {
+                    this.notice = None;
+                    this.undo_delete = Some(Instant::now());
+                } else {
+                    this.undo_delete = None;
+                    this.message("Login deleted");
+                }
+            },
+        );
     }
 
     pub(super) fn item_scan(
         &mut self,
         value: Zeroizing<String>,
+        issuer: Option<String>,
+        account: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Page::Item(page) = &mut self.page else {
             return;
         };
-        if let Some(row) = page.scan.take().filter(|row| !page.removed.contains(row)) {
-            self.set_value(&row.key("value"), &value, window, cx);
-            drop(value);
-            self.message("Setup key added. Save to keep it.");
+        let Some(row) = page.scan.take().filter(|row| !page.removed.contains(row)) else {
+            return;
+        };
+        let names = page.scan_names(issuer.as_deref(), account.as_deref());
+        let key = row.key("value");
+        let current = Zeroizing::new(self.value(&key, cx));
+        if totp::same_key(&current, &value) {
+            self.message("This item already has this one-time password.");
             cx.notify();
+            return;
         }
+        self.set_value(&key, &value, window, cx);
+        drop(value);
+        for (key, name) in names {
+            if self
+                .inputs
+                .get(&key)
+                .is_some_and(|input| input.read(cx).value().is_empty())
+            {
+                self.set_value(&key, &name, window, cx);
+            }
+        }
+        self.message(scan_message(
+            issuer.or(account).as_deref(),
+            !current.is_empty(),
+        ));
+        cx.notify();
     }
 
     pub(super) fn tick_item(&mut self, cx: &mut Context<Self>) {
@@ -1409,13 +1504,14 @@ impl Mobile {
                     .child(
                         self.primary(
                             "save-item",
-                            "Save",
+                            if self.saving { "Saving…" } else { "Save" },
                             |this, window, cx| {
                                 window.blur(cx);
                                 this.save_item(Save::Explicit, cx);
                             },
                             cx,
                         )
+                        .when(self.saving, |b| b.opacity(0.65))
                         .flex_1()
                         .min_h(px(52.))
                         .rounded_xl(),
@@ -1785,7 +1881,7 @@ impl Mobile {
         let (id, label, short, icon) = if scan {
             ("scan", "Scan QR code", "Scan", controls::SCAN)
         } else if field.kind == FieldType::Concealed
-            && (field.id == "password" || custom(section, field))
+            && (matches!(field.id.as_str(), "password" | "passphrase") || custom(section, field))
         {
             ("generator", "Generate password", "Generate", controls::DICE)
         } else {
@@ -1972,12 +2068,49 @@ impl Mobile {
                 screen = screen.child(group);
             }
         }
+        if !editing && !item.passkeys.is_empty() {
+            screen = screen.child(self.saved_passkeys(&item));
+        }
         if !item.retained.is_empty() {
             screen = screen.child(div().text_sm().text_color(self.colors.muted).child(
                 "This item includes additional imported data. FactorSeal keeps it when you save.",
             ));
         }
         screen.child(self.add_field_button(editing, cx).self_start())
+    }
+
+    fn saved_passkeys(&self, item: &Item) -> Div {
+        let mut group = div().flex().flex_col().px_1().gap_3().child(
+            div()
+                .pt_2()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(if item.passkeys.len() == 1 {
+                    "Passkey"
+                } else {
+                    "Passkeys"
+                }),
+        );
+        for passkey in &item.passkeys {
+            group = group.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .gap_1()
+                    .child(breakable(&passkey.site))
+                    .children(passkey.account.as_deref().map(|account| {
+                        div()
+                            .text_sm()
+                            .text_color(self.colors.muted)
+                            .child(breakable(account))
+                    })),
+            );
+        }
+        group.child(
+            self.caption(
+                "To sign in with a passkey, use a browser paired with FactorSeal Desktop.",
+            ),
+        )
     }
 
     fn add_field_button(&self, editing: bool, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -2095,7 +2228,7 @@ impl Mobile {
 
 #[cfg(test)]
 mod tests {
-    use super::{FieldType, ItemPage, REVEAL_TIME, Row, Zeroizing, expiry};
+    use super::{FieldType, ItemPage, REVEAL_TIME, Row, Zeroizing, expiry, scan_message};
     use factorseal::personal::{PersonalSecret, PersonalSecretKind, templates};
     use serde_json::json;
 
@@ -2258,5 +2391,48 @@ mod tests {
             result.sections[0].fields[0].value,
             Some(json!({"nested": 2}))
         );
+    }
+
+    #[test]
+    fn scanned_names_fill_only_a_new_item() {
+        let login = templates::new_item(PersonalSecretKind::Login);
+        let new = ItemPage::new(crate::items::draft(&login, None), true);
+        let username = super::template_field(&new.item, "username").unwrap().0;
+        assert_eq!(
+            new.scan_names(Some(" Git\u{202e}Hub "), Some("ada")),
+            [
+                (
+                    "item-title".to_owned(),
+                    super::scan_name(Some("Git\u{202e}Hub"))
+                ),
+                (username.key("value"), "ada".to_owned()),
+            ]
+        );
+        let none = Vec::<(String, String)>::new();
+        assert_eq!(new.scan_names(None, Some(" ")), none);
+
+        let saved = ItemPage::new(crate::items::draft(&login, Some(&[1; 32])), true);
+        assert_eq!(saved.scan_names(Some("GitHub"), Some("ada")), none);
+    }
+
+    #[test]
+    fn scan_feedback_names_the_account_as_plain_text() {
+        assert_eq!(
+            scan_message(Some("GitHub"), false),
+            "Setup key for GitHub added. Save to keep it."
+        );
+        assert_eq!(
+            scan_message(Some("GitHub"), true),
+            "Setup key for GitHub replaced. Save to keep it."
+        );
+        for unnamed in [None, Some(""), Some("  ")] {
+            assert_eq!(
+                scan_message(unnamed, false),
+                "Setup key added. Save to keep it."
+            );
+        }
+        let long = scan_message(Some(&"é".repeat(200)), false);
+        assert_eq!(long.matches('é').count(), 40);
+        assert!(!scan_message(Some("Git\u{202e}Hub\n"), false).contains(['\u{202e}', '\n']));
     }
 }

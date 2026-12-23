@@ -199,14 +199,16 @@ impl Mobile {
         self.unlock_step = UnlockStep::Choose;
         self.notice = None;
         self.clear_inputs();
-        if self.autofill.is_some()
-            && self
-                .status
-                .as_ref()
-                .is_some_and(|s| s.vault == VaultState::Absent)
+        if self
+            .status
+            .as_ref()
+            .is_some_and(|s| s.vault == VaultState::Absent)
         {
-            finish_autofill(None, None);
-            return;
+            self.parked = None;
+            if self.autofill.is_some() {
+                finish_autofill(None, None);
+                return;
+            }
         }
         if self.unsealed() {
             if let Some(motion) = &mut self.unseal_motion {
@@ -626,10 +628,7 @@ impl Mobile {
                     d.child(self.button("cancel-autofill", "Cancel", |this, _, cx| this.autofill_back(cx), cx))
                 });
         }
-        #[cfg(target_os = "android")]
         let can_choose = setup && native::biometric_available();
-        #[cfg(not(target_os = "android"))]
-        let can_choose = setup;
         if can_choose && self.setup_mode.is_none() {
             return page.px_1().child(self.methods(height, cx));
         }

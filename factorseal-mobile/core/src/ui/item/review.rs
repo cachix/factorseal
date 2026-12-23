@@ -142,7 +142,12 @@ impl Confirmation {
                 "Keep editing",
             ),
             Confirmation::Delete => (
-                "Delete this item from the vault?".to_owned(),
+                match page.item.passkeys.len() {
+                    0 => "Delete this item from the vault?",
+                    1 => "Delete this login and its passkey?",
+                    _ => "Delete this login and its passkeys?",
+                }
+                .to_owned(),
                 "Delete item",
                 "Cancel",
             ),
@@ -197,7 +202,19 @@ impl Mobile {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(breakable(&question)),
         );
-        if matches!(confirm, Confirmation::Conflict { .. }) {
+        if matches!(confirm, Confirmation::Delete) && !page.item.passkeys.is_empty() {
+            body = body.child(self.caption("You cannot undo this.").pb_2());
+        }
+        if matches!(confirm, Confirmation::Conflict { missing: false })
+            && !page.item.passkeys.is_empty()
+        {
+            body = body.child(
+                self.caption(
+                    "Save the fields in this editor as a separate item? Passkeys stay with the original login.",
+                )
+                .pb_2(),
+            );
+        } else if matches!(confirm, Confirmation::Conflict { .. }) {
             body = body.child(
                 self.caption("Save the fields in this editor as a separate item?")
                     .pb_2(),
@@ -305,6 +322,21 @@ mod tests {
             String::new()
         })
         .unwrap()
+    }
+
+    #[test]
+    fn deleting_a_login_names_the_passkeys_that_go_with_it() {
+        let mut page = existing();
+        let question = |page: &ItemPage| Confirmation::Delete.labels(page).0;
+        assert_eq!(question(&page), "Delete this item from the vault?");
+        let item = std::rc::Rc::get_mut(&mut page.item).unwrap();
+        for account in [Some("ada".to_owned()), None] {
+            item.passkeys.push(crate::api::Passkey {
+                site: "example.invalid".into(),
+                account,
+            });
+        }
+        assert_eq!(question(&page), "Delete this login and its passkeys?");
     }
 
     #[test]

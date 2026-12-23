@@ -13,6 +13,13 @@ const KINDS: [Kind; 10] = [
     Kind::Generic,
 ];
 
+// An empty list means nothing until it has loaded.
+pub(super) enum List {
+    Loading,
+    Ready,
+    Failed(String),
+}
+
 fn label(kind: Kind) -> &'static str {
     crate::items::kind_to_core(kind).label()
 }
@@ -485,8 +492,13 @@ impl Mobile {
         cx: &mut Context<Self>,
     ) -> Div {
         let query = query.to_lowercase();
-        if self.items.is_empty() && query.is_empty() {
-            return self.empty_results(false, cx);
+        if self.items.is_empty() {
+            match &self.list {
+                List::Loading => return div(),
+                List::Failed(reason) => return self.list_failed(reason, cx),
+                List::Ready if query.is_empty() => return self.empty_results(false, cx),
+                List::Ready => {}
+            }
         }
         let search = self.vault_actions(search, &query, window, cx);
         let terms: Vec<_> = query.split_whitespace().collect();
@@ -631,6 +643,32 @@ impl Mobile {
                     cx,
                 ))
             })
+    }
+
+    fn list_failed(&self, reason: &str, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_3()
+            .py_8()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Could not load your items"),
+            )
+            .child(
+                div()
+                    .text_center()
+                    .text_color(self.colors.muted)
+                    .child(breakable(reason)),
+            )
+            .child(self.button(
+                "retry-list",
+                "Try again",
+                |this, _, cx| this.refresh_list(cx),
+                cx,
+            ))
     }
 
     fn empty_results(&self, searching: bool, cx: &mut Context<Self>) -> Div {

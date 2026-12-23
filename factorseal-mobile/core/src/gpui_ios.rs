@@ -15,6 +15,8 @@ pub struct Host {
     scan: extern "C" fn(),
     pick_file: extern "C" fn(),
     save_file: extern "C" fn(*const u8, usize, *const u8, usize) -> bool,
+    cancel_requests: extern "C" fn(),
+    biometric_available: extern "C" fn() -> bool,
 }
 
 static HOST: OnceLock<Host> = OnceLock::new();
@@ -43,6 +45,11 @@ pub extern "C" fn factorseal_gpui_lock() {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn factorseal_gpui_background() {
+    ui::background();
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn factorseal_gpui_locked_frame_ready() -> bool {
     ui::locked_frame_ready()
 }
@@ -56,6 +63,16 @@ pub(crate) fn clear_clipboard() {
     if let Some(host) = HOST.get() {
         (host.clear_clipboard)();
     }
+}
+
+pub(crate) fn cancel_requests() {
+    if let Some(host) = HOST.get() {
+        (host.cancel_requests)();
+    }
+}
+
+pub(crate) fn biometric_available() -> bool {
+    HOST.get().is_some_and(|host| (host.biometric_available)())
 }
 
 pub(crate) fn open_website(text: &str) -> bool {

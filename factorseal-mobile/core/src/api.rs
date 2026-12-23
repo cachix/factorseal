@@ -450,7 +450,23 @@ pub struct Item {
     pub notes_filled: bool,
     pub website: Option<String>,
     pub sections: Vec<Section>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub passkeys: Vec<Passkey>,
     pub version: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Passkey {
+    pub site: String,
+    pub account: Option<String>,
+}
+
+impl Drop for Passkey {
+    fn drop(&mut self) {
+        self.site.zeroize();
+        self.account.zeroize();
+    }
 }
 
 impl Drop for Item {

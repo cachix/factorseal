@@ -344,7 +344,7 @@ pub fn read_vault_archive(
                     .is_ok_and(|item| item.passkey_sites().next().is_some())
         }) {
             return Err(VaultError::Protocol(
-                "backing up this vault requires a FactorSeal build with passkey support".into(),
+                "some logins have passkeys, which this app cannot back up yet; back up from FactorSeal Desktop instead".into(),
             ));
         }
         #[cfg(feature = "browser")]

@@ -171,7 +171,7 @@ impl Autofill {
         })
     }
 
-    fn clear(&mut self) {
+    pub(super) fn clear(&mut self) {
         self.flow = Flow::Done;
         self.accounts = None;
         self.picker_scroll = None;

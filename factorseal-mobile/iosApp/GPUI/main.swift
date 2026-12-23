@@ -1,3 +1,4 @@
+import LocalAuthentication
 import UIKit
 import UniformTypeIdentifiers
 
@@ -24,7 +25,7 @@ final class Host: NSObject {
     func observe() {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(cover), name: UIScene.willDeactivateNotification, object: nil)
-        center.addObserver(self, selector: #selector(lock), name: UIScene.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(background), name: UIScene.didEnterBackgroundNotification, object: nil)
         center.addObserver(self, selector: #selector(lock), name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
         center.addObserver(self, selector: #selector(activate), name: UIScene.didActivateNotification, object: nil)
         center.addObserver(self, selector: #selector(activate), name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
@@ -48,13 +49,35 @@ final class Host: NSObject {
     }
 
     @objc private func lock(_ notification: Notification) {
+        coverUntilLocked(notification)
+        factorseal_gpui_lock()
+    }
+
+    // A copied password must survive the switch to the app it is meant for.
+    // The pasteboard drops it after 30 seconds.
+    @objc private func background(_ notification: Notification) {
+        coverUntilLocked(notification)
+        factorseal_gpui_background()
+    }
+
+    private func coverUntilLocked(_ notification: Notification) {
         cover(notification)
         awaitingLock = true
         enteringForeground = true
+        dismissPanel()
+        files.cancel()
+    }
+
+    private func dismissPanel() {
         panel?.dismiss(animated: false)
         panel = nil
+    }
+
+    // A vault that seals itself must not leave its export on screen.
+    func cancelRequests() {
+        guard panel != nil else { return }
+        dismissPanel()
         files.cancel()
-        factorseal_gpui_lock()
     }
 
     @objc private func activate(_ notification: Notification) {
@@ -128,6 +151,16 @@ let callbacks = GPUIHost(
         guard Thread.isMainThread else { return false }
         let filename = String(decoding: UnsafeBufferPointer(start: name, count: nameLength), as: UTF8.self)
         return Host.shared.files.save(filename, bytes: data, count: length)
+    },
+    cancelRequests: {
+        if Thread.isMainThread {
+            Host.shared.cancelRequests()
+        } else {
+            DispatchQueue.main.async { Host.shared.cancelRequests() }
+        }
+    },
+    biometricAvailable: {
+        LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
     }
 )
 

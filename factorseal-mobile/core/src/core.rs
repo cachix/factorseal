@@ -328,7 +328,7 @@ impl Core {
         let mut linked = Vec::new();
         let mut others = Vec::new();
         for (item, version) in self.login_items()? {
-            if !item.is_fillable_login() {
+            if !autofill::fillable(&item) {
                 continue;
             }
             if target.links(&item) {
@@ -385,7 +385,7 @@ impl Core {
                 "Login changed. Review it again.",
             ));
         }
-        if !item.is_fillable_login() {
+        if !autofill::fillable(&item) {
             return Err(Failure::new(
                 ErrorCode::Invalid,
                 "this item is not a login with one username and one password",
@@ -983,7 +983,7 @@ impl Core {
                 address: WireSecretAddress::new(id, None),
             },
         )?;
-        *self.restore.lock().unwrap_or_else(PoisonError::into_inner) = Some(item);
+        *self.restore.lock().unwrap_or_else(PoisonError::into_inner) = restorable(item);
         Ok(Response::Deleted)
     }
 
@@ -1014,6 +1014,12 @@ fn parse_version(version: &str) -> Outcome<[u8; 32]> {
     hex::decode_to_slice(version, &mut bytes)
         .map_err(|_| Failure::new(ErrorCode::Invalid, "the item version is malformed"))?;
     Ok(bytes)
+}
+
+// A deleted login cannot get its passkeys back, so it is not offered again.
+fn restorable(item: PersonalSecret) -> Option<PersonalSecret> {
+    let has_passkey = item.passkey_sites().next().is_some();
+    (!has_passkey).then_some(item)
 }
 
 fn password_for(required: bool, password: Option<Secret>) -> Outcome<Option<Zeroizing<String>>> {
@@ -1142,4 +1148,58 @@ fn codes(generators: &[Generator], now: u64) -> Vec<Code> {
             account: generator.origin.account.clone(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{autofill, items, restorable};
+    use crate::api::Draft;
+    use factorseal::personal::PersonalSecret;
+
+    fn login(password: &str, account: Option<&str>) -> PersonalSecret {
+        let mut login = PersonalSecret::login("Mail".into(), "https://example.com", "ada");
+        login.set_password(password);
+        let mut item = serde_json::to_value(&login).unwrap();
+        item["passkeys"] = serde_json::json!([{
+            "rp_id": "example.com",
+            "credential_id": vec![7; 32],
+            "account": account,
+            "commitment": vec![9; 32],
+        }]);
+        PersonalSecret::decode_current(&serde_json::to_vec(&item).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_login_with_only_a_passkey_is_not_offered_for_autofill() {
+        assert!(!autofill::fillable(&login("", None)));
+        assert!(autofill::fillable(&login("secret", None)));
+    }
+
+    #[test]
+    fn deleting_a_login_with_a_passkey_offers_no_restore() {
+        assert!(restorable(login("secret", None)).is_none());
+        let plain = PersonalSecret::login("Mail".into(), "https://example.com", "ada");
+        assert!(restorable(plain).is_some());
+    }
+
+    #[test]
+    fn an_edit_keeps_the_passkey_and_the_item_shows_its_site_and_account() {
+        let current = login("secret", Some("ada"));
+        let mut item = items::draft(&current, None);
+        assert_eq!(item.passkeys.len(), 1);
+        assert_eq!(item.passkeys[0].site, "example.com");
+        assert_eq!(item.passkeys[0].account.as_deref(), Some("ada"));
+
+        let draft = Draft {
+            id: item.id.clone(),
+            kind: item.kind,
+            title: "Renamed".into(),
+            favorite: item.favorite,
+            notes: None,
+            sections: std::mem::take(&mut item.sections),
+        };
+        let edited = items::apply(&draft, Some(current)).ok().unwrap();
+        assert_eq!(edited.title, "Renamed");
+        assert_eq!(edited.passkey_sites().collect::<Vec<_>>(), ["example.com"]);
+    }
 }

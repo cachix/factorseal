@@ -65,6 +65,7 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
     private native void closeWindow(long id);
     private native void foreground();
     private native void lock();
+    private native void background();
     private native boolean lockedFrameReady();
     private native boolean navigateBack();
     private native boolean hasBackTarget();
@@ -91,7 +92,9 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
             return;
         }
         windowId = state == null ? SystemClock.elapsedRealtimeNanos() : state.getLong(WINDOW, SystemClock.elapsedRealtimeNanos());
-        files = new DocumentPicker(this);
+        // Rotating inside the system picker must not lose the file being chosen.
+        files = getLastNonConfigurationInstance() instanceof DocumentPicker kept ? kept : new DocumentPicker();
+        files.attach(this);
         scanner = new CodeScanner(this);
         surface = new GpuiSurface(this);
         shield = new View(this);
@@ -203,6 +206,8 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
         super.onSaveInstanceState(state);
     }
 
+    @Override public Object onRetainNonConfigurationInstance() { return files; }
+
     @Override public void surfaceCreated(SurfaceHolder holder) {
         showSurface(windowId, holder.getSurface(), getResources().getDisplayMetrics().density);
     }
@@ -239,7 +244,8 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
 
     @Override protected void onStop() {
         if (surface != null && !isChangingConfigurations() && (!files.pending || isAutofill())) {
-            coverAndLock();
+            // A copied password still has to reach the app it was copied for.
+            cover(false);
         }
         super.onStop();
     }
@@ -254,9 +260,11 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
             shield.removeCallbacks(reveal);
             unregisterReceiver(screenOff);
             Biometrics.detach(this);
-            files.destroy();
             scanner.close();
-            if (!isChangingConfigurations()) closeWindow(windowId);
+            if (!isChangingConfigurations()) {
+                files.destroy();
+                closeWindow(windowId);
+            }
         }
         super.onDestroy();
     }
@@ -308,12 +316,17 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
         systemColors(colors, contrast);
     }
 
-    private void coverAndLock() {
+    private void coverAndLock() { cover(true); }
+
+    private void cover(boolean clearCopy) {
         scanner.close();
         Biometrics.detach(this);
         if (shield.getVisibility() != View.VISIBLE) {
             shield.setVisibility(View.VISIBLE);
-            lock();
+            if (clearCopy) lock();
+            else background();
+        } else if (clearCopy) {
+            clearCopiedSecret();
         }
         enteringForeground = true;
         if (isAutofill()) {
@@ -432,6 +445,13 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
         } catch (ActivityNotFoundException | SecurityException ignored) {
             return false;
         }
+    }
+
+    // A vault that seals itself must not finish an export the user has not placed yet.
+    public void cancelRequests() {
+        runOnUiThread(() -> {
+            if (files != null && files.pending) files.cancel();
+        });
     }
 
     public void clearCopiedSecret() { SensitiveClipboard.clearOnSeal(getApplicationContext()); }

@@ -127,6 +127,14 @@ pub extern "system" fn Java_com_cachix_factorseal_android_GpuiActivity_lock(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cachix_factorseal_android_GpuiActivity_background(
+    _env: EnvUnowned<'_>,
+    _activity: JObject<'_>,
+) {
+    ui::background();
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_cachix_factorseal_android_GpuiActivity_lockedFrameReady(
     _env: EnvUnowned<'_>,
     _activity: JObject<'_>,
@@ -329,12 +337,9 @@ pub extern "system" fn Java_com_cachix_factorseal_android_CodeScanner_frame(
         let capacity = env.get_direct_buffer_capacity(&pixels)?;
         // SAFETY: the camera image reader keeps the luminance plane alive for this call.
         let bytes = unsafe { std::slice::from_raw_parts(address, capacity) };
-        let result = crate::qr::scan(bytes, width as usize, height as usize, stride as usize);
-        if matches!(result, Scan::Nothing) {
-            return Ok(false);
-        }
-        ui::scanned(result);
-        Ok(true)
+        Ok(ui::scan_frame(|| {
+            crate::qr::scan(bytes, width as usize, height as usize, stride as usize)
+        }))
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -434,6 +439,10 @@ pub(crate) fn editor_hint(hint: EditorHint, reopen: bool) {
 
 pub(crate) fn clear_clipboard() {
     action(jni_str!(jni = jni22, "clearCopiedSecret"));
+}
+
+pub(crate) fn cancel_requests() {
+    action(jni_str!(jni = jni22, "cancelRequests"));
 }
 
 pub(crate) fn autofill_enabled() -> bool {

@@ -50,6 +50,16 @@ pub(in crate::ui) struct FieldPicker {
     custom: bool,
 }
 
+#[cfg(test)]
+impl FieldPicker {
+    pub(super) fn custom() -> Self {
+        Self {
+            from_detail: false,
+            custom: true,
+        }
+    }
+}
+
 enum Choice {
     Existing(Row),
     Template(usize),

@@ -10,8 +10,8 @@ use factorseal::transfer::{
     MAX_TRANSFER_FILE_BYTES, PersonalSecret, TransferFormat, export_manager,
 };
 use factorseal::{
-    CallerIdentity, DocumentKind, VaultArchive, VaultClient, VaultEntryMetadata, VaultRequest,
-    VaultResponse, VaultResult, VaultService, decrypt_vault_archive, encrypt_vault_archive,
+    CallerIdentity, DocumentKind, VaultClient, VaultEntryMetadata, VaultRequest, VaultResponse,
+    VaultResult, VaultService, decrypt_vault_archive, encrypt_vault_archive, read_vault_archive,
     read_vault_export,
 };
 use zeroize::Zeroizing;
@@ -52,7 +52,7 @@ pub(crate) fn export(
     let format = transfer_format(format);
     let output = if format.is_native() {
         let passphrase = new_passphrase(key)?;
-        let archive = VaultArchive::new(totp::unix_now(), read_vault_export(client, |_| true)?);
+        let archive = read_vault_archive(client, totp::unix_now())?;
         encrypt_vault_archive(&archive, passphrase.as_bytes())?
     } else {
         let payload = export_manager(format, &personal_secrets(client)?).map_err(failed)?;
