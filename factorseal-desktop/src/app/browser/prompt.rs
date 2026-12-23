@@ -633,6 +633,14 @@ impl BrowserView {
             .child(text)
     }
 
+    /// The submitted username already has one login, so updating it is the
+    /// expected choice and another login would be a duplicate.
+    fn updates_login(&self) -> bool {
+        self.replace.is_none()
+            && matches!(self.request.candidates.as_slice(), [login]
+                if self.request.save_username.as_ref() == Some(&login.username))
+    }
+
     fn rows(&self, cx: &Context<Self>) -> Div {
         let request = &self.request;
         let saving = request.save_username.is_some();
@@ -659,6 +667,10 @@ impl BrowserView {
                     .child(
                         button(("browser-account", index))
                             .flex_none()
+                            .when(
+                                self.updates_login(),
+                                gpui_component::button::ButtonVariants::primary,
+                            )
                             .label(action)
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 if replaces {
@@ -1048,7 +1060,10 @@ impl BrowserView {
         if let Some(label) = self.primary() {
             bar = bar.child(
                 button("approve-browser")
-                    .primary()
+                    .when(
+                        !self.updates_login(),
+                        gpui_component::button::ButtonVariants::primary,
+                    )
                     .min_w(rems(7.))
                     .label(label)
                     .when(self.has_shortcut(), |button| {

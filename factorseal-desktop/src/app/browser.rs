@@ -257,7 +257,7 @@ fn browser_icon(browser: Browser) -> gpui_component::Icon {
 fn browser_state(paired_count: usize, extension_installed: bool) -> String {
     if paired_count > 0 {
         format!(
-            "Extension paired · {paired_count} {}",
+            "Extension paired with {paired_count} {}",
             if paired_count == 1 {
                 "profile"
             } else {
@@ -265,7 +265,7 @@ fn browser_state(paired_count: usize, extension_installed: bool) -> String {
             }
         )
     } else if extension_installed {
-        "Extension installed · Not paired".into()
+        "Extension installed, not paired".into()
     } else {
         "Extension not detected".into()
     }
@@ -460,7 +460,7 @@ impl DesktopView {
             .iter()
             .any(|(browser, _)| detected.count(*browser) == 0)
         {
-            notes.push("Developer preview · Install the extension, then choose Pair with Desktop.");
+            notes.push("Install the developer preview extension, then choose Pair with Desktop.");
         }
         let paired = detected
             .paired
@@ -475,7 +475,7 @@ impl DesktopView {
                     .labels
                     .get(&key)
                     .map_or("Browser", |browser| browser.name());
-                let label = format!("Disconnect {browser} · {}…", &key[..key.len().min(16)]);
+                let label = format!("Disconnect {browser} ({}…)", &key[..key.len().min(16)]);
                 button(("browser-revoke", index))
                     .small()
                     .icon(IconName::CircleX)
