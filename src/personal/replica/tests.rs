@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn reloaded_replica_continues_the_device_actor_sequence_without_an_author() {
+    let item = PersonalSecret::generic("Original".into(), "password".into());
+    let mut replica = PersonalReplica::new(&item.id, b"device").unwrap();
+    replica.set(Some(&item), None).unwrap();
+    let saved = replica.save().unwrap();
+    let mut loaded = PersonalReplica::load(&item.id, &saved, b"device").unwrap();
+    loaded.set(None, None).unwrap();
+
+    let update = loaded.update().unwrap();
+    update.validate().unwrap();
+    let [first, second] = update.changes.as_slice() else {
+        panic!("expected both changes after reload");
+    };
+    for (bytes, seq) in [(first, 1), (second, 2)] {
+        let change = Change::from_bytes(bytes.clone()).unwrap();
+        assert_eq!(change.actor_id().to_bytes(), b"device");
+        assert_eq!(change.seq(), seq);
+        assert!(change.decode().author.is_none());
+    }
+}
+
+#[test]
 fn automerge_preserves_offline_heads_and_resolves_them_causally() {
     let mut item = PersonalSecret::generic("Original".into(), "first password".into());
     let mut a = PersonalReplica::new(&item.id, b"a").unwrap();

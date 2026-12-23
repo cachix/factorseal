@@ -106,6 +106,7 @@ pub use archive::{
 #[cfg(feature = "vault-store")]
 pub(crate) use document::{
     DocumentMutation, DocumentOperation, MutationContext, SecretDocument, SecretRead,
+    with_device_actor,
 };
 #[cfg(feature = "vault-store")]
 pub use envelope::{EncryptedSnapshot, decrypt_snapshot};

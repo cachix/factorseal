@@ -51,10 +51,12 @@ credentials, or upload such data as a crash artifact.
 
 Resolved synthetic crashes are committed under `regressions/TARGET/` and
 copied into the corpus by `seed-corpus`, so new campaigns retain them even
-without a cache. The malformed bundle counter fixture is covered by
-[Automerge PR #1540](https://github.com/automerge/automerge/pull/1540); the
-product and fuzz lockfiles pin the same patched fork commit. The lock check
-compares dependency sources and Git revisions as well as version numbers.
+without a cache. The vault rejects experimental bundles before loading
+snapshots with Automerge. The regression tests cover this check during load
+and migration, plus personal sync changes with unread column bytes or a
+missing predecessor. The lock check compares dependency sources and Git
+revisions as well as version numbers.
+
 Manual workflow runs default to 600 seconds per target and accept a `seconds`
 input for longer campaigns within the job timeout.
 
