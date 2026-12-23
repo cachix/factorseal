@@ -398,6 +398,42 @@ fn hidden_card_numbers_still_show_their_ending() {
 }
 
 #[test]
+fn plain_text_card_numbers_are_hidden_until_edit_or_reveal() {
+    use factorseal::personal::{PersonalFieldType, PersonalSecret, PersonalSecretKind};
+
+    let mut card = PersonalSecret::template(PersonalSecretKind::Card, "Imported".into());
+    let number = card.sections[0]
+        .fields
+        .iter_mut()
+        .find(|f| f.id == "number")
+        .unwrap();
+    number.field_type = PersonalFieldType::Text;
+    number.concealed = false;
+    number.value = json!("4111111111114242");
+
+    let shown = crate::items::view(&card, None, false);
+    let number = shown.sections[0]
+        .fields
+        .iter()
+        .find(|f| f.id == "number")
+        .unwrap();
+    assert!(number.concealed && number.filled);
+    assert!(number.value.is_none());
+    let draft = crate::items::draft(&card, None);
+    let number = draft.sections[0]
+        .fields
+        .iter()
+        .find(|f| f.id == "number")
+        .unwrap();
+    assert!(number.concealed);
+    assert_eq!(number.value.as_ref().unwrap(), "4111111111114242");
+    assert_eq!(
+        &**crate::items::reveal(&card, &card.sections[0].id, "number").unwrap(),
+        "4111111111114242"
+    );
+}
+
+#[test]
 fn tools_generate_rate_and_normalize_without_a_vault() {
     let directory = tempfile::tempdir().unwrap();
     let core = core(directory.path());
@@ -480,6 +516,19 @@ fn sync_needs_a_vault_and_stays_stopped_until_asked() {
         send(&core, &json!({"type": "sync-refresh"}))["code"],
         "sync"
     );
+}
+
+#[test]
+fn sealing_stops_the_mobile_sync_session() {
+    let directory = tempfile::tempdir().unwrap();
+    let core = core(directory.path());
+    create(&core);
+    let start = send(&core, &json!({"type":"sync-start", "name":"Phone"}));
+    assert_eq!(start["devices"][0]["name"], "Phone");
+    core.seal();
+    let stopped = send(&core, &json!({"type":"sync-view"}));
+    assert_eq!(stopped["devices"], json!([]));
+    assert_eq!(stopped["running"], false);
 }
 
 #[test]
@@ -696,7 +745,7 @@ fn websites(core: &Core, id: &Value) -> Vec<String> {
 }
 
 #[test]
-fn autofill_offers_and_fills_only_logins_saved_for_the_exact_website() {
+fn autofill_requires_an_exact_website_unless_the_user_confirms() {
     let directory = tempfile::tempdir().unwrap();
     let core = core(directory.path());
     create(&core);
@@ -715,13 +764,15 @@ fn autofill_offers_and_fills_only_logins_saved_for_the_exact_website() {
     );
     assert_eq!(login_titles(&logins, "linked"), ["GitHub"]);
     assert_eq!(logins["linked"][0]["username"], "octocat");
-    assert_eq!(login_titles(&logins, "others"), Vec::<String>::new());
+    assert_eq!(login_titles(&logins, "others"), ["Example"]);
     let logins = send(
         &core,
         &json!({"type": "logins", "site": web("https://gist.github.com")}),
     );
     assert_eq!(login_titles(&logins, "linked"), Vec::<String>::new());
-    assert_eq!(login_titles(&logins, "others"), Vec::<String>::new());
+    assert_eq!(login_titles(&logins, "others"), ["GitHub", "Example"]);
+    assert_eq!(logins["others"][0]["related-origin"], "https://github.com");
+    assert!(logins["others"][1]["related-origin"].is_null());
     let refused = send(
         &core,
         &json!({"type": "logins", "site": web("http://github.com")}),
@@ -787,6 +838,78 @@ fn autofill_offers_and_fills_only_logins_saved_for_the_exact_website() {
 }
 
 #[test]
+fn autofill_keeps_one_time_fills_private_and_remembers_only_the_selected_origin() {
+    let directory = tempfile::tempdir().unwrap();
+    let core = core(directory.path());
+    create(&core);
+    let id = add_login(&core, "Mail", "alice", "https://example.org/login");
+    let site = web("https://accounts.example.org/sign-in");
+    let fill = json!({"type": "fill", "id": id, "site": site});
+    assert_eq!(send(&core, &fill)["code"], "denied");
+    let mut confirmed = fill.clone();
+    confirmed["consent"] = json!("once");
+    assert_eq!(send(&core, &confirmed)["password"], "alice password");
+    assert_eq!(send(&core, &fill)["code"], "denied");
+    assert_eq!(websites(&core, &id), ["https://example.org/login"]);
+    confirmed["consent"] = json!("remember");
+    for _ in 0..2 {
+        assert_eq!(send(&core, &confirmed)["password"], "alice password");
+    }
+    assert_eq!(
+        websites(&core, &id),
+        ["https://example.org/login", "https://accounts.example.org"]
+    );
+    assert_eq!(send(&core, &fill)["username"], "alice");
+    let matches = send(&core, &json!({"type":"logins", "site": site}));
+    assert_eq!(login_titles(&matches, "linked"), ["Mail"]);
+    assert_eq!(login_titles(&matches, "others"), Vec::<String>::new());
+    for origin in [
+        "https://other.example.org",
+        "https://accounts.example.org:9443",
+    ] {
+        let refused = send(&core, &json!({"type":"fill", "id":id, "site":web(origin)}));
+        assert_eq!(refused["code"], "denied");
+    }
+    let refused = send(
+        &core,
+        &json!({"type":"fill", "id":id, "site":web("http://example.org"), "consent":"remember"}),
+    );
+    assert_eq!(refused["code"], "invalid");
+    let unrelated = web("https://unrelated.org");
+    let explicit = send(
+        &core,
+        &json!({"type":"fill", "id":id, "site":unrelated, "consent":"remember"}),
+    );
+    assert_eq!(explicit["username"], "alice");
+    let matches = send(&core, &json!({"type":"logins", "site":unrelated}));
+    assert_eq!(login_titles(&matches, "linked"), ["Mail"]);
+}
+
+#[test]
+fn autofill_related_hosts_are_hints_only_with_a_dns_boundary_and_the_same_port() {
+    let directory = tempfile::tempdir().unwrap();
+    let core = core(directory.path());
+    create(&core);
+    add_login(&core, "Mail", "alice", "https://example.org:9443/sign-in");
+    let hint = |request: &str| {
+        send(&core, &json!({"type": "logins", "site": web(request)}))["others"][0]["related-origin"]
+            .clone()
+    };
+    assert_eq!(
+        hint("https://MAIL.Login.example.org:9443"),
+        "https://example.org:9443"
+    );
+    for unrelated in [
+        "https://mail.example.org",
+        "https://notexample.org:9443",
+        "https://example.org.evil.com:9443",
+        "https://mail.example.org:8443",
+    ] {
+        assert_eq!(hint(unrelated), Value::Null, "{unrelated}");
+    }
+}
+
+#[test]
 fn autofill_hides_a_concealed_username_but_still_fills_it() {
     let directory = tempfile::tempdir().unwrap();
     let core = core(directory.path());
@@ -836,14 +959,19 @@ fn an_app_learns_the_login_picked_for_it() {
     assert_eq!(login_titles(&logins, "linked"), Vec::<String>::new());
     assert_eq!(login_titles(&logins, "others"), ["Example", "GitHub"]);
 
-    for _ in 0..2 {
+    let fill = json!({"type": "fill", "id": github, "site": app("com.github.android")});
+    assert_eq!(send(&core, &fill)["code"], "denied");
+    for consent in ["once", "remember", "linked"] {
         assert_eq!(
             send(
                 &core,
-                &json!({"type": "fill", "id": github, "site": app("com.github.android")})
+                &json!({"type": "fill", "id": github, "site": app("com.github.android"), "consent":consent})
             ),
             json!({"type": "credentials", "username": "octocat", "password": "octocat password"})
         );
+        if consent == "once" {
+            assert_eq!(send(&core, &fill)["code"], "denied");
+        }
     }
     assert_eq!(
         websites(&core, &github),

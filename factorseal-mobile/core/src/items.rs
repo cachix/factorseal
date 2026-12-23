@@ -148,12 +148,15 @@ pub(crate) fn view(item: &PersonalSecret, version: Option<&[u8; 32]>, values: bo
                     .iter()
                     .map(|field| {
                         let filled = !is_empty(&field.value);
-                        let shown = values || !field.is_concealed();
+                        // Older imports can have a plain text field for the card number.
+                        let concealed = field.is_concealed()
+                            || (item.kind == PersonalSecretKind::Card && field.id == "number");
+                        let shown = values || !concealed;
                         Field {
                             id: field.id.clone(),
                             label: field.label.clone(),
                             kind: field_type(&field.field_type),
-                            concealed: field.is_concealed(),
+                            concealed,
                             filled,
                             value: shown.then(|| field.value.clone()),
                             link: (shown && field.field_type == PersonalFieldType::Url)

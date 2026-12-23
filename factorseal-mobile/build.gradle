@@ -1,0 +1,15 @@
+// The Android Gradle plugin uses these APIs internally. Pin its build tools
+// to the versions already covered by Gradle dependency verification.
+buildscript {
+    dependencies {
+        constraints {
+            classpath 'org.slf4j:slf4j-api:2.0.18'
+            classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21'
+            classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin-api:2.4.21'
+        }
+    }
+}
+
+plugins {
+    id 'com.android.application' version '9.4.1' apply false
+}

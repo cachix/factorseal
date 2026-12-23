@@ -2943,7 +2943,7 @@ impl DesktopView {
             };
         } else {
             window.blur(cx);
-            self.unseal_motion = Some(UnsealMotion::start());
+            self.unseal_motion = Some(UnsealMotion::at_speed(1.));
             self.snapshot = Snapshot::Unlocking {
                 metadata,
                 group,
@@ -3104,7 +3104,8 @@ impl DesktopView {
                     .items_center()
                     .gap_3()
                     .child(crate::unlock_animation::vault_mark(
-                        &theme,
+                        theme.foreground,
+                        theme.background,
                         self.unseal_motion.filter(|_| !cx.reduce_motion()),
                     ))
                     .child(

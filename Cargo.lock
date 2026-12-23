@@ -3041,11 +3041,20 @@ dependencies = [
 name = "factorseal-mobile"
 version = "0.1.0"
 dependencies = [
+ "android-activity",
+ "async-channel",
  "data-encoding",
  "factorseal",
+ "gpui-ce",
+ "gpui_ce_mobile",
+ "gpui_ce_parley",
+ "gpui_ce_platform",
  "hardwareseal",
  "hex",
+ "jiff",
  "jni 0.21.1",
+ "jni 0.22.4",
+ "ndk",
  "ndk-context",
  "qrcode",
  "serde",

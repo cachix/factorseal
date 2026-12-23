@@ -6,36 +6,21 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-targets:
-  FactorSeal:
+targetTemplates:
+  PhoneApp:
     type: application
     platform: iOS
     sources:
-      - path: Sources
       - path: Resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cachix.factorseal
-        PRODUCT_NAME: FactorSeal
         INFOPLIST_FILE: Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         CODE_SIGN_STYLE: Automatic
-        FRAMEWORK_SEARCH_PATHS: $(inherited) $(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)
-        OTHER_LDFLAGS: $(inherited) -framework FactorSealKit -lc++
         EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
-    preBuildScripts:
-      - name: Build the Rust core
-        basedOnDependencyAnalysis: false
-        script: |
-          cd "$SRCROOT/.."
-          ./scripts/build-ios-core.sh "$CONFIGURATION"
-      - name: Build the shared app
-        basedOnDependencyAnalysis: false
-        script: |
-          cd "$SRCROOT/.."
-          ./gradlew --no-daemon :shared:embedAndSignAppleFrameworkForXcode
     postBuildScripts:
       - name: Set the version from Cargo.toml
         basedOnDependencyAnalysis: false
@@ -47,10 +32,40 @@ targets:
           plutil -replace CFBundleShortVersionString -string "$version" "$plist"
           plutil -replace CFBundleVersion -string "$((major * 1000000 + minor * 1000 + patch))" "$plist"
     dependencies:
-      - framework: ../build/ios/FactorSealCore.xcframework
-        embed: false
       - sdk: AVFoundation.framework
       - sdk: LocalAuthentication.framework
       - sdk: Network.framework
       - sdk: Security.framework
       - sdk: SystemConfiguration.framework
+targets:
+  FactorSeal:
+    templates: [PhoneApp]
+    sources:
+      - path: GPUI
+    settings:
+      base:
+        SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/GPUI/Bridge.h
+        LIBRARY_SEARCH_PATHS: $(inherited) "$(TARGET_TEMP_DIR)"
+        OTHER_LDFLAGS: $(inherited) -lfactorseal_mobile -lc++
+    preBuildScripts:
+      - name: Build the Rust app
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(TARGET_TEMP_DIR)/libfactorseal_mobile.a
+        script: |
+          cd "$SRCROOT/.."
+          ./scripts/build-ios-core.sh "$CONFIGURATION"
+    dependencies:
+      - sdk: CoreGraphics.framework
+      - sdk: CoreText.framework
+      - sdk: CoreVideo.framework
+      - sdk: Metal.framework
+      - sdk: QuartzCore.framework
+      - sdk: SafariServices.framework
+      - sdk: UIKit.framework
+      - sdk: UniformTypeIdentifiers.framework
+schemes:
+  FactorSeal:
+    build:
+      targets:
+        FactorSeal: all

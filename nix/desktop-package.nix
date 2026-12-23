@@ -32,6 +32,7 @@ rustPlatform.buildRustPackage {
       ../crates
       ../factorseal-desktop
       ../factorseal-mobile/core
+      ../platform/gpui
       ../src
     ];
   };

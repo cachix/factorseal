@@ -47,7 +47,7 @@ jobs:
       - name: Check the release inputs
         run: |
           devenv shell -- cargo test --locked -p factorseal-mobile
-          devenv shell -- ./gradlew --no-daemon spotlessCheck :shared:testAndroidHostTest lint
+          devenv shell -- ./gradlew --no-daemon :androidApp:testDebugUnitTest lint
 
       - name: Build the signed bundle
         id: bundle
