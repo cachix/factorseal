@@ -1,10 +1,19 @@
 package com.cachix.factorseal.android;
 
+import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 
 /** Only browsers signed by these publishers may assert a web origin. */
 final class AutofillBrowsers {
     private AutofillBrowsers() {}
+
+    /** Apps that open any website. Their own identity never stands for the site on screen. */
+    static boolean browses(PackageManager manager, String name) {
+        Intent open = new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org"))
+                .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(name);
+        return manager.resolveActivity(open, 0) != null;
+    }
 
     static boolean verified(PackageManager manager, String name) {
         switch (name) {

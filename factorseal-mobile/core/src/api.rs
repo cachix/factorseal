@@ -62,6 +62,10 @@ pub enum FillConsent {
 // process; the existing platform JSON protocol never transports login hashes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SaveTarget {
+    #[cfg_attr(
+        not(any(test, feature = "gpui")),
+        expect(dead_code, reason = "only the GPUI client saves new logins")
+    )]
     New,
     Update([u8; 32]),
 }

@@ -88,7 +88,7 @@ public final class FactorSealAutofill extends AutofillService {
                 ? new Dataset.Builder(new Presentations.Builder().setMenuPresentation(menu).build())
                 : new Dataset.Builder(menu);
         for (AutofillId id : form.usernames) set(entry, id, username);
-        for (AutofillId id : form.passwords) set(entry, id, password);
+        for (AutofillId id : form.fillable) set(entry, id, password);
         if (auth != null) entry.setAuthentication(auth);
         return entry.build();
     }

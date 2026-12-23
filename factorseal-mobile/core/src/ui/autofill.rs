@@ -140,25 +140,26 @@ impl Autofill {
     }
 
     fn save_choice(&self, username: &str) -> Option<SaveChoice<'_>> {
-        let mut matches = self
-            .accounts
-            .as_ref()?
-            .linked
-            .iter()
-            .filter(|item| item.username == username);
+        let linked = &self.accounts.as_ref()?.linked;
+        let mut matches = linked.iter().filter(|item| item.username == username);
         Some(match (matches.next(), matches.next()) {
+            // A form that only changes a password rarely says whose it is.
+            (None, _) if username.is_empty() && linked.len() == 1 => SaveChoice::Update(&linked[0]),
             (None, _) => SaveChoice::New,
             (Some(login), None) => SaveChoice::Update(login),
             _ => SaveChoice::Ambiguous,
         })
     }
 
-    fn save_request(&self) -> Option<Request> {
+    fn save_request(&self, separate: bool) -> Option<Request> {
         let Flow::Save { username, password } = &self.flow else {
             return None;
         };
         let expected = match self.save_choice(&username.0)? {
             SaveChoice::New => SaveTarget::New,
+            SaveChoice::Update(login) if separate && login.username != *username.0 => {
+                SaveTarget::New
+            }
             SaveChoice::Update(login) => SaveTarget::Update(login.version),
             SaveChoice::Ambiguous => return None,
         };
@@ -285,8 +286,12 @@ impl Mobile {
         cx.notify();
     }
 
-    fn save_login(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(request) = self.autofill.as_ref().and_then(Autofill::save_request) {
+    fn save_login(&mut self, separate: bool, cx: &mut Context<Self>) {
+        if let Some(request) = self
+            .autofill
+            .as_ref()
+            .and_then(|form| form.save_request(separate))
+        {
             self.request(request, cx, |this, response, _, _| {
                 if matches!(response, Response::LoginSaved { .. }) {
                     this.finish_form(None, None);
@@ -478,10 +483,15 @@ impl Mobile {
 
     fn confirm_save(&self, form: &Autofill, username: &str, cx: &mut Context<Self>) -> Div {
         let choice = form.save_choice(username);
-        let account = if username.is_empty() {
+        let account = match &choice {
+            Some(SaveChoice::Update(login)) => &login.username,
+            _ => username,
+        };
+        let guessed = account != username;
+        let account = if account.is_empty() {
             "No username"
         } else {
-            username
+            account
         };
         let panel = div().flex().flex_col().gap_3().child(
             div()
@@ -513,10 +523,28 @@ impl Mobile {
                 .child("••••••••"),
         );
         match choice {
-            Some(SaveChoice::New) => panel.child(self.primary("save-login", "Save login", Self::save_login, cx)),
+            Some(SaveChoice::New) => panel.child(self.primary(
+                "save-login",
+                "Save login",
+                |this, _, cx| this.save_login(false, cx),
+                cx,
+            )),
             Some(SaveChoice::Update(_)) => panel
                 .child("This will replace the saved password for this login.")
-                .child(self.primary("update-login", "Update password", Self::save_login, cx)),
+                .child(self.primary(
+                    "update-login",
+                    "Update password",
+                    |this, _, cx| this.save_login(false, cx),
+                    cx,
+                ))
+                .when(guessed, |panel| {
+                    panel.child(self.button(
+                        "save-separately",
+                        "Save as new login",
+                        |this, _, cx| this.save_login(true, cx),
+                        cx,
+                    ))
+                }),
             _ => panel.child("Several linked logins use this username. Open FactorSeal to choose which one to edit."),
         }
     }
@@ -736,17 +764,17 @@ mod tests {
     #[test]
     fn save_handles_password_only_forms_and_rejects_ambiguous_updates() {
         let mut form = Autofill::parse(r#"{"site":{"app":"org.example.app"},"label":"Example (org.example.app)","username":"","password":"demo"}"#).unwrap();
-        assert!(form.save_request().is_none());
+        assert!(form.save_request(false).is_none());
         form.accounts = Some(Accounts {
             linked: Vec::new(),
             others: Vec::new(),
         });
         assert!(
-            matches!(form.save_request(), Some(Request::SaveLogin { title, username, expected: Some(SaveTarget::New), .. }) if title == "Example" && username.0.is_empty())
+            matches!(form.save_request(false), Some(Request::SaveLogin { title, username, expected: Some(SaveTarget::New), .. }) if title == "Example" && username.0.is_empty())
         );
         assert!(form.select("linked", FillConsent::Linked).is_none());
         form.clear();
-        assert!(form.save_request().is_none());
+        assert!(form.save_request(false).is_none());
 
         let mut update = choices();
         update.flow = Flow::Save {
@@ -754,7 +782,7 @@ mod tests {
             password: Secret(Zeroizing::new("new value".into())),
         };
         assert!(
-            matches!(update.save_request(), Some(Request::SaveLogin {expected: Some(SaveTarget::Update(version)),..}) if version == [7; 32])
+            matches!(update.save_request(false), Some(Request::SaveLogin {expected: Some(SaveTarget::Update(version)),..}) if version == [7; 32])
         );
         update
             .accounts
@@ -762,6 +790,27 @@ mod tests {
             .unwrap()
             .linked
             .push(login("duplicate", None));
-        assert!(update.save_request().is_none());
+        assert!(update.save_request(false).is_none());
+    }
+
+    #[test]
+    fn a_password_change_without_a_username_offers_the_only_linked_login() {
+        let mut form = choices();
+        form.flow = Flow::Save {
+            username: Secret(Zeroizing::new(String::new())),
+            password: Secret(Zeroizing::new("new value".into())),
+        };
+        let target = |form: &Autofill, separate| match form.save_request(separate) {
+            Some(Request::SaveLogin { expected, .. }) => expected,
+            _ => None,
+        };
+        assert!(target(&form, false) == Some(SaveTarget::Update([7; 32])));
+        assert!(target(&form, true) == Some(SaveTarget::New));
+        form.accounts
+            .as_mut()
+            .unwrap()
+            .linked
+            .push(login("second", None));
+        assert!(target(&form, false) == Some(SaveTarget::New));
     }
 }

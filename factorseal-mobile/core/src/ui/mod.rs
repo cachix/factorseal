@@ -165,6 +165,7 @@ const REVEAL_TIME: Duration = Duration::from_secs(30);
 static EVENTS: Mutex<Option<async_channel::Sender<(u64, Event)>>> = Mutex::new(None);
 static EPOCH: AtomicU64 = AtomicU64::new(1);
 static LOCKED_FRAME: AtomicU64 = AtomicU64::new(0);
+static CANCELLED_SCANS: AtomicU64 = AtomicU64::new(0);
 fn post(event: Event) {
     if let Some(tx) = EVENTS
         .lock()
@@ -177,16 +178,27 @@ fn post(event: Event) {
 pub(crate) fn scanned(result: Scan) {
     post(Event::Scan(result));
 }
-/// Drop a camera result if the vault sealed while the frame was being read.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn cancel_scan() {
+    CANCELLED_SCANS.fetch_add(1, Ordering::AcqRel);
+}
+/// Drop a camera result if the vault sealed or the user cancelled while the
+/// frame was being read. Returns whether the result was delivered.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn scan_frame(read: impl FnOnce() -> Scan) -> bool {
-    let epoch = EPOCH.load(Ordering::Acquire);
+    let session = || {
+        (
+            EPOCH.load(Ordering::Acquire),
+            CANCELLED_SCANS.load(Ordering::Acquire),
+        )
+    };
+    let started = session();
     let result = read();
-    let found = !matches!(result, Scan::Nothing);
-    if found && epoch == EPOCH.load(Ordering::Acquire) {
-        scanned(result);
+    if matches!(result, Scan::Nothing) || started != session() {
+        return false;
     }
-    found
+    scanned(result);
+    true
 }
 pub(crate) fn file_picked(bytes: Option<Vec<u8>>) {
     post(Event::File(bytes.map(Zeroizing::new)));
@@ -1894,7 +1906,18 @@ impl Render for Mobile {
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, Lease, SealClock};
+    use super::{Duration, Lease, Scan, SealClock, cancel_scan, scan_frame};
+
+    #[test]
+    fn a_cancelled_scan_drops_the_frame_being_read() {
+        assert!(!scan_frame(|| Scan::Nothing));
+        assert!(!scan_frame(|| {
+            cancel_scan();
+            Scan::Unsupported
+        }));
+        assert!(scan_frame(|| Scan::Unsupported));
+    }
+
     #[test]
     fn active_input_cannot_extend_the_absolute_lease() {
         let lease = Lease {

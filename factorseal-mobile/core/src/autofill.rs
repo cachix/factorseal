@@ -1,4 +1,4 @@
-use crate::api::{Access, ErrorCode, Login, Requester, Site};
+use crate::api::{Access, ErrorCode, Login, Requester, SaveTarget, Site};
 use crate::core::{Failure, Outcome};
 use factorseal::DocumentKind;
 use factorseal::personal::{
@@ -120,6 +120,33 @@ pub(crate) fn fillable(item: &PersonalSecret) -> bool {
             || item
                 .login_credentials()
                 .is_some_and(|(_, password)| !password.is_empty()))
+}
+
+/// Whether a submitted password belongs to this login. A form that only changes
+/// a password names no account, so there the user reviews one exact login.
+pub(crate) fn receives(
+    item: &PersonalSecret,
+    version: [u8; 32],
+    username: &str,
+    expected: Option<SaveTarget>,
+) -> bool {
+    item.login_credentials().is_some_and(|(name, _)| {
+        name == username || (username.is_empty() && expected == Some(SaveTarget::Update(version)))
+    })
+}
+
+/// Whether the logins a password would go to are still the ones reviewed.
+pub(crate) fn as_reviewed(
+    saved: &[(PersonalSecret, [u8; 32])],
+    expected: Option<SaveTarget>,
+) -> bool {
+    match (saved, expected) {
+        (_, None) | ([], Some(SaveTarget::New)) => true,
+        // A login with only a passkey is not listed, and has no password to lose.
+        ([(item, _)], Some(SaveTarget::New)) => !fillable(item),
+        ([(_, version)], Some(SaveTarget::Update(reviewed))) => *version == reviewed,
+        _ => false,
+    }
 }
 
 pub(crate) fn login(

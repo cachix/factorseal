@@ -16,9 +16,11 @@ import org.json.JSONObject;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 
 /** Converts Android's view hierarchy into one sign-in, scoped to a single frame origin. */
 final class AutofillForm {
@@ -26,6 +28,8 @@ final class AutofillForm {
 
     final List<AutofillId> usernames = new ArrayList<>();
     final List<AutofillId> passwords = new ArrayList<>();
+    /** Where a saved password goes. Never a new password beside the current one. */
+    final List<AutofillId> fillable = new ArrayList<>();
     final String label;
     private final String app;
     private final String origin;
@@ -39,12 +43,14 @@ final class AutofillForm {
         final Role role;
         final String domain;
         final String scheme;
+        final boolean fresh;
 
-        Field(AssistStructure.ViewNode view, Role role, String domain, String scheme) {
+        Field(AssistStructure.ViewNode view, Role role, String domain, String scheme, boolean fresh) {
             this.view = view;
             this.role = role;
             this.domain = domain;
             this.scheme = scheme;
+            this.fresh = fresh;
         }
 
         String value() {
@@ -71,6 +77,11 @@ final class AutofillForm {
         for (int i = 0; i < structure.getWindowNodeCount(); i++) {
             collect(structure.getWindowNodeAt(i).getRootViewNode(), null, null, fields);
         }
+        if (fields.isEmpty()) return null;
+        PackageManager manager = context.getPackageManager();
+        boolean browser = AutofillBrowsers.verified(manager, app);
+        fields.removeIf(field -> !trusted(browser, field.domain, field.view.getHtmlInfo() != null));
+
         Field primary = null;
         for (Field field : fields) {
             if (field.role == Role.PASSWORD) {
@@ -81,14 +92,13 @@ final class AutofillForm {
         }
         if (primary == null) return null;
 
-        PackageManager manager = context.getPackageManager();
-        boolean browser = AutofillBrowsers.verified(manager, app);
         String origin = browser ? webOrigin(primary.scheme, primary.domain) : null;
-        if (browser && origin == null) return null;
+        if (origin == null && (browser || AutofillBrowsers.browses(manager, app))) return null;
         String label = browser ? origin : appLabel(manager, app);
         AutofillForm form = new AutofillForm(app, origin, label, primary);
         Field previous = null;
         Field guess = null;
+        List<Field> secrets = new ArrayList<>();
         for (Field field : fields) {
             if (!sameFrame(form.domain, form.scheme, field.domain, field.scheme)) continue;
             if (field.role == Role.PASSWORD) {
@@ -96,7 +106,7 @@ final class AutofillForm {
                     guess = previous;
                 }
                 form.passwords.add(field.view.getAutofillId());
-                if (saving && form.password == null) form.password = field.value();
+                secrets.add(field);
             } else if (field.role == Role.USERNAME) {
                 form.usernames.add(field.view.getAutofillId());
                 if (saving && form.username == null) form.username = field.value();
@@ -107,7 +117,45 @@ final class AutofillForm {
             form.usernames.add(guess.view.getAutofillId());
             if (saving) form.username = guess.value();
         }
+        List<Boolean> fresh = new ArrayList<>();
+        List<String> values = new ArrayList<>();
+        for (Field field : secrets) {
+            fresh.add(field.fresh);
+            values.add(saving ? field.value() : null);
+        }
+        int current = fresh.indexOf(false);
+        if (current < 0) form.fillable.addAll(form.passwords);
+        else form.fillable.add(form.passwords.get(current));
+        if (saving) form.password = submitted(values, fresh);
         return form;
+    }
+
+    /** The password this form sets. A form that changes one also holds the old one. */
+    static String submitted(List<String> values, List<Boolean> fresh) {
+        Set<String> marked = new HashSet<>();
+        Set<String> seen = new HashSet<>();
+        Set<String> repeated = new HashSet<>();
+        for (int i = 0; i < values.size(); i++) {
+            String value = values.get(i);
+            if (value == null) continue;
+            if (fresh.get(i)) marked.add(value);
+            if (!seen.add(value)) repeated.add(value);
+        }
+        // Without a clear answer, offer nothing instead of saving the wrong password.
+        Set<String> choice = !marked.isEmpty() ? marked : seen.size() == 1 ? seen : repeated;
+        return choice.size() == 1 ? choice.iterator().next() : null;
+    }
+
+    static boolean isNew(String hints) {
+        for (String token : hints.toLowerCase(Locale.ROOT).split("\\s+")) {
+            if (token.equals("new-password") || token.equals("newpassword")) return true;
+        }
+        return false;
+    }
+
+    /** Any app can show any website, so only a verified browser may ask on behalf of web content. */
+    static boolean trusted(boolean browser, String domain, boolean html) {
+        return browser || (domain == null && !html);
     }
 
     static boolean sameFrame(String domain, String scheme, String otherDomain, String otherScheme) {
@@ -191,7 +239,7 @@ final class AutofillForm {
             String[] hints = node.getAutofillHints();
             if (hints != null) autocomplete += " " + String.join(" ", hints);
             Role role = classify(node.getInputType(), type, autocomplete, words.toString());
-            if (role != Role.IGNORED) fields.add(new Field(node, role, domain, scheme));
+            if (role != Role.IGNORED) fields.add(new Field(node, role, domain, scheme, isNew(autocomplete)));
         }
         for (int i = 0; i < node.getChildCount(); i++) collect(node.getChildAt(i), domain, scheme, fields);
     }

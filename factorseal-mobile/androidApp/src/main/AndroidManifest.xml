@@ -11,6 +11,11 @@
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
         <package android:name="app.vanadium.browser" />
         <package android:name="com.android.chrome" />
         <package android:name="com.brave.browser" />
@@ -55,7 +60,7 @@
         </activity>
         <activity
             android:name=".android.AutofillActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale|fontWeightAdjustment|density|locale|layoutDirection|keyboard|keyboardHidden|navigation|touchscreen|colorMode|mcc|mnc"
             android:process=":autofill"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />

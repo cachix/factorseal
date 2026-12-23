@@ -1,7 +1,7 @@
 //! Native Android window, input and system services for the GPUI frontend.
 #![allow(unsafe_code)]
 
-use crate::api::{Platform, Request, Response, Scan, VaultState};
+use crate::api::{Platform, Request, Response, VaultState};
 use crate::ui;
 use gpui_mobile::android::{host, jni};
 use jni22::errors::{Error, ThrowRuntimeExAndDefault};
@@ -349,7 +349,7 @@ pub extern "system" fn Java_com_cachix_factorseal_android_CodeScanner_cancelled(
     _env: EnvUnowned<'_>,
     _scanner: JObject<'_>,
 ) {
-    ui::scanned(Scan::Nothing);
+    ui::cancel_scan();
 }
 
 fn with_activity<T: Default>(f: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> Result<T, Error>) -> T {

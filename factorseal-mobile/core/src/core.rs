@@ -448,25 +448,15 @@ impl Core {
         let mut saved: Vec<_> = self
             .login_items()?
             .into_iter()
-            .filter(|(item, _)| {
-                target.links(item)
-                    && item
-                        .login_credentials()
-                        .is_some_and(|(name, _)| name == username)
+            .filter(|(item, version)| {
+                target.links(item) && autofill::receives(item, *version, username, expected)
             })
             .collect();
-        if let Some(expected) = expected {
-            let actual = match saved.as_slice() {
-                [] => Some(SaveTarget::New),
-                [(_, version)] => Some(SaveTarget::Update(*version)),
-                _ => None,
-            };
-            if actual != Some(expected) {
-                return Err(Failure::new(
-                    ErrorCode::Changed,
-                    "Login changed. Review it again.",
-                ));
-            }
+        if !autofill::as_reviewed(&saved, expected) {
+            return Err(Failure::new(
+                ErrorCode::Changed,
+                "Login changed. Review it again.",
+            ));
         }
         let (item, change) = match saved.pop() {
             None => {
@@ -1153,7 +1143,7 @@ fn codes(generators: &[Generator], now: u64) -> Vec<Code> {
 #[cfg(test)]
 mod tests {
     use super::{autofill, items, restorable};
-    use crate::api::Draft;
+    use crate::api::{Draft, SaveTarget};
     use factorseal::personal::PersonalSecret;
 
     fn login(password: &str, account: Option<&str>) -> PersonalSecret {
@@ -1173,6 +1163,34 @@ mod tests {
     fn a_login_with_only_a_passkey_is_not_offered_for_autofill() {
         assert!(!autofill::fillable(&login("", None)));
         assert!(autofill::fillable(&login("secret", None)));
+    }
+
+    #[test]
+    fn a_password_can_join_a_login_that_only_had_a_passkey() {
+        let new = Some(SaveTarget::New);
+        let passkey = login("", None);
+        assert!(autofill::receives(&passkey, [1; 32], "ada", new));
+        assert!(autofill::as_reviewed(&[(passkey, [1; 32])], new));
+        // One that has a password must be reviewed as an update.
+        assert!(!autofill::as_reviewed(
+            &[(login("secret", None), [1; 32])],
+            new
+        ));
+    }
+
+    #[test]
+    fn a_password_change_without_a_username_reaches_only_the_reviewed_login() {
+        let saved = login("secret", None);
+        let update = Some(SaveTarget::Update([1; 32]));
+        assert!(autofill::receives(&saved, [1; 32], "", update));
+        assert!(!autofill::receives(&saved, [2; 32], "", update));
+        assert!(!autofill::receives(
+            &saved,
+            [1; 32],
+            "",
+            Some(SaveTarget::New)
+        ));
+        assert!(!autofill::receives(&saved, [1; 32], "grace", update));
     }
 
     #[test]

@@ -451,6 +451,7 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
     public void cancelRequests() {
         runOnUiThread(() -> {
             if (files != null && files.pending) files.cancel();
+            if (scanner != null) scanner.close();
         });
     }
 

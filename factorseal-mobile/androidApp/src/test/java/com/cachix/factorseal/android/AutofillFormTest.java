@@ -6,7 +6,10 @@ import static com.cachix.factorseal.android.AutofillForm.Role.PASSWORD;
 import static com.cachix.factorseal.android.AutofillForm.Role.UNKNOWN;
 import static com.cachix.factorseal.android.AutofillForm.Role.USERNAME;
 import static com.cachix.factorseal.android.AutofillForm.classify;
+import static com.cachix.factorseal.android.AutofillForm.isNew;
 import static com.cachix.factorseal.android.AutofillForm.sameFrame;
+import static com.cachix.factorseal.android.AutofillForm.submitted;
+import static com.cachix.factorseal.android.AutofillForm.trusted;
 import static com.cachix.factorseal.android.AutofillForm.webOrigin;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -14,6 +17,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.text.InputType;
+import java.util.Arrays;
 import org.junit.Test;
 
 public final class AutofillFormTest {
@@ -73,6 +77,29 @@ public final class AutofillFormTest {
         assertFalse(sameFrame("example.org", "https", "other.example.org", "https"));
         assertFalse(sameFrame("example.org:8443", "https", "example.org", "https"));
         assertFalse(sameFrame(null, null, "example.org", "https"));
+    }
+
+    @Test public void changingAPasswordSavesTheNewOne() {
+        assertEquals("new", submitted(Arrays.asList("old", "new", "new"), Arrays.asList(false, true, true)));
+        assertEquals("new", submitted(Arrays.asList("old", "new", "new"), Arrays.asList(false, false, false)));
+        assertEquals("new", submitted(Arrays.asList("old", "new"), Arrays.asList(false, true)));
+        assertEquals("only", submitted(Arrays.asList("only"), Arrays.asList(false)));
+        assertEquals("only", submitted(Arrays.asList("only", null), Arrays.asList(false, true)));
+        assertEquals("same", submitted(Arrays.asList("same", "same"), Arrays.asList(false, false)));
+        assertNull(submitted(Arrays.asList("old", "new"), Arrays.asList(false, false)));
+        assertNull(submitted(Arrays.asList("old", "new", "typo"), Arrays.asList(false, true, true)));
+        assertNull(submitted(Arrays.asList((String) null), Arrays.asList(false)));
+        assertTrue(isNew("section-a new-password"));
+        assertTrue(isNew("newPassword"));
+        assertFalse(isNew("current-password"));
+    }
+
+    @Test public void websitesInsideAppsNeverCountAsTheApp() {
+        assertTrue(trusted(false, null, false));
+        assertFalse(trusted(false, "example.org", false));
+        assertFalse(trusted(false, "example.org", true));
+        assertFalse(trusted(false, null, true));
+        assertTrue(trusted(true, "example.org", true));
     }
 
     @Test public void unknownAppsCannotClaimBrowserOrigins() {
