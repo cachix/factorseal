@@ -1,10 +1,8 @@
 //! Automerge owns personal-item causality and conflict resolution. Each item is
 //! an atomic register: password fields must not be silently mixed across edits.
 use super::PersonalSecret;
-use crate::vault::{VaultError, VaultResult};
-use automerge::{
-    ActorId, AutoCommit, Change, ROOT, ReadDoc, ScalarValue, transaction::Transactable,
-};
+use crate::vault::{VaultError, VaultResult, with_device_actor};
+use automerge::{AutoCommit, Change, ROOT, ReadDoc, ScalarValue, transaction::Transactable};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize as _, Zeroizing};
 
@@ -98,7 +96,7 @@ impl PersonalReplica {
         }
         Ok(Self {
             id: id.to_owned(),
-            document: AutoCommit::new().with_actor(ActorId::from(actor)),
+            document: with_device_actor(AutoCommit::new(), actor)?,
         })
     }
     pub(crate) fn load(id: &str, bytes: &[u8], actor: &[u8]) -> VaultResult<Self> {
@@ -151,11 +149,11 @@ impl PersonalReplica {
         for (head, deps) in resolutions {
             let before = replica
                 .document
-                .get_all_at(ROOT, VALUE, &deps)
+                .get_all_at(ROOT, VALUE, deps)
                 .map_err(|_| invalid())?;
             let after = replica
                 .document
-                .get_all_at(ROOT, VALUE, &[head])
+                .get_all_at(ROOT, VALUE, [head])
                 .map_err(|_| invalid())?;
             if before.len() < 2
                 || after.len() != 1
