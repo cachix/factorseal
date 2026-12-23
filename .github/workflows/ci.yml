@@ -59,7 +59,7 @@ jobs:
       - name: Install native Linux package dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes dbus libsecret-tools pkg-config
+          sudo apt-get install --yes dbus libpam0g-dev libsecret-tools pkg-config
       - name: Install devenv
         run: nix profile add nixpkgs#devenv
       - name: Check formatting
@@ -118,16 +118,24 @@ jobs:
         run: devenv shell -- shellcheck acceptance/linux.sh acceptance/macos.sh
       - name: Evaluate the physical Linux acceptance app
         run: nix --extra-experimental-features 'nix-command flakes' eval --raw .#apps.x86_64-linux.acceptance-linux.program
-      - name: Run NixOS vault module VM test
-        run: nix --extra-experimental-features 'nix-command flakes' build --print-build-logs .#checks.x86_64-linux.nixos-module
+      - name: Run NixOS module checks
+        run: |
+          nix --extra-experimental-features 'nix-command flakes' build --print-build-logs \
+            .#checks.x86_64-linux.nixos-module \
+            .#checks.x86_64-linux.nixos-module-desktop \
+            .#checks.x86_64-linux.nixos-module-sudo
       - name: Build and inspect Linux package
         run: |
           packaging/build-unix.sh linux
-          tar -tzf dist/factorseal-*-linux-*.tar.gz | grep '/share/systemd/user/factorseal.service$'
-          tar -tzf dist/factorseal-*-linux-*.tar.gz | grep '/bin/factorseal$'
-          tar -tzf dist/factorseal-*-linux-*.tar.gz | grep '/bin/factorseal-parser$'
-          tar -tzf dist/factorseal-*-linux-*.tar.gz | grep '/bin/factorseal-network$'
-          tar -tzf dist/factorseal-*-linux-*.tar.gz | grep '/run-acceptance.sh$'
+          tar -tzf dist/factorseal-*-linux-*.tar.gz | cut -d/ -f2- > "$RUNNER_TEMP/factorseal-files"
+          for file in bin/factorseal bin/factorseal-parser bin/factorseal-network \
+              run-acceptance.sh share/systemd/user/factorseal.service \
+              lib/security/pam_factorseal.so libexec/factorseal-sudo-enrollment \
+              share/systemd/system/factorseal-sudo-enrollment.service \
+              share/dbus-1/system.d/dev.factorseal.SudoEnrollment.conf \
+              share/polkit-1/actions/dev.factorseal.sudo.policy; do
+            grep -Fx "$file" "$RUNNER_TEMP/factorseal-files"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: factorseal-linux
@@ -158,6 +166,7 @@ jobs:
         run: brew install imagemagick
       - name: Test macOS package build
         run: |
+          osacompile -o "$RUNNER_TEMP/enroll.scpt" crates/factorseal-sudo/src/macos/enroll.applescript
           plutil -lint packaging/macos/Info.plist packaging/macos/dev.factorseal.plist packaging/macos/FactorsealRuntime.entitlements packaging/macos/FactorsealBuildTest.entitlements
           packaging/build-unix.sh macos
 
@@ -170,7 +179,22 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$app/Contents/Info.plist")" = false
           "$app/Contents/MacOS/factorseal-desktop" --help
           pkg=$(find dist -name 'factorseal-*-macos-*.pkg' -print -quit)
-          pkgutil --payload-files "$pkg" | grep 'Applications/Factorseal.app/Contents/MacOS/factorseal-desktop$'
+          sudo_dir=Library/PrivilegedHelperTools/dev.factorseal.sudo
+          pkgutil --payload-files "$pkg" | sed 's|^\./||' > "$RUNNER_TEMP/installed-paths"
+          grep -Fx 'Applications/Factorseal.app/Contents/MacOS/factorseal-desktop' "$RUNNER_TEMP/installed-paths"
+          for component in pam_factorseal.so enroll; do
+            grep -Fx "$sudo_dir/$component" "$RUNNER_TEMP/installed-paths"
+            codesign --verify --strict "$(dirname "$app")/$sudo_dir/$component"
+          done
+          if grep -E '(^|/)pam.d/sudo(_local)?$' "$RUNNER_TEMP/installed-paths"; then
+            echo "Installing FactorSeal must not change PAM policy" >&2
+            exit 1
+          fi
+          python3 - "$(dirname "$app")/$sudo_dir/pam_factorseal.so" <<'PY'
+          import ctypes, sys
+          module = ctypes.CDLL(sys.argv[1])
+          assert module.pam_sm_authenticate and module.pam_sm_setcred
+          PY
           codesign --verify --deep --strict "$app"
           codesign -dvv "$app" 2>&1 | grep '^Signature=adhoc$'
           test ! -e "$app/Contents/embedded.provisionprofile"

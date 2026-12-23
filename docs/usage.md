@@ -53,6 +53,49 @@ FactorSeal also works as a [SecretSpec](https://secretspec.dev) provider,
 `factorseal://default`. On Linux, Desktop is the system keyring and can keep
 your [Wi-Fi passwords](network-manager.md).
 
+## Approve sudo
+
+On [NixOS](nixos.md#sudo-approvals), Desktop mode includes sudo enrollment.
+On other distributions, ask an administrator to [install the PAM module and
+enrollment service](../packaging/README.md#linux-sudo-approvals).
+
+On Apple Silicon Macs with macOS 14 or later, install the FactorSeal
+`.pkg`. The app alone lacks the system components. If you already use Touch
+ID for sudo or have a custom PAM setup, ask an administrator to review the
+[macOS installation notes](../packaging/README.md#macos-sudo-approvals).
+
+Unlock the vault and choose **Settings → Security → Enable sudo approvals**.
+Compare the fingerprint in Settings with the administrator prompt before
+authenticating. Only enroll on a desktop session you trust. Keep another
+way to administer the machine in case you lose access to the vault.
+
+Keep Desktop running, even if its window is hidden. When sudo needs fresh
+authentication and the vault is locked, Desktop brings up the unlock screen.
+Unlock the vault, then review the command and choose **Approve** or **Deny**.
+The terminal waits for both steps, so you only run the command once.
+Choose **Cancel sudo request** to dismiss it while the vault is locked.
+If you cancel, Desktop is stopped or the request expires, sudo fails
+without falling back to the account password.
+
+Run `sudo -k id -u` to test a fresh prompt. Approval should print `0`.
+Normal sudo caching still applies, so subsequent commands may run without
+prompting until the cached authorization expires.
+
+To turn approvals off for your account, choose **Settings → Security → Disable
+sudo approvals**. Compare the enrolled fingerprint with the one in the
+administrator prompt and authenticate. You can do this even if you can no
+longer unlock the enrolled vault. Desktop removes the enrollment and runs
+`sudo -K` to clear cached credentials across terminals. The next fresh
+request uses the system's usual sudo authentication. An administrator must
+change system-managed keys in the system configuration.
+
+Desktop shows `sudoedit` for file edits invoked through that command. It
+handles one sudo prompt at a time. If another terminal reports that Desktop
+is busy, finish the open request and retry. Each request expires after 30
+seconds, including time spent unlocking. The full command must fit in 32 KiB
+both before and after quoting and escaping. Longer commands are rejected
+without showing a partial prompt.
+
 ## Troubleshooting
 
 ### "no supported hardware security backend is available"

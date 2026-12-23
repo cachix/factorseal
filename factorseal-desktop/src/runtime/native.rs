@@ -741,6 +741,37 @@ impl DesktopRuntime {
         *manager = Some(Arc::clone(&created));
         Ok(created)
     }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn sign_sudo_approval(
+        &self,
+        request: factorseal::sudo::Request,
+    ) -> Result<Vec<u8>, String> {
+        self.sign_sudo_request(&factorseal::desktop_worker::sync::Command::ApproveSudo(
+            request,
+        ))
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn sign_sudo_enrollment(
+        &self,
+        request: factorseal::sudo::EnrollmentRequest,
+    ) -> Result<Vec<u8>, String> {
+        self.sign_sudo_request(&factorseal::desktop_worker::sync::Command::EnrollSudo(
+            request,
+        ))
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn sign_sudo_request(
+        &self,
+        command: &factorseal::desktop_worker::sync::Command,
+    ) -> Result<Vec<u8>, String> {
+        match self.sync_command(command)? {
+            factorseal::desktop_worker::sync::Reply::SudoSignature(signature) => Ok(signature),
+            _ => Err("Vault worker returned an unexpected sudo response".into()),
+        }
+    }
+
     fn sync_command(
         &self,
         command: &factorseal::desktop_worker::sync::Command,

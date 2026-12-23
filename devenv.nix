@@ -21,6 +21,8 @@
     wasm-bindgen-cli_0_2_127
     vulkan-loader
     yyjson # Upstream SecretSpec IPC conformance runner's C transport fixtures.
+  ] ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+    pkgs.linux-pam
   ] ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
     pkgs.imagemagick
     pkgs.swift

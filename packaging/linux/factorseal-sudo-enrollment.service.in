@@ -1,0 +1,21 @@
+[Unit]
+Description=FactorSeal sudo key enrollment
+Requires=dbus.service
+After=dbus.service
+
+[Service]
+Type=dbus
+BusName=dev.factorseal.SudoEnrollment
+ExecStart=@INSTALL_DIR@/factorseal-sudo-enrollment
+StateDirectory=factorseal/sudo
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

@@ -118,6 +118,17 @@ pub(crate) struct HistoryPage {
 }
 
 impl VaultStore {
+    #[cfg(all(
+        feature = "personal-sync",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    pub(crate) fn sign_sudo_request(&self, payload: Vec<u8>) -> VaultResult<Vec<u8>> {
+        request(&self.control.sender, |response| Command::SignSudoRequest {
+            payload,
+            response,
+        })
+    }
+
     #[cfg(feature = "browser")]
     pub(crate) fn register_passkey(
         &self,

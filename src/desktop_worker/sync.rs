@@ -28,6 +28,10 @@ impl PublicGroup {
 #[derive(Serialize, Deserialize)]
 pub enum Command {
     State,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    ApproveSudo(crate::sudo::Request),
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    EnrollSudo(crate::sudo::EnrollmentRequest),
     Initialize {
         endpoint: [u8; 32],
         name: String,
@@ -70,14 +74,35 @@ pub struct State {
 #[derive(Serialize, Deserialize)]
 pub enum Reply {
     State(Box<State>),
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    SudoSignature(Vec<u8>),
     Group(PublicGroup),
     Packet(Option<Vec<u8>>),
     Done,
     InventoryChanged,
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn sign_sudo(service: &VaultService, uid: u32, payload: Vec<u8>) -> VaultResult<Reply> {
+    service
+        .sign_sudo_request(uid, payload)
+        .map(Reply::SudoSignature)
+}
+
 impl Command {
     pub fn execute(self, service: &VaultService) -> VaultResult<Reply> {
         let group = match self {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Self::ApproveSudo(request) => {
+                let payload = request
+                    .payload()
+                    .map_err(|error| VaultError::Protocol(error.to_string()))?;
+                return sign_sudo(service, request.uid, payload);
+            }
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Self::EnrollSudo(request) => {
+                return sign_sudo(service, request.uid, request.payload());
+            }
             Self::State => {
                 let status = service.personal_sync_status()?;
                 let pairing = service.personal_sync_pairing_status()?;

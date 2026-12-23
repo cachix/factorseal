@@ -29,7 +29,41 @@ Tests use a mock chip. To test a real TPM, or the NixOS module in a VM:
 ```console
 $ nix run .#acceptance-linux -- --root /absolute/test/root --password-file /private/file
 $ nix build .#checks.x86_64-linux.nixos-module
+$ nix build .#checks.x86_64-linux.nixos-module-desktop .#checks.x86_64-linux.nixos-module-sudo
 ```
+
+The Desktop check evaluates the PAM rules for sudo and sudo-rs. The sudo
+check runs each implementation in its own VM with the enrollment service,
+a test signing client and a VM-only polkit rule. It covers login shells,
+`sudoedit`, long commands, busy replies and key replacement during approval
+with the default sudo retry policy. Building the PAM module outside
+devenv needs the Linux-PAM development library (`libpam0g-dev` on Debian
+and Ubuntu).
+
+### Test sudo on macOS
+
+Use an Apple Silicon test Mac with macOS 14 or later, a team-signed build,
+and an independent administrator session for [recovery](../packaging/README.md#macos-sudo-approvals).
+CI checks the package and OpenPAM entry points without changing host policy.
+
+1. Install the package and confirm normal sudo still works. Cancel enrollment
+   in Desktop and verify that no key or PAM rule was written.
+2. Enroll from the unlocked vault, comparing the account and fingerprint in
+   the system prompt. Run `sudo -k id -u`, check the command, and approve.
+   Expect `0`. Seal the vault and hide Desktop. Run the same command again.
+   Desktop should appear. Unlocking must open a separate approval prompt.
+   Approving should complete the original command. Repeat with cancellation,
+   denial, a timeout, sealing during review and a stopped Desktop. Each must
+   fail without falling back to a password or Touch ID.
+3. Check that `sudoedit` is labeled correctly and that a second, unenrolled
+   account still uses its existing authentication. Verify that changing the
+   enrolled key during a pending approval invalidates the old request.
+4. Lock the vault. Choose **Disable sudo approvals** in Security settings
+   and cancel the administrator prompt. Verify that enrollment still applies.
+   Repeat and authorize removal. Verify that `sudo id -u` asks for ordinary
+   authentication even in a terminal with cached credentials. Confirm that
+   re-enrollment works and that managed keys have no disable button.
+   With an existing custom `sudo_local`, check that the file is preserved.
 
 ## Linux desktop dependencies
 
