@@ -32,7 +32,7 @@ jobs:
         with:
           name: devenv
       - name: Install devenv
-        run: nix profile add nixpkgs#devenv
+        run: nix profile add --inputs-from "$GITHUB_WORKSPACE" nixpkgs#devenv
 
       - name: Validate the release tag
         id: release
