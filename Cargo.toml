@@ -168,7 +168,7 @@ hardwareseal = { version = "0.1.0", path = "crates/hardwareseal", features = ["a
 hex = "0.4.3"
 hmac = { version = "0.12.1", optional = true }
 image = { version = "0.25.10", default-features = false, features = ["ico", "png"], optional = true }
-iroh = { version = "=1.2.0", default-features = false, features = ["tls-ring"], optional = true }
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring"], optional = true }
 qrcode = { version = "0.14.1", default-features = false, features = ["svg"], optional = true }
 hpke = { version = "=0.15.3", default-features = false, features = ["alloc", "mlkem", "aes", "hkdfsha2", "getrandom"], optional = true }
 # Feature-unify HPKE's newer AES implementation with key-schedule wiping.
@@ -310,7 +310,7 @@ opt-level = 3
 
 [patch.crates-io]
 # Windows route discovery without WMI: https://github.com/n0-computer/net-tools/pull/226
-netwatch = { git = "https://github.com/domenkozar/net-tools.git", rev = "0b252c90a768cae2aacba8d304e1de5a4ed062db" }
+netwatch = { git = "https://github.com/domenkozar/net-tools.git", rev = "199444a9709347156d1f6e7168bdfcc0259fb1d8" }
 # Use pastey through the macro names transitive dependencies still expect.
 paste = { path = "crates/paste-compat" }
 # The published i18n-config 0.4.8 still depends on unmaintained basic-toml.

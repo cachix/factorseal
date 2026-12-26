@@ -1760,21 +1760,8 @@ impl DesktopView {
     }
 
     fn security_label(&self) -> String {
-        let backend = self.snapshot.metadata().map_or_else(
-            || {
-                if cfg!(target_os = "linux") {
-                    "TPM"
-                } else if cfg!(target_os = "windows") {
-                    "Windows TPM"
-                } else if cfg!(target_os = "macos") {
-                    "Secure Enclave"
-                } else {
-                    "device hardware"
-                }
-            },
-            |metadata| hardware_backend_label(metadata.hardware_backend()),
-        );
-        if self.snapshot.metadata().is_some() {
+        if let Some(metadata) = self.snapshot.metadata() {
+            let backend = hardware_backend_label(metadata.hardware_backend());
             format!("Protected by {backend}")
         } else {
             "About device protection".to_owned()
