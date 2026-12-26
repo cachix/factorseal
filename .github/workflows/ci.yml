@@ -61,7 +61,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes dbus libpam0g-dev libsecret-tools pkg-config
       - name: Install devenv
-        run: nix profile add nixpkgs#devenv
+        run: nix profile add --inputs-from "$GITHUB_WORKSPACE" nixpkgs#devenv
       - name: Check formatting
         run: devenv shell -- cargo fmt --all -- --check
       - name: Build and test shared browser extension
@@ -324,7 +324,7 @@ jobs:
         with:
           name: devenv
       - name: Install devenv
-        run: nix profile add nixpkgs#devenv
+        run: nix profile add --inputs-from "$GITHUB_WORKSPACE" nixpkgs#devenv
       - name: Run Clippy on the Android bridge
         run: devenv shell -- cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 clippy -p factorseal-mobile -- -D warnings
       - name: Check Kotlin formatting
