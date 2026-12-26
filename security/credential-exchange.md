@@ -59,8 +59,8 @@ Cargo.toml to the shared
 [`integration/factorseal-cxf` branch](https://github.com/domenkozar/credential-exchange/tree/integration/factorseal-cxf).
 It combines upstream [PR #153](https://github.com/bitwarden/credential-exchange/pull/153)
 (`zeroize`) and [PR #154](https://github.com/bitwarden/credential-exchange/pull/154)
-(`preserve-unknown`). The integration branch permits Factorseal's newer zeroize
-dependencies and requires Rust 1.85; the upstream proposals retain Rust 1.75 support.
+(`preserve-unknown`). FactorSeal disables the crate's default features and selects
+Jiff for CXF dates and year-month fields. Both optional features remain enabled.
 Cargo pins an immutable commit, so advancing the branch does not change builds.
 These APIs are pending upstream review; replace the git pin with a release after acceptance.
 
