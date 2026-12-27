@@ -847,7 +847,13 @@ mod tests {
     use super::*;
 
     fn text_system() -> std::sync::Arc<gpui::TextSystem> {
-        let system = std::sync::Arc::new(gpui::TextSystem::new(gpui_platform::bench_text_system()));
+        // The macOS benchmark helper creates an AppKit platform, which requires
+        // the main thread. The text renderer itself can run on a test thread.
+        #[cfg(target_os = "macos")]
+        let renderer = std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new());
+        #[cfg(not(target_os = "macos"))]
+        let renderer = gpui_platform::bench_text_system();
+        let system = std::sync::Arc::new(gpui::TextSystem::new(renderer));
         system
             .add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!(
                 "../../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf"

@@ -2809,6 +2809,7 @@ dependencies = [
  "gpui-kit-assets",
  "gpui-tray",
  "gpui_platform",
+ "gpui_platform_apple",
  "image",
  "jiff 0.2.35",
  "js-sys",

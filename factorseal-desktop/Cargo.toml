@@ -79,6 +79,9 @@ windows-sys = { version = "0.61.2", features = [
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSView", "NSWindow"] }
 raw-window-handle = "0.6.2"
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform_apple = { version = "0.3.0", features = ["font-kit"] }
+
 [dev-dependencies]
 gpui_platform = { version = "0.3.0", default-features = false, features = ["bench-support"] }
 qrcode = { version = "0.14.1", default-features = false }
