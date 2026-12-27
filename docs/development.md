@@ -70,13 +70,16 @@ CI checks the package and OpenPAM entry points without changing host policy.
 Desktop uses the XDG FileChooser portal through GPUI. Install a portal backend
 that implements FileChooser to use file dialogs on Linux.
 
-Desktop and GPUI's Linux backend use ashpd 0.14 and zbus 6. The Linux
-backend and AccessKit's Unix adapter are temporarily patched while we
-wait for compatible GPUI, AccessKit and AT-SPI releases on crates.io.
-When removing either patch, check that `cargo tree -i zbus` still shows
-only zbus 6 and run `python3 scripts/check-dependencies.py`.
-See the [dependency policy](../security/dependency-exceptions.toml) for the
-current RustSec exceptions and migration tasks.
+The GPUI 0.3.0 patches backport ashpd 0.14 for portals and Skrifa for
+font lookup and color glyph detection. The renderer pins cosmic-text for
+fontdb 0.24, which includes its own subset of the old font parser. The Unix
+AccessKit patch uses the AT-SPI port to zbus 6.
+
+As compatible releases reach crates.io, remove the corresponding patches
+and Nix hashes. Verify that only zbus 6 remains, that `ttf-parser` stays
+out of Cargo.lock, and that SVG fallback and color fonts still render.
+Run `python3 scripts/check-dependencies.py` and review the
+[dependency policy](../security/dependency-exceptions.toml).
 
 See also [Packaging](../packaging/README.md),
 [Android and iOS](../factorseal-mobile/README.md),

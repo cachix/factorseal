@@ -2,16 +2,6 @@
 # maintenance advisories. Reviewed with cargo-audit 0.22.2.
 
 [[exception]]
-id = "RUSTSEC-2026-0192"
-package = "ttf-parser"
-version = "0.25.1"
-owner = "Factorseal maintainers"
-reviewed = 2026-12-04
-expires = 2027-01-03
-reason = "GPUI 0.3.0, gpui_renderer_wgpu and fontdb require this parser."
-migration = "DEP-6: adopt GPUI, renderer and fontdb releases without ttf-parser, then validate font rendering and fallback."
-
-[[exception]]
 id = "RUSTSEC-2026-0543"
 package = "chrono"
 version = "0.4.46"
