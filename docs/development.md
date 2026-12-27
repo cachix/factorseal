@@ -70,9 +70,11 @@ CI checks the package and OpenPAM entry points without changing host policy.
 Desktop uses the XDG FileChooser portal through GPUI. Install a portal backend
 that implements FileChooser to use file dialogs on Linux.
 
-Desktop uses ashpd 0.14 with zbus 6 for settings and screenshots. GPUI's
-Linux backend uses ashpd 0.13, which still requires zbus 5. The other
-zbus 5 path (DEP-7) is AT-SPI accessibility.
+Desktop and GPUI's Linux backend use ashpd 0.14 and zbus 6. The Linux
+backend and AccessKit's Unix adapter are temporarily patched while we
+wait for compatible GPUI, AccessKit and AT-SPI releases on crates.io.
+When removing either patch, check that `cargo tree -i zbus` still shows
+only zbus 6 and run `python3 scripts/check-dependencies.py`.
 See the [dependency policy](../security/dependency-exceptions.toml) for the
 current RustSec exceptions and migration tasks.
 
