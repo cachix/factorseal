@@ -23,7 +23,7 @@ gpui-base = "1.1.0"
 gpui-component = "1.1.0"
 gpui-kit-assets = "1.1.0"
 gpui_platform = { version = "0.3.0", default-features = false, features = ["font-kit", "x11", "wayland"] }
-gpui-tray = { git = "https://github.com/domenkozar/gpui-tray", rev = "73bc1921778d62055a929dd7eab947cec8d53cfd", features = ["menu-state"] }
+gpui-tray = { git = "https://github.com/domenkozar/gpui-tray", rev = "796804552b9aabd0484a3f667a34dd7cceb6e71d", features = ["menu-state"] }
 jiff = { version = "0.2.35", features = ["js"] }
 native-theme = "=0.5.7"
 serde_json = "1.0"
