@@ -1,12 +1,2 @@
-# Temporary compatibility exceptions for exact versions and informational
-# maintenance advisories. Reviewed with cargo-audit 0.22.2.
-
-[[exception]]
-id = "RUSTSEC-2026-0543"
-package = "chrono"
-version = "0.4.46"
-owner = "Factorseal maintainers"
-reviewed = 2026-12-27
-expires = 2027-01-03
-reason = "Both lockfiles include Chrono through turso_core and turso_ext even with Turso default features disabled."
-migration = "Track tursodatabase/turso#12496 and adopt a Turso release without Chrono. Verify both lockfiles before removing this exception."
+# No maintenance warnings are currently exempt from the dependency checks.
+exception = []

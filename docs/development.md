@@ -65,6 +65,17 @@ CI checks the package and OpenPAM entry points without changing host policy.
    re-enrollment works and that managed keys have no disable button.
    With an existing custom `sudo_local`, check that the file is preserved.
 
+## Database dependencies
+
+The Rust bindings and SQL frontend use Turso 0.9.0-pre.10 from crates.io.
+The engine and extensions use a backport of the Chrono migration to the
+same release. The SQL parser must share the same AST types with the engine.
+Keep the Turso patches in the root and fuzz manifests in sync.
+
+When [Turso ships a release without Chrono](https://github.com/tursodatabase/turso/issues/12496),
+remove both sets of patches and the Turso Nix hash. Refresh both lockfiles,
+run `python3 scripts/check-fuzz-lock.py` and test vault migration and reopening.
+
 ## Linux desktop dependencies
 
 Desktop uses the XDG FileChooser portal through GPUI. Install a portal backend
@@ -80,6 +91,12 @@ and Nix hashes. Verify that only zbus 6 remains, that `ttf-parser` stays
 out of Cargo.lock, and that SVG fallback and color fonts still render.
 Run `python3 scripts/check-dependencies.py` and review the
 [dependency policy](../security/dependency-exceptions.toml).
+
+Both Linux theme bridges require native-theme 0.5.7. Its only use of
+`serde_with` is the `skip_serializing_none` macro. The local compatibility
+crate re-exports that macro from crates.io so the optional Chrono dependency
+stays out of the product lockfile. Remove the patch and workspace member
+when both bridges support a native-theme release without `serde_with`.
 
 See also [Packaging](../packaging/README.md),
 [Android and iOS](../factorseal-mobile/README.md),
