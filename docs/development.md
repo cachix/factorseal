@@ -67,14 +67,16 @@ CI checks the package and OpenPAM entry points without changing host policy.
 
 ## Database dependencies
 
-The Rust bindings and SQL frontend use Turso 0.9.0-pre.10 from crates.io.
-The engine and extensions use a backport of the Chrono migration to the
-same release. The SQL parser must share the same AST types with the engine.
-Keep the Turso patches in the root and fuzz manifests in sync.
+The Rust bindings, SQL frontend, AST and macros use Turso 0.9.0-pre.10
+from crates.io. Only the engine and extensions use the fork that replaces
+Chrono with `time`. The patch for the fork redirects its AST and macro
+dependencies to crates.io so the engine and SQL parser share the same types.
+Keep the Turso entries in sync across the root and fuzz manifests.
 
 When [Turso ships a release without Chrono](https://github.com/tursodatabase/turso/issues/12496),
-remove both sets of patches and the Turso Nix hash. Refresh both lockfiles,
-run `python3 scripts/check-fuzz-lock.py` and test vault migration and reopening.
+remove the Turso entries in both patch tables and the Turso Nix hash.
+Refresh both lockfiles, run `python3 scripts/check-fuzz-lock.py` and test vault
+migration and reopening.
 
 ## Linux desktop dependencies
 

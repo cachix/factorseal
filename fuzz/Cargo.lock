@@ -3697,7 +3697,8 @@ dependencies = [
 [[package]]
 name = "turso_ast"
 version = "0.9.0-pre.10"
-source = "git+https://github.com/domenkozar/turso?rev=7a4d3655ab2cafbfe3d60cde78417e1c624bebc9#7a4d3655ab2cafbfe3d60cde78417e1c624bebc9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c373b67ce713aa7b55afb940f373af0679714d83da50141757003c436e624cc3"
 dependencies = [
  "bitflags",
  "miette",
@@ -3791,7 +3792,8 @@ dependencies = [
 [[package]]
 name = "turso_macros"
 version = "0.9.0-pre.10"
-source = "git+https://github.com/domenkozar/turso?rev=7a4d3655ab2cafbfe3d60cde78417e1c624bebc9#7a4d3655ab2cafbfe3d60cde78417e1c624bebc9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "46888d63d89f3c3fef5eee33088934e68f1547390b9fedce2e95b14b61ec6d2a"
 dependencies = [
  "proc-macro2",
  "quote",
