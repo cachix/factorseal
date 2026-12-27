@@ -51,5 +51,5 @@ version = "0.4.45"
 owner = "Factorseal maintainers"
 reviewed = 2026-12-04
 expires = 2027-01-03
-reason = "GPUI CE, its components, Turso, and the pinned credential-exchange-format depend on chrono."
-migration = "Move CXF to Jiff while preserving zeroization and unknown members. Adopt GPUI and Turso releases that remove chrono, and verify both lockfiles."
+reason = "GPUI CE, its components, and Turso still depend on chrono."
+migration = "CXF uses Jiff. Adopt GPUI CE and Turso releases that remove chrono, and verify both lockfiles."

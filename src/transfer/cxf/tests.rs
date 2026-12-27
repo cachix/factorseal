@@ -329,6 +329,28 @@ fn import(value: &Value) -> anyhow::Result<Vec<PersonalSecret>> {
 }
 
 #[test]
+fn calendar_fields_round_trip_with_unknown_members() {
+    let source = fixture(json!([{
+        "type": "custom-fields",
+        "fields": [
+            {"fieldType": "date", "value": "2024-02-29", "futureDate": true},
+            {"fieldType": "year-month", "value": "2030-12", "futureMonth": "keep"}
+        ]
+    }]));
+    let items = import(&source).unwrap();
+    let fields = &items[0].sections[0].fields;
+    assert_eq!(fields[0].field_type, PersonalFieldType::Date);
+    assert_eq!(fields[1].field_type, PersonalFieldType::MonthYear);
+    let exported: Value = serde_json::from_slice(&export_json(&items).unwrap()).unwrap();
+    let path = "/accounts/0/items/0/credentials/0/fields";
+    assert_json_preserved(
+        source.pointer(path).unwrap(),
+        exported.pointer(path).unwrap(),
+        false,
+    );
+}
+
+#[test]
 fn wifi_unknown_members_survive_edits_and_password_deletion() {
     let mut source = fixture(json!([{
         "type":"wifi", "futureCredential":{"nested":["keep me"]},
