@@ -302,13 +302,15 @@ impl DesktopView {
                 })
                 .child(row.inputs.value.clone());
         }
+        let text = if part == Part::Number && text.starts_with('•') {
+            text.replace('•', "•\u{2009}")
+        } else {
+            text
+        };
         cell.cursor_text()
             .hover(|cell| cell.bg(rgba(0xffff_ff1c)))
             .line_height(rems(2.))
             .truncate()
-            .when(part == Part::Number && text.starts_with('•'), |cell| {
-                cell.letter_spacing(crate::appearance::rem_size(cx) * 0.25)
-            })
             .when(!matches!(part, Part::Month | Part::Year), |cell| {
                 cell.px_3()
             })
@@ -329,8 +331,7 @@ impl DesktopView {
     ) -> Div {
         let read = |part: Part| {
             part.row(draft)
-                .map(|row| self.card_value(row, cx))
-                .unwrap_or_default()
+                .map_or_default(|row| self.card_value(row, cx))
         };
         let (number, masked) = read(Part::Number);
         let (brand, number) = number_text(number, masked);
@@ -385,7 +386,7 @@ impl DesktopView {
             .rounded(rems(1.))
             .bg(rgb(0x0021_2121))
             .shadow(vec![
-                gpui::BoxShadow::new(px(0.), px(5.), rgba(0x0000_0011)).blur_radius(px(16.)),
+                gpui::BoxShadow::new(px(0.), px(5.), rgba(0x0000_0011).into()).blur_radius(px(16.)),
             ])
             .text_color(rgb(0x00ff_ffff))
             .text_body()
@@ -411,7 +412,6 @@ impl DesktopView {
             .child(
                 div()
                     .font_family(cx.theme().mono_font_family.clone())
-                    .letter_spacing(px(1.))
                     .child(self.card_part(Part::Number, number, cx)),
             )
             .child(

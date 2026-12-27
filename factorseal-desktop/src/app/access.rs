@@ -1,13 +1,18 @@
 //! A separate, compact review window for a pending system-keyring lookup.
 use super::activity::{application_name, visible_text};
 use super::*;
-use gpui::{InteractivityPrepaint, Pixels};
+use gpui::Pixels;
 use gpui_component::kbd::Kbd;
 
 const DEFAULT_HEIGHT_REMS: f32 = 37.;
 
 #[derive(Default)]
-struct AccessWindow(Option<(AnyWindowHandle, gpui::Entity<AccessView>)>, bool);
+struct AccessWindow {
+    current: Option<(AnyWindowHandle, gpui::Entity<AccessView>)>,
+    layered: bool,
+    opening: Option<approval_window::Opening>,
+    pending: Vec<AccessEvent>,
+}
 impl Global for AccessWindow {}
 
 struct InputEditor {
@@ -63,7 +68,7 @@ pub(super) fn setup(receiver: async_channel::Receiver<AccessEvent>, cx: &mut App
                 .timer(std::time::Duration::from_millis(500))
                 .await;
             cx.update(|cx| {
-                if let Some((_, view)) = cx.global::<AccessWindow>().0.clone() {
+                if let Some((_, view)) = cx.global::<AccessWindow>().current.clone() {
                     let expired = view.update(cx, |view, cx| {
                         view.requests.retain(|request| !request.is_expired());
                         view.prune_inputs(cx);
@@ -185,7 +190,7 @@ fn show_pending(permissions: &[factorseal::Permission], cx: &mut App) {
         .filter(|permission| awaited(permission))
         .cloned()
         .collect();
-    if let Some((_, view)) = cx.global::<AccessWindow>().0.clone() {
+    if let Some((_, view)) = cx.global::<AccessWindow>().current.clone() {
         view.update(cx, |view, cx| {
             let expired = !view.approving
                 && pending.is_empty()
@@ -204,11 +209,14 @@ fn show_pending(permissions: &[factorseal::Permission], cx: &mut App) {
 
 pub(super) fn is_open(cx: &App) -> bool {
     cx.try_global::<AccessWindow>()
-        .is_some_and(|state| state.0.is_some())
+        .is_some_and(|state| state.current.is_some() || !state.pending.is_empty())
 }
 
 fn close(cx: &mut App) {
-    if let Some((handle, view)) = cx.global_mut::<AccessWindow>().0.take() {
+    let state = cx.global_mut::<AccessWindow>();
+    state.opening = None;
+    state.pending.clear();
+    if let Some((handle, view)) = cx.global_mut::<AccessWindow>().current.take() {
         let denial = view.update(cx, |view, cx| {
             view.requests.clear();
             view.inputs.clear();
@@ -238,7 +246,7 @@ fn close(cx: &mut App) {
 pub(super) fn update(snapshot: &Snapshot, cx: &mut App) {
     let Some((_, view)) = cx
         .try_global::<AccessWindow>()
-        .and_then(|state| state.0.clone())
+        .and_then(|state| state.current.clone())
     else {
         return;
     };
@@ -273,8 +281,12 @@ pub(super) fn update(snapshot: &Snapshot, cx: &mut App) {
 
 #[allow(clippy::too_many_lines)]
 fn open(event: AccessEvent, cx: &mut App) {
+    if cx.global::<AccessWindow>().opening.is_some() {
+        cx.global_mut::<AccessWindow>().pending.push(event);
+        return;
+    }
     if let AccessEvent::Finished(context) = event {
-        if let Some((_, view)) = cx.global::<AccessWindow>().0.clone() {
+        if let Some((_, view)) = cx.global::<AccessWindow>().current.clone() {
             let done = view.update(cx, |view, _| {
                 view.requests.retain(|request| {
                     let same = same_request(&request.context, &context);
@@ -292,27 +304,29 @@ fn open(event: AccessEvent, cx: &mut App) {
         }
         return;
     }
-    if let Some((handle, view)) = cx.global::<AccessWindow>().0.clone() {
+    if let Some((handle, view)) = cx.global::<AccessWindow>().current.clone() {
         view.update(cx, |view, cx| {
             view.add(event);
             cx.notify();
         });
-        let layered = cx.global::<AccessWindow>().1;
+        let layered = cx.global::<AccessWindow>().layered;
         let _ = handle.update(cx, |_, window, _| {
-            // Layer surfaces already stay above the desktop and retain keyboard
-            // focus. Only ordinary dialogs need the Wayland remapping workaround.
+            // Layer surfaces already stay above the desktop and retain keyboard focus.
             if layered {
                 return;
             }
-            window_activation::show(window, true);
+            window.activate_window();
         });
         return;
     }
-    let runtime = Arc::clone(&cx.global::<RuntimeGlobal>().0);
-    let snapshot = cx.global::<DesktopWindow>().snapshot.clone();
-    let mut entity = None;
-    let mut event = Some(event);
-    let mut build = |window: &mut Window, cx: &mut App| {
+    cx.global_mut::<AccessWindow>().pending.push(event);
+    let build = |layered, window: &mut Window, cx: &mut App| {
+        let runtime = Arc::clone(&cx.global::<RuntimeGlobal>().0);
+        let snapshot = cx.global::<DesktopWindow>().snapshot.clone();
+        let state = cx.global_mut::<AccessWindow>();
+        let pending = std::mem::take(&mut state.pending);
+        state.layered = layered;
+        state.opening = None;
         window.on_window_should_close(cx, |_, cx| {
             if approval_in_progress(cx) {
                 return false;
@@ -386,27 +400,28 @@ fn open(event: AccessEvent, cx: &mut App) {
                 _submit: submit,
                 _secret_submit: secret_submit,
             };
-            view.add(event.take().expect("window builder runs once"));
+            let mut events = pending.into_iter();
+            view.add(events.next().expect("an access event started the window"));
+            // Replay subsequent events in order, including cancellations.
+            App::defer(cx, move |cx| {
+                for event in events {
+                    open(event, cx);
+                }
+            });
             view
         });
-        entity = Some(view.clone());
+        cx.global_mut::<AccessWindow>().current = Some((window.window_handle(), view.clone()));
         cx.new(|cx| Root::new(view, window, cx))
     };
-    let layered = std::env::var_os("WAYLAND_DISPLAY").is_some();
-    cx.global_mut::<AccessWindow>().1 = layered;
-    let mut opened = cx.open_window(window_options(layered, cx), &mut build);
-    if opened.is_err() && layered {
-        // GNOME and other compositors without layer-shell still get the normal
-        // access dialog. The builder has not run when platform creation fails.
-        cx.global_mut::<AccessWindow>().1 = false;
-        opened = cx.open_window(window_options(false, cx), &mut build);
-    }
-    match opened {
-        Ok(handle) => {
-            cx.global_mut::<AccessWindow>().0 = Some((handle.into(), entity.unwrap()));
-        }
-        Err(error) => eprintln!("FactorSeal: could not open access window: {error}"),
-    }
+    cx.global_mut::<AccessWindow>().opening = Some(approval_window::open(
+        window_options,
+        build,
+        |error, cx| {
+            eprintln!("FactorSeal: could not open access window: {error}");
+            close(cx);
+        },
+        cx,
+    ));
 }
 
 fn window_options(layered: bool, cx: &App) -> WindowOptions {
@@ -427,7 +442,7 @@ fn available_content_height(window: &Window, cx: &App) -> Option<Pixels> {
     let area = display.visible_bounds();
     let frame = window.bounds();
     let decorations = (frame.size.height - window.viewport_size().height).max(px(0.));
-    let available = if cx.global::<AccessWindow>().1 {
+    let available = if cx.global::<AccessWindow>().layered {
         // The compositor centers layer-shell windows after resizing.
         area.size.height
     } else if cfg!(target_os = "macos") {
@@ -443,7 +458,7 @@ fn available_content_height(window: &Window, cx: &App) -> Option<Pixels> {
 
 fn approval_in_progress(cx: &App) -> bool {
     cx.global::<AccessWindow>()
-        .0
+        .current
         .as_ref()
         .is_some_and(|(_, view)| view.read(cx).approving)
 }
@@ -452,7 +467,7 @@ fn deny(cx: &mut App) {
     if approval_in_progress(cx) {
         return;
     }
-    if let Some((_, view)) = cx.global::<AccessWindow>().0.clone() {
+    if let Some((_, view)) = cx.global::<AccessWindow>().current.clone() {
         view.update(cx, |view, _| {
             for request in &mut view.requests {
                 request.deny();
@@ -1722,14 +1737,9 @@ fn password_field(
 }
 
 impl AccessView {
-    fn fit_window(
-        &mut self,
-        layout: &InteractivityPrepaint,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn fit_window(&mut self, content_height: Pixels, window: &mut Window, cx: &mut Context<Self>) {
         let viewport = window.viewport_size();
-        let body_overflow = layout.content_size.height - layout.bounds.size.height;
+        let body_overflow = content_height - self.details.scroll.bounds().size.height;
         let clipped = body_overflow >= px(1.);
         if self.details.clipped != clipped {
             self.details.clipped = clipped;
@@ -1855,7 +1865,9 @@ impl Render for AccessView {
                     } else {
                         gpui::Toggled::False
                     })
-                    .aria_disabled(busy)
+                    .when(busy, |segment| {
+                        segment.aria_description("Unavailable while processing")
+                    })
                     .flex_1()
                     .min_w_0()
                     .h(rems(2.125))
@@ -2021,14 +2033,23 @@ impl Render for AccessView {
                     },
                 )
         };
+        let view = cx.entity().downgrade();
         let body = v_flex()
+            .on_children_prepainted(move |children, window, cx| {
+                if let Some(content) = children.first() {
+                    let _ = view.update(cx, |view, cx| {
+                        view.fit_window(content.size.height, window, cx);
+                    });
+                }
+            })
             .id("access-request-body")
             .size_full()
             .overflow_hidden()
-            .when(self.details.expanded, |body| {
-                body.overflow_y_scroll().track_scroll(&self.details.scroll)
-            })
-            .on_prepaint(cx.listener(Self::fit_window))
+            .track_scroll(&self.details.scroll)
+            .when(
+                self.details.expanded,
+                gpui::StatefulInteractiveElement::overflow_y_scroll,
+            )
             .child(content.flex_none());
         crate::motion::enter(
             "access-request",

@@ -59,9 +59,9 @@ pub(crate) enum AccessEvent {
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyWindowHandle, App, Bounds, ColorExt as _, Context, Div, Global, HighlightStyle, Hsla,
-    MenuItem, Render, ScrollHandle, StyledText, Subscription, Task, Window, WindowBounds,
-    WindowOptions, actions, div, prelude::*, px, rems, size, svg,
+    AnyWindowHandle, App, Bounds, Context, Div, Global, HighlightStyle, Hsla, MenuItem, Render,
+    ScrollHandle, StyledText, Subscription, Task, Window, WindowBounds, WindowOptions, actions,
+    div, prelude::*, px, rems, size, svg,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, IconName, Root, Selectable as _, Side, Sizable as _, Size,
@@ -127,10 +127,12 @@ struct DesktopTray(Tray);
 
 impl Global for DesktopTray {}
 
+type DesktopReady = Box<dyn FnOnce(Option<gpui::Entity<DesktopView>>, &mut App)>;
+
 struct DesktopWindow {
+    pending: Vec<DesktopReady>,
     view: Arc<std::sync::Mutex<Option<gpui::Entity<DesktopView>>>>,
     handle: Option<AnyWindowHandle>,
-    visible: bool,
     snapshot: Snapshot,
     refresh_generation: u64,
 }
@@ -3266,7 +3268,6 @@ impl DesktopView {
                 div()
                     .id("system-integrations-items")
                     .overflow_hidden()
-                    .transitions(|transitions| transitions.h(crate::motion::change()))
                     .map(|items| {
                         if expanded {
                             items.h_auto()
@@ -4476,7 +4477,6 @@ fn forget_desktop_window(handle: AnyWindowHandle, cx: &mut App) -> bool {
     system_transfer::cancel(cx);
     let desktop = cx.global_mut::<DesktopWindow>();
     desktop.handle = None;
-    desktop.visible = false;
     if let Ok(mut view) = desktop.view.lock() {
         view.take();
     }
@@ -4584,16 +4584,12 @@ fn open_desktop(_: &OpenDesktop, cx: &mut App) {
 
 fn open_settings(_: &OpenSettings, cx: &mut App) {
     cx.defer(|cx| {
-        show_desktop(cx);
-        let view = cx
-            .global::<DesktopWindow>()
-            .view
-            .lock()
-            .ok()
-            .and_then(|view| view.clone());
-        if let Some(view) = view {
-            view.update(cx, DesktopView::open_settings);
-        }
+        present_desktop(cx, |view, cx| {
+            if let Some(view) = view {
+                refresh_desktop_snapshot(Arc::clone(&cx.global::<RuntimeGlobal>().0), cx);
+                view.update(cx, DesktopView::open_settings);
+            }
+        });
     });
 }
 
@@ -4606,83 +4602,94 @@ fn toggle_desktop(_: &ToggleDesktop, cx: &mut App) {
 }
 
 fn show_desktop(cx: &mut App) {
-    if present_desktop(cx) {
-        let runtime = Arc::clone(&cx.global::<RuntimeGlobal>().0);
-        refresh_desktop_snapshot(runtime, cx);
-    }
+    present_desktop(cx, |view, cx| {
+        if view.is_some() {
+            refresh_desktop_snapshot(Arc::clone(&cx.global::<RuntimeGlobal>().0), cx);
+        }
+    });
 }
 
-// Sudo may arrive during an unlock. Raise the window without replacing
-// the live unlock steps with a fresh inspection.
-fn present_desktop(cx: &mut App) -> bool {
-    // Activate the app to bring its window to the foreground on macOS.
+// Keep requests arriving during window creation on the same window. In
+// particular, sudo must resume the live unlock without refreshing the vault.
+fn present_desktop(
+    cx: &mut App,
+    ready: impl FnOnce(Option<gpui::Entity<DesktopView>>, &mut App) + 'static,
+) {
     #[cfg(target_os = "macos")]
     cx.activate(true);
 
-    let existing = cx.global::<DesktopWindow>().handle;
-    if let Some(handle) = existing {
+    if let Some(handle) = cx.global::<DesktopWindow>().handle {
         if window_activation::desktop(handle, cx).is_ok() {
-            cx.global_mut::<DesktopWindow>().visible = true;
-            refresh_tray(cx);
-            return true;
+            let view = cx
+                .global::<DesktopWindow>()
+                .view
+                .lock()
+                .ok()
+                .and_then(|view| view.clone());
+            ready(view, cx);
+            return;
         }
         forget_desktop_window(handle, cx);
     }
 
-    let runtime = Arc::clone(&cx.global::<RuntimeGlobal>().0);
-    {
-        let desktop = cx.global::<DesktopWindow>();
-        let view = Arc::clone(&desktop.view);
-        let snapshot = desktop.snapshot.clone();
-        match open_desktop_window(runtime, snapshot, view, true, cx) {
-            Ok(handle) => {
-                let desktop = cx.global_mut::<DesktopWindow>();
-                desktop.handle = Some(handle);
-                desktop.visible = true;
-            }
-            Err(error) => {
-                factorseal::diagnostics::event("desktop", "open_window", "error");
-                eprintln!("failed to open FactorSeal Desktop: {error}");
-                return false;
-            }
-        }
+    let desktop = cx.global_mut::<DesktopWindow>();
+    desktop.pending.push(Box::new(ready));
+    if desktop.pending.len() > 1 {
+        return;
     }
-    refresh_tray(cx);
-    true
+    let opening = open_desktop_window(cx);
+    cx.spawn(async move |cx| {
+        let result = opening.await;
+        cx.update(|cx| {
+            let desktop = cx.global_mut::<DesktopWindow>();
+            let view = match result {
+                Ok(handle) => {
+                    desktop.handle = Some(handle.into());
+                    desktop.view.lock().ok().and_then(|view| view.clone())
+                }
+                Err(error) => {
+                    factorseal::diagnostics::event("desktop", "open_window", "error");
+                    eprintln!("failed to open FactorSeal Desktop: {error}");
+                    None
+                }
+            };
+            for ready in std::mem::take(&mut desktop.pending) {
+                ready(view.clone(), cx);
+            }
+            refresh_tray(cx);
+        });
+    })
+    .detach();
 }
 
+// Upstream GPUI cannot unmap and show a window again. Keep the runtime and
+// snapshot alive in the tray, and rebuild window-bound subscriptions on open.
 fn hide_desktop(cx: &mut App) {
-    #[cfg(feature = "apple-credential-exchange")]
-    system_transfer::cancel(cx);
-    flush_desktop_personal_changes(cx);
-    let handle = cx.global::<DesktopWindow>().handle;
-    let Some(handle) = handle else {
+    let Some(handle) = cx.global::<DesktopWindow>().handle else {
         return;
     };
-    cx.global_mut::<DesktopWindow>().visible = false;
+    flush_desktop_personal_changes(cx);
     dismiss_unlock_prompts(cx);
-    refresh_tray(cx);
     if let Err(error) = handle.update(cx, |_, window, cx| {
         remember_desktop(window, cx);
-        window.set_visible(false);
+        window.remove_window();
     }) {
-        forget_desktop_window(handle, cx);
-        refresh_tray(cx);
         factorseal::diagnostics::event("desktop", "hide_window", "error");
         eprintln!("failed to hide FactorSeal Desktop window: {error}");
     }
+    forget_desktop_window(handle, cx);
+    refresh_tray(cx);
 }
 
 fn toggle_desktop_window(cx: &mut App) {
     let desktop = cx.global::<DesktopWindow>();
-    let visible = desktop.visible;
     let handle = desktop.handle;
     let focused = handle.is_some_and(|handle| {
         handle
             .update(cx, |_, window, _| window.is_window_active())
             .unwrap_or(false)
     });
-    if visible && focused {
+    if focused {
         hide_desktop(cx);
     } else {
         show_desktop(cx);
@@ -4782,9 +4789,7 @@ fn focus_desktop_search(cx: &mut App) {
 fn quit(_: &Quit, cx: &mut App) {
     flush_desktop_personal_changes(cx);
     let desktop = cx.global::<DesktopWindow>();
-    if desktop.visible
-        && let Some(handle) = desktop.handle
-    {
+    if let Some(handle) = desktop.handle {
         let _ = handle.update(cx, |_, window, cx| remember_desktop(window, cx));
     }
     cx.global_mut::<DesktopStatus>().quitting = true;
@@ -4897,15 +4902,9 @@ pub(crate) fn refresh_tray_icon(cx: &mut App) {
     }
 }
 
-fn open_desktop_window(
-    runtime: Arc<DesktopRuntime>,
-    snapshot: Snapshot,
-    view_holder: Arc<std::sync::Mutex<Option<gpui::Entity<DesktopView>>>>,
-    visible: bool,
-    cx: &mut App,
-) -> anyhow::Result<AnyWindowHandle> {
-    let initial_height = desired_window_height(&snapshot, cx);
-    let handle = cx.open_window(
+fn open_desktop_window(cx: &mut App) -> gpui::Task<anyhow::Result<gpui::WindowHandle<Root>>> {
+    let initial_height = desired_window_height(&cx.global::<DesktopWindow>().snapshot, cx);
+    cx.open_window(
         WindowOptions {
             window_bounds: Some(placement::initial(initial_height, cx)),
             window_min_size: Some(placement::MINIMUM_SIZE),
@@ -4914,29 +4913,34 @@ fn open_desktop_window(
                 ..Default::default()
             }),
             app_id: Some("dev.factorseal.Desktop".to_owned()),
-            show: visible,
             ..Default::default()
         },
         move |window, cx| {
             #[cfg(target_os = "macos")]
             window_activation::configure_desktop(window);
             window.on_window_should_close(cx, |window, cx| {
-                remember_desktop(window, cx);
                 if cx.global::<DesktopStatus>().no_tray {
+                    remember_desktop(window, cx);
                     quit(&Quit, cx);
                     return true;
                 }
                 if cx.global::<DesktopStatus>().quitting {
                     return true;
                 }
-                window.set_visible(false);
-                cx.global_mut::<DesktopWindow>().visible = false;
-                dismiss_unlock_prompts(cx);
-                refresh_tray(cx);
+                let handle = window.window_handle();
+                cx.defer(move |cx| {
+                    if cx.global::<DesktopWindow>().handle == Some(handle) {
+                        hide_desktop(cx);
+                    }
+                });
                 false
             });
+            let runtime = Arc::clone(&cx.global::<RuntimeGlobal>().0);
+            let desktop = cx.global::<DesktopWindow>();
+            let view_holder = Arc::clone(&desktop.view);
+            let snapshot = desktop.snapshot.clone();
             let view = cx.new(|cx| {
-                let mut view = DesktopView::new(Arc::clone(&runtime), snapshot, window, cx);
+                let mut view = DesktopView::new(runtime, snapshot, window, cx);
                 view.restore_page(cx);
                 view
             });
@@ -4945,8 +4949,7 @@ fn open_desktop_window(
             }
             cx.new(|cx| Root::new(view, window, cx))
         },
-    )?;
-    Ok(handle.into())
+    )
 }
 
 pub(crate) fn setup(
@@ -4986,29 +4989,22 @@ pub(crate) fn setup(
         no_tray,
     });
 
-    let view_holder = Arc::new(std::sync::Mutex::new(None));
     cx.set_global(DesktopWindow {
-        view: Arc::clone(&view_holder),
+        pending: Vec::new(),
+        view: Arc::new(std::sync::Mutex::new(None)),
         handle: None,
-        visible: false,
         snapshot: initial.clone(),
         refresh_generation: 0,
     });
     sync_secret_service(&initial, cx);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     sudo::setup(&initial, cx);
-    if !(background && cfg!(target_family = "wasm")) {
-        let handle = open_desktop_window(
-            Arc::clone(&runtime),
-            initial,
-            Arc::clone(&view_holder),
-            !background,
-            cx,
-        )
-        .expect("failed to open FactorSeal window");
-        let desktop = cx.global_mut::<DesktopWindow>();
-        desktop.handle = Some(handle);
-        desktop.visible = !background;
+    if !background {
+        present_desktop(cx, |view, cx| {
+            if view.is_none() && cx.global::<DesktopStatus>().no_tray {
+                cx.quit();
+            }
+        });
     }
     if !no_tray {
         install_tray(cx);

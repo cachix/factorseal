@@ -212,62 +212,44 @@ fn shortcut_action(shortcut: Shortcut) -> Box<dyn gpui::Action> {
     }
 }
 
-fn shortcut_bindings(shortcut: Shortcut, keys: &str) -> Vec<KeyBinding> {
+fn shortcut_contexts(shortcut: Shortcut) -> &'static [Option<&'static str>] {
     match shortcut {
-        Shortcut::OpenPalette => vec![KeyBinding::new(keys, OpenPalette, Some(CONTEXT))],
-        Shortcut::ToggleSidebar => vec![KeyBinding::new(
-            keys,
-            ToggleSidebar,
-            Some(OUTSIDE_TEXT_CONTEXT),
-        )],
-        Shortcut::FocusSearch => vec![
-            KeyBinding::new(keys, FocusSearch, None),
-            KeyBinding::new(keys, FocusSearch, Some("Input")),
-        ],
-        Shortcut::NewLogin => vec![KeyBinding::new(keys, NewLogin, Some(CONTEXT))],
-        Shortcut::EditItem => vec![KeyBinding::new(keys, EditItem, Some(OUTSIDE_TEXT_CONTEXT))],
-        Shortcut::SaveItem => vec![KeyBinding::new(keys, SaveItem, Some(CONTEXT))],
-        Shortcut::CopyPassword => vec![KeyBinding::new(
-            keys,
-            CopyPassword,
-            Some(OUTSIDE_TEXT_CONTEXT),
-        )],
-        Shortcut::CopyUsername => vec![KeyBinding::new(
-            keys,
-            CopyUsername,
-            Some(OUTSIDE_TEXT_CONTEXT),
-        )],
-        Shortcut::PasteQrCode => vec![KeyBinding::new(
-            keys,
-            PasteQrCode,
-            Some(OUTSIDE_TEXT_CONTEXT),
-        )],
-        Shortcut::Undo => vec![KeyBinding::new(
-            keys,
-            UndoPersonalChange,
-            Some(OUTSIDE_TEXT_CONTEXT),
-        )],
-        Shortcut::Redo => vec![KeyBinding::new(
-            keys,
-            RedoPersonalChange,
-            Some(OUTSIDE_TEXT_CONTEXT),
-        )],
-        Shortcut::SealVault => vec![KeyBinding::new(keys, SealVault, Some(CONTEXT))],
-        Shortcut::OpenSettings => vec![KeyBinding::new(keys, OpenSettings, Some(CONTEXT))],
-        Shortcut::ShowShortcuts => vec![KeyBinding::new(keys, ShowShortcuts, Some(CONTEXT))],
+        Shortcut::FocusSearch => &[None, Some("Input")],
+        Shortcut::ToggleSidebar
+        | Shortcut::EditItem
+        | Shortcut::CopyPassword
+        | Shortcut::CopyUsername
+        | Shortcut::PasteQrCode
+        | Shortcut::Undo
+        | Shortcut::Redo => &[Some(OUTSIDE_TEXT_CONTEXT)],
+        Shortcut::NewLogin
+        | Shortcut::OpenPalette
+        | Shortcut::SaveItem
+        | Shortcut::SealVault
+        | Shortcut::OpenSettings
+        | Shortcut::ShowShortcuts => &[Some(CONTEXT)],
     }
 }
 
-fn user_bindings(overrides: &BTreeMap<String, String>) -> Vec<KeyBinding> {
-    Shortcut::ALL
-        .into_iter()
-        .flat_map(|shortcut| {
-            shortcut
-                .keys(overrides)
-                .into_iter()
-                .flat_map(move |keystroke| shortcut_bindings(shortcut, &keystroke.unparse()))
-        })
-        .collect()
+fn user_bindings(overrides: &BTreeMap<String, String>, cx: &App) -> Vec<KeyBinding> {
+    let mut bindings = Vec::new();
+    for shortcut in Shortcut::ALL {
+        for keystroke in shortcut.keys(overrides) {
+            let keys = keystroke.unparse(cx.platform_info().os);
+            for context in shortcut_contexts(shortcut) {
+                let predicate = context.map(|name| {
+                    gpui::KeyBindingContextPredicate::parse(name)
+                        .expect("valid shortcut context")
+                        .into()
+                });
+                bindings.push(
+                    KeyBinding::load(&keys, shortcut_action(shortcut), predicate, false, None, cx)
+                        .expect("validated shortcut"),
+                );
+            }
+        }
+    }
+    bindings
 }
 
 const BROWSABLE_KINDS: [factorseal::DocumentKind; 5] = [
@@ -295,6 +277,7 @@ pub(super) fn bind_keys(cx: &mut App) {
 pub(super) fn apply_shortcuts(cx: &mut App) {
     let overrides = crate::appearance::current(cx).shortcuts.clone();
     let names = Shortcut::ALL.map(|shortcut| shortcut_action(shortcut).name());
+    let bindings = user_bindings(&overrides, cx);
     let keymap = cx.key_bindings();
     {
         let mut keymap = keymap.borrow_mut();
@@ -305,7 +288,7 @@ pub(super) fn apply_shortcuts(cx: &mut App) {
             .collect();
         keymap.clear();
         keymap.add_bindings(kept);
-        keymap.add_bindings(user_bindings(&overrides));
+        keymap.add_bindings(bindings);
     }
     cx.refresh_windows();
 }
@@ -476,7 +459,7 @@ fn tracked_scroll(id: &'static str, scroll: &ScrollHandle, content: impl IntoEle
 
 fn keystrokes(keys: &[&str]) -> Vec<Keystroke> {
     keys.iter()
-        .filter_map(|keys| Keystroke::parse(keys).ok())
+        .filter_map(|keys| crate::keymap::parse(keys))
         .collect()
 }
 
@@ -1375,11 +1358,11 @@ mod tests {
                 .map(|name| gpui::KeyContext::parse(name).unwrap())
                 .collect::<Vec<_>>()
         };
-        for binding in shortcut_bindings(Shortcut::Undo, "ctrl-z")
-            .into_iter()
-            .chain(shortcut_bindings(Shortcut::Redo, "ctrl-shift-z"))
-        {
-            let predicate = binding.predicate().unwrap();
+        for shortcut in [Shortcut::Undo, Shortcut::Redo] {
+            let [Some(context)] = shortcut_contexts(shortcut) else {
+                panic!("expected exactly one context for history shortcuts");
+            };
+            let predicate = gpui::KeyBindingContextPredicate::parse(context).unwrap();
             let matches = |names: &[&str]| predicate.depth_of(&contexts(names)).is_some();
             assert!(matches(&[CONTEXT]));
             assert!(matches(&[CONTEXT, LIST_CONTEXT]));
@@ -1492,23 +1475,15 @@ mod tests {
 
     #[test]
     fn changed_shortcuts_replace_their_default_keys() {
-        let keys = |bindings: Vec<KeyBinding>| {
-            bindings
-                .iter()
-                .filter(|binding| binding.action().partial_eq(&SealVault))
-                .map(|binding| binding.keystrokes()[0].unparse())
-                .collect::<Vec<_>>()
-        };
-        let default = parse_keys("secondary-l");
-        assert_eq!(keys(user_bindings(&BTreeMap::new())), [default]);
+        let keys = |overrides| Shortcut::SealVault.keys(&overrides);
+        assert_eq!(
+            keys(BTreeMap::new()),
+            [crate::keymap::parse("secondary-l").unwrap()]
+        );
         let changed = BTreeMap::from([("seal-vault".to_owned(), "alt-l".to_owned())]);
-        assert_eq!(keys(user_bindings(&changed)), ["alt-l"]);
+        assert_eq!(keys(changed), [crate::keymap::parse("alt-l").unwrap()]);
         let unbound = BTreeMap::from([("seal-vault".to_owned(), String::new())]);
-        assert_eq!(keys(user_bindings(&unbound)).len(), 0);
-    }
-
-    fn parse_keys(keys: &str) -> String {
-        Keystroke::parse(keys).unwrap().unparse()
+        assert_eq!(keys(unbound), Vec::<Keystroke>::new());
     }
 
     #[test]

@@ -83,17 +83,14 @@ pub(super) fn strength_meter(strength: Strength, cx: &App) -> impl IntoElement {
         .gap_2()
         .items_center()
         .child(h_flex().flex_1().gap_1().children((0..3).map(|level| {
-            div()
-                .id(("strength-level", level))
-                .transitions(|transitions| transitions.bg(crate::motion::change()))
-                .flex_1()
-                .h_1()
-                .rounded_full()
-                .bg(if level < strength.level() {
-                    color
-                } else {
-                    theme.muted
-                })
+            let target = if level < strength.level() {
+                color
+            } else {
+                theme.muted
+            };
+            crate::motion::change(("strength-level", level), target, |color| {
+                div().flex_1().h_1().rounded_full().bg(color)
+            })
         })))
         .child(
             div()

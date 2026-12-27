@@ -120,10 +120,7 @@ pub(super) fn setup(root: &std::path::Path, runtime: Arc<DesktopRuntime>, cx: &m
         let mut last_profiles = Some(std::collections::HashMap::new());
         loop {
             std::thread::sleep(std::time::Duration::from_millis(50));
-            let work = worker_hub
-                .lock()
-                .map(|mut h| h.take_work())
-                .unwrap_or_default();
+            let work = worker_hub.lock().map_or_default(|mut h| h.take_work());
             let labels = worker_hub.lock().ok().map(|h| {
                 h.browsers
                     .iter()
@@ -287,21 +284,13 @@ struct Detected {
 
 impl Detected {
     fn read(global: &BrowserGlobal) -> Self {
-        let installed = global
-            .installed
-            .lock()
-            .map(|b| b.clone())
-            .unwrap_or_default();
-        let (mut paired, labels) = global
-            .hub
-            .lock()
-            .map(|h| {
-                (
-                    h.paired.iter().cloned().collect::<Vec<_>>(),
-                    h.browsers.clone(),
-                )
-            })
-            .unwrap_or_default();
+        let installed = global.installed.lock().map_or_default(|b| b.clone());
+        let (mut paired, labels) = global.hub.lock().map_or_default(|h| {
+            (
+                h.paired.iter().cloned().collect::<Vec<_>>(),
+                h.browsers.clone(),
+            )
+        });
         paired.sort_unstable();
         Self {
             installed,

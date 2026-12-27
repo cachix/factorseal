@@ -1,12 +1,12 @@
 //! Window activation and compositor-specific fallbacks.
-use gpui::{AnyWindowHandle, App, Window};
+use gpui::{AnyWindowHandle, App};
 
 #[cfg(target_os = "linux")]
 use super::{DesktopWindow, niri};
 
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
-pub(super) fn configure_desktop(window: &Window) {
+pub(super) fn configure_desktop(window: &gpui::Window) {
     use objc2_app_kit::{NSView, NSWindowCollectionBehavior};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -32,27 +32,12 @@ pub(super) fn desktop(handle: AnyWindowHandle, cx: &mut App) -> anyhow::Result<(
         #[cfg(not(target_os = "linux"))]
         let _ = cx;
         #[cfg(target_os = "linux")]
-        if cx.global::<DesktopWindow>().visible
-            && !window.is_window_active()
-            && std::env::var_os("NIRI_SOCKET").is_some()
-        {
+        if !window.is_window_active() && std::env::var_os("NIRI_SOCKET").is_some() {
             focus_niri(handle, cx);
             return;
         }
-        let remap_unfocused =
-            cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some();
-        show(window, remap_unfocused);
+        window.activate_window();
     })
-}
-
-/// Present an ordinary window, optionally remapping it to recover focus.
-/// Layer-shell approval surfaces must skip this fallback.
-pub(super) fn show(window: &mut Window, remap_unfocused: bool) {
-    if remap_unfocused && !window.is_window_active() {
-        window.set_visible(false);
-    }
-    window.set_visible(true);
-    window.activate();
 }
 
 #[cfg(target_os = "linux")]
@@ -62,8 +47,8 @@ fn focus_niri(handle: AnyWindowHandle, cx: &mut App) {
             cx.update(|cx| {
                 let desktop = cx.global::<DesktopWindow>();
                 // Ignore a failed request if its window was hidden or replaced.
-                if desktop.visible && desktop.handle == Some(handle) {
-                    let _ = handle.update(cx, |_, window, _| show(window, true));
+                if desktop.handle == Some(handle) {
+                    let _ = handle.update(cx, |_, window, _| window.activate_window());
                 }
             });
         }

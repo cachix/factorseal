@@ -220,7 +220,7 @@ factorseal-sudo = { path = "crates/factorseal-sudo", optional = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 seccompiler = { version = "0.5.0", default-features = false, optional = true }
 landlock = { version = "0.4.7", optional = true }
-zbus = { version = "6.2.1", default-features = false, features = ["tokio", "proxy", "service", "object-manager", "tracing"], optional = true }
+zbus = { version = "6.9.0", default-features = false, features = ["tokio", "proxy", "service", "object-manager", "tracing"], optional = true }
 nix = { version = "0.31.3", features = ["socket", "user", "process", "resource", "poll"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]

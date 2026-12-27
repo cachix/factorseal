@@ -552,11 +552,10 @@ impl Worker {
             .try_wait()
             .ok()
             .flatten()
-            .map(|status| {
+            .map_or_default(|status| {
                 self.record_exit(status);
                 format!(" ({status})")
-            })
-            .unwrap_or_default();
+            });
         format!(
             "The vault worker {reason}{exit}. This may indicate an incompatible CLI or a worker crash. \
              Use the FactorSeal CLI from the same build as Desktop. \

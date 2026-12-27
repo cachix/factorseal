@@ -121,13 +121,13 @@ fn is_dark(mode: &str) -> Option<bool> {
 }
 
 fn css(color: Hsla) -> String {
-    let color = gpui::hsla_to_rgba(color);
+    let color = color.to_rgb();
     format!(
         "rgb({:.0} {:.0} {:.0} / {:.3})",
-        color.red * 255.,
-        color.green * 255.,
-        color.blue * 255.,
-        color.alpha
+        color.r * 255.,
+        color.g * 255.,
+        color.b * 255.,
+        color.a
     )
 }
 

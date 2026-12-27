@@ -8,11 +8,11 @@ version = "0.25.1"
 owner = "Factorseal maintainers"
 reviewed = 2026-12-04
 expires = 2027-01-03
-reason = "GPUI CE 0.3.0 declares this parser as a direct dependency."
-migration = "DEP-6: adopt the upstream GPUI CE removal with compatible Desktop components, then validate font rendering and fallback."
+reason = "GPUI 0.3.0, gpui_renderer_wgpu and fontdb require this parser."
+migration = "DEP-6: adopt GPUI, renderer and fontdb releases without ttf-parser, then validate font rendering and fallback."
 
 # Factorseal, Desktop, ashpd 0.14, gpui-tray, and notify-rust use zbus 6.
-# GPUI CE's ashpd 0.13, oo7 0.6 and accessibility paths use zbus 5 and its
+# GPUI's ashpd 0.13 and accessibility paths use zbus 5 and its
 # standalone helpers. See docs/development.md for the remaining DEP-7 paths.
 [[exception]]
 id = "RUSTSEC-2026-0370"
@@ -22,7 +22,7 @@ owner = "Factorseal maintainers"
 reviewed = 2026-12-04
 expires = 2027-01-03
 reason = "Standalone zvariant moved into zbus 6's wire module. The pinned zbus 5, AT-SPI, and zbus-lockstep parents still require its existing API."
-migration = "DEP-7: migrate ashpd 0.13, oo7, AT-SPI/accesskit, and zbus-lockstep to zbus 6. Validate portals, tray, keyring, and accessibility on native targets."
+migration = "DEP-7: migrate ashpd 0.13, AT-SPI/accesskit, and zbus-lockstep to zbus 6. Validate portals, tray, keyring, and accessibility on native targets."
 
 [[exception]]
 id = "RUSTSEC-2026-0371"
@@ -51,5 +51,5 @@ version = "0.4.46"
 owner = "Factorseal maintainers"
 reviewed = 2026-12-27
 expires = 2027-01-03
-reason = "GPUI CE 0.3.0, its scheduler and components require Chrono. Both lockfiles also include it through turso_core and turso_ext even with Turso default features disabled."
-migration = "Adopt published GPUI CE and component releases without Chrono (gpui-ce/gpui-ce#424). Track tursodatabase/turso#12496 for the database crates. Verify both lockfiles before removing this exception."
+reason = "Both lockfiles include Chrono through turso_core and turso_ext even with Turso default features disabled."
+migration = "Track tursodatabase/turso#12496 and adopt a Turso release without Chrono. Verify both lockfiles before removing this exception."

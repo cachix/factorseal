@@ -1,7 +1,8 @@
 {
   lib,
   callPackage,
-  rustPlatform,
+  pkgs,
+  makeRustPlatform,
   stdenv,
   pkg-config,
   wrapGAppsHook4,
@@ -15,6 +16,18 @@
 
 let
   cliPackage = callPackage ./package.nix { };
+  # GPUI needs a newer compiler than the pinned nixpkgs provides. Use the
+  # rust-overlay revision already pinned for the development shell.
+  overlay = (builtins.fromJSON (builtins.readFile ../devenv.lock)).nodes.rust-overlay.locked;
+  rustOverlay = builtins.fetchTarball {
+    url = "https://github.com/oxalica/rust-overlay/archive/${overlay.rev}.tar.gz";
+    sha256 = overlay.narHash;
+  };
+  rust = (pkgs.extend (import rustOverlay)).rust-bin.stable."1.101.0".minimal;
+  rustPlatform = makeRustPlatform {
+    cargo = rust;
+    rustc = rust;
+  };
 in
 rustPlatform.buildRustPackage {
   pname = "factorseal-desktop";

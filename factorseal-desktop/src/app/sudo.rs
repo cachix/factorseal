@@ -23,6 +23,7 @@ struct SudoApproval {
     // Unlocking can only resume the review. Only the prompt can approve.
     unlock: Option<channel::Sender<()>>,
     prompt: Option<(AnyWindowHandle, channel::Sender<bool>)>,
+    opening: Option<super::approval_window::Opening>,
 }
 impl Global for SudoApproval {}
 
@@ -221,24 +222,26 @@ fn request_unlock(cx: &mut App) -> Option<channel::Receiver<()>> {
         return None;
     }
     let (resume, wait) = channel::bounded(1);
-    if !super::present_desktop(cx) {
-        // The sender drops, so the waiting request is denied.
-        return Some(wait);
-    }
-    let view = cx
-        .global::<DesktopWindow>()
-        .view
-        .lock()
-        .ok()
-        .and_then(|view| view.clone());
-    if let Some(view) = view {
-        cx.global_mut::<SudoApproval>().unlock = Some(resume);
-        view.update(cx, |view, cx| {
-            view.settings_open = false;
-            view.focus_password = true;
-            cx.notify();
-        });
-    }
+    cx.global_mut::<SudoApproval>().unlock = Some(resume.clone());
+    super::present_desktop(cx, move |view, cx| {
+        if !cx
+            .global::<SudoApproval>()
+            .unlock
+            .as_ref()
+            .is_some_and(|active| active.same_channel(&resume))
+        {
+            return;
+        }
+        if let Some(view) = view {
+            view.update(cx, |view, cx| {
+                view.settings_open = false;
+                view.focus_password = true;
+                cx.notify();
+            });
+        } else {
+            cancel_unlock(cx);
+        }
+    });
     Some(wait)
 }
 
@@ -278,7 +281,7 @@ fn show(request: &Request, cx: &mut App) -> Option<channel::Receiver<bool>> {
         return None;
     }
     let (respond, receive) = channel::bounded(1);
-    let layered = cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let invocation = request.invocation.clone();
     let options = |layered, cx: &App| {
         super::approval_window::options(
             layered,
@@ -288,27 +291,25 @@ fn show(request: &Request, cx: &mut App) -> Option<channel::Receiver<bool>> {
             cx,
         )
     };
-    let open = |window: &mut Window, cx: &mut App| {
+    let open = move |_, window: &mut Window, cx: &mut App| {
         window.on_window_should_close(cx, |_, cx| {
             cx.global_mut::<SudoApproval>().prompt.take();
             true
         });
+        let state = cx.global_mut::<SudoApproval>();
+        state.opening = None;
+        state.prompt = Some((window.window_handle(), respond.clone()));
         let prompt = cx.new(|_| Prompt {
-            invocation: request.invocation.clone(),
+            invocation: invocation.clone(),
         });
         cx.new(|cx| Root::new(prompt, window, cx))
     };
-    let handle = cx
-        .open_window(options(layered, cx), open)
-        .or_else(|error| {
-            if layered {
-                cx.open_window(options(false, cx), open)
-            } else {
-                Err(error)
-            }
-        })
-        .ok()?;
-    cx.global_mut::<SudoApproval>().prompt = Some((handle.into(), respond));
+    cx.global_mut::<SudoApproval>().opening = Some(super::approval_window::open(
+        options,
+        open,
+        |_, cx| close_review(cx),
+        cx,
+    ));
     Some(receive)
 }
 
@@ -318,6 +319,7 @@ fn close(cx: &mut App) {
 }
 
 fn close_review(cx: &mut App) {
+    cx.global_mut::<SudoApproval>().opening = None;
     if let Some((handle, _)) = cx.global_mut::<SudoApproval>().prompt.take() {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
     }

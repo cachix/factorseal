@@ -1,7 +1,6 @@
 use gpui::{
-    AnyElement, App, ColorExt as _, ElementId, Hsla, InteractiveElement, IntoElement,
-    ParentElement, RenderOnce, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder, px,
+    AnyElement, App, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
     ActiveTheme as _, ThemeStyled as _,
@@ -9,7 +8,7 @@ use gpui_component::{
 };
 
 pub(crate) fn button(id: impl Into<ElementId>) -> Button {
-    Button::new(id).secondary().transitions(button_motion)
+    Button::new(id).secondary()
 }
 
 pub(crate) const LEADING_ACTION_INSET: gpui::Rems = gpui::rems(10. / 16.);
@@ -64,20 +63,12 @@ pub(crate) fn detail_label() -> gpui::Div {
     div().w(gpui::rems(9.)).flex_none()
 }
 
-pub(crate) fn button_motion(transitions: gpui::StyleTransitions) -> gpui::StyleTransitions {
-    transitions
-        .bg(crate::motion::hover())
-        .border_color(crate::motion::hover())
-        .text_color(crate::motion::hover())
-}
-
 pub(crate) fn text_field<T>(element: T, focused: bool, window: &Window, cx: &App) -> T
 where
     T: Styled + InteractiveElement + ParentElement + FluentBuilder,
 {
     let hover = field_border(true, cx);
     element
-        .transitions(|transitions| transitions.border_color(crate::motion::hover()))
         .border_1()
         .border_color(field_border(false, cx))
         .cursor_text()
@@ -100,7 +91,6 @@ pub(crate) trait ClickStyle:
         let (ring, inner) = (theme.ring, theme.primary_foreground);
         self.cursor_pointer()
             .opacity(1.)
-            .transitions(|style| style.opacity(crate::motion::hover()))
             .active(|style| {
                 let style = style.opacity(0.9);
                 if selected { style } else { style.bg(active) }
@@ -108,13 +98,9 @@ pub(crate) trait ClickStyle:
             .tab_index(0)
             .focus_visible(move |style| {
                 if selected {
-                    style
-                        .ring(FOCUS_RING)
-                        .ring_color(ring)
-                        .inset_ring(FOCUS_RING)
-                        .inset_ring_color(inner)
+                    style.shadow(vec![focus_ring(ring), focus_ring(inner).inset()])
                 } else {
-                    style.inset_ring(FOCUS_RING).inset_ring_color(ring)
+                    style.shadow(vec![focus_ring(ring).inset()])
                 }
             })
             .when(!selected, |this| this.hover(|style| style.bg(hover)))
@@ -124,12 +110,9 @@ pub(crate) trait ClickStyle:
         let theme = cx.theme();
         let (hover, ring, inner) = (theme.secondary_hover, theme.ring, theme.primary_foreground);
         if selected {
-            self.ring(FOCUS_RING)
-                .ring_color(ring)
-                .inset_ring(FOCUS_RING)
-                .inset_ring_color(inner)
+            self.shadow(vec![focus_ring(ring), focus_ring(inner).inset()])
         } else {
-            self.bg(hover).inset_ring(FOCUS_RING).inset_ring_color(ring)
+            self.bg(hover).shadow(vec![focus_ring(ring).inset()])
         }
     }
 
@@ -157,15 +140,16 @@ impl<T: StatefulInteractiveElement + Styled + FluentBuilder + Sized> ClickStyle 
 fn focus_states<T: ClickStyle>(element: T, cx: &App) -> T {
     let ring = cx.theme().ring;
     element
-        .transitions(|transitions| transitions.opacity(crate::motion::hover()))
         .opacity(1.)
         .cursor_pointer()
         .tab_index(0)
         .rounded_sm()
-        .focus_visible(|style| style.inset_ring(FOCUS_RING).inset_ring_color(ring))
+        .focus_visible(|style| style.shadow(vec![focus_ring(ring).inset()]))
 }
 
-const FOCUS_RING: gpui::Pixels = px(2.);
+fn focus_ring(color: Hsla) -> gpui::BoxShadow {
+    gpui::BoxShadow::new(px(0.), px(0.), color).spread_radius(px(2.))
+}
 
 fn field_border(hovered: bool, cx: &App) -> Hsla {
     if hovered {
@@ -253,14 +237,13 @@ impl RenderOnce for ToggleFrame {
         div()
             .id(self.id)
             .track_focus(&focus)
-            .transitions(|transitions| transitions.bg(crate::motion::hover()))
             .bg(hover.opacity(0.))
             .p_1()
             .m(px(-4.))
             .rounded(theme.radius)
             .when(!self.disabled, |this| this.hover(|style| style.bg(hover)))
             .when(focus_visible, |this| {
-                this.inset_ring(FOCUS_RING).inset_ring_color(ring)
+                this.shadow(vec![focus_ring(ring).inset()])
             })
             .child(self.child)
     }
