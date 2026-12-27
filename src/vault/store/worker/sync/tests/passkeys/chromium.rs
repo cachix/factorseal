@@ -223,12 +223,8 @@ struct Profile {
 
 impl Profile {
     fn new(device: &Device) -> Self {
-        let bridge = std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
+        let executable = std::env::current_exe().unwrap();
+        let bridge = crate::isolation::test_binary_dir(executable.parent().unwrap())
             .join("factorseal-browser");
         let root = device.dir.path().join("vault");
         assert!(
