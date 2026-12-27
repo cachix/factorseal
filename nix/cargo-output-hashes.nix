@@ -9,4 +9,5 @@
   "gpui-tray-0.4.0" = "sha256-ERhDPkzz3jp7HjJ4hKigltAVvZ5gxxI58Bjk3xwG6uQ=";
   "i18n-config-0.4.8" = "sha256-UrKRMN9dKJI21Ij3Tb6eb6hmQoz8SrmeEAOYQWD9LCw=";
   "netwatch-0.20.3" = "sha256-o+ZZIJg0aratXFK6DC9GZS1w4U9jzlpQhPmR181kWMI=";
+  "turso_ast-0.9.0-pre.10" = "sha256-LDWde+YBTCiay13boy6TTYXsrCHqx8ga7dIENFAxYbQ=";
 }

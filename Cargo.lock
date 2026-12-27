@@ -317,6 +317,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "anodized"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "76be0784ccd6185d62569cc96d018d725ea14b549aace4ab9debbfe3556465a6"
+dependencies = [
+ "anodized-logic",
+ "anodized-macros",
+]
+
+[[package]]
+name = "anodized-core"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c262446e9ac1e80911ba63c43912d2318b5f1880e09695b86a803c540dc6ea8"
+dependencies = [
+ "bitflags 2.13.2",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "anodized-logic"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d41949d7fd211327956314e1d2b566b4074528b96b2a229229be4ad3b74cb810"
+dependencies = [
+ "num-bigint",
+]
+
+[[package]]
+name = "anodized-macros"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f2794c23bd8f66b97494e438daa4d5d00a4eff39ae57938e192bc8b19071891"
+dependencies = [
+ "anodized-core",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "anstream"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1073,15 +1116,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bs58"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bf88ba1141d185c399bee5288d850d63b8369520c1eafc32a0430b5b6c287bf4"
-dependencies = [
- "tinyvec",
-]
-
-[[package]]
 name = "bstr"
 version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1227,7 +1261,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eadd868a2ce9ca38de7eeafdcec9c7065ef89b42b32f0839278d55f35c54d1ff"
 dependencies = [
  "heck 0.4.1",
- "indexmap 2.14.0",
+ "indexmap",
  "log",
  "proc-macro2",
  "quote",
@@ -1317,20 +1351,6 @@ dependencies = [
  "cipher 0.5.2",
  "poly1305",
  "zeroize",
-]
-
-[[package]]
-name = "chrono"
-version = "0.4.46"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
-dependencies = [
- "iana-time-zone",
- "js-sys",
- "num-traits",
- "serde",
- "wasm-bindgen",
- "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -1992,7 +2012,7 @@ checksum = "f1ae0b651ea5b0000b19513aef5a03f194d7e3486f2d9258b658da8677fe9036"
 dependencies = [
  "cc",
  "codespan-reporting",
- "indexmap 2.14.0",
+ "indexmap",
  "proc-macro2",
  "quote",
  "scratch",
@@ -2007,7 +2027,7 @@ checksum = "fb05f91d3fb8435d9bab6ac5ce6ac1868be774325fb7fb2a91be39393b21388e"
 dependencies = [
  "clap",
  "codespan-reporting",
- "indexmap 2.14.0",
+ "indexmap",
  "proc-macro2",
  "quote",
  "syn 3.0.3",
@@ -2025,7 +2045,7 @@ version = "1.0.199"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca001d746947c7249ed9d332a10f7a59daedbafeb0ec68c5c18a7db7a93f6ccc"
 dependencies = [
- "indexmap 2.14.0",
+ "indexmap",
  "proc-macro2",
  "quote",
  "syn 3.0.3",
@@ -2189,9 +2209,6 @@ name = "deranged"
 version = "0.5.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7cd812cc2bc1d69d4764bd80df88b4317eaef9e773c75226407d9bc0876b211c"
-dependencies = [
- "serde_core",
-]
 
 [[package]]
 name = "derive_builder"
@@ -3733,7 +3750,7 @@ dependencies = [
  "raw-window-handle",
  "regex",
  "resvg",
- "schemars 1.2.2",
+ "schemars",
  "seahash",
  "serde",
  "serde_json",
@@ -3783,7 +3800,7 @@ dependencies = [
  "regex",
  "ropey",
  "rustc-hash 2.1.3",
- "schemars 1.2.2",
+ "schemars",
  "serde",
  "serde_json",
  "smallvec",
@@ -3829,7 +3846,7 @@ dependencies = [
  "resvg",
  "ropey",
  "rust-i18n",
- "schemars 1.2.2",
+ "schemars",
  "serde",
  "serde_json",
  "serde_repr",
@@ -4251,7 +4268,7 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4c978d41b4790e369ce7b8162a99d4a37eca58e289058caeef73f3d5fe1a2d4c"
 dependencies = [
- "schemars 1.2.2",
+ "schemars",
  "serde",
  "smol_str",
 ]
@@ -4415,7 +4432,7 @@ dependencies = [
  "futures-core",
  "futures-sink",
  "http",
- "indexmap 2.14.0",
+ "indexmap",
  "slab",
  "tokio",
  "tokio-util",
@@ -4489,12 +4506,6 @@ checksum = "47d60b12902ba28e2730cd37e95b8c9223af2808df9e902d4df49588d1470606"
 dependencies = [
  "byteorder",
 ]
-
-[[package]]
-name = "hashbrown"
-version = "0.12.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a9ee70c43aaf417c914396645a0fa852624801b24ebb7ae78fe8272889ac888"
 
 [[package]]
 name = "hashbrown"
@@ -4859,30 +4870,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "iana-time-zone"
-version = "0.1.65"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e31bc9ad994ba00e440a8aa5c9ef0ec67d5cb5e5cb0cc7f8b744a35b389cc470"
-dependencies = [
- "android_system_properties",
- "core-foundation-sys",
- "iana-time-zone-haiku",
- "js-sys",
- "log",
- "wasm-bindgen",
- "windows-core 0.62.2",
-]
-
-[[package]]
-name = "iana-time-zone-haiku"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
-dependencies = [
- "cc",
-]
-
-[[package]]
 name = "icu_collator"
 version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5152,17 +5139,6 @@ name = "imgref"
 version = "1.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e44b0a4eaa4c82f441d50a963f2d5f05a787240aeee097597033e72accfd22f"
-
-[[package]]
-name = "indexmap"
-version = "1.9.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bd070e393353796e801d209ad339e89596eb4c8d430d18ede6a1cced8fafbd99"
-dependencies = [
- "autocfg",
- "hashbrown 0.12.3",
- "serde",
-]
 
 [[package]]
 name = "indexmap"
@@ -6420,7 +6396,7 @@ dependencies = [
  "codespan-reporting",
  "half",
  "hashbrown 0.17.1",
- "indexmap 2.14.0",
+ "indexmap",
  "libm",
  "log",
  "naga-types",
@@ -6440,7 +6416,7 @@ checksum = "2428c828d90a9e4a88a0ad1a1e963136a5ae7e852c3bd9c120d6e0cdafa80cc3"
 dependencies = [
  "bytemuck",
  "hashbrown 0.17.1",
- "indexmap 2.14.0",
+ "indexmap",
  "rustc-hash 1.1.0",
 ]
 
@@ -6982,6 +6958,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "num_threads"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cabcc654086861f9e1bc5115258de62ef92c79b20f4615a1b0cc57c4e82027d4"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -7612,7 +7597,7 @@ dependencies = [
  "bitflags 2.13.2",
  "ciborium",
  "data-encoding",
- "indexmap 2.14.0",
+ "indexmap",
  "passkey-crypto",
  "serde",
  "serde_json",
@@ -7897,7 +7882,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2896bade328c13f7042a297ea5ac5b0951f6cf989dea5f32c2fd98da398195cb"
 dependencies = [
  "base64 0.23.1",
- "indexmap 2.14.0",
+ "indexmap",
  "quick-xml 0.42.0",
  "serde",
  "time",
@@ -9128,24 +9113,12 @@ dependencies = [
 
 [[package]]
 name = "schemars"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4cd191f9397d57d581cddd31014772520aa448f65ef991055d7f61582c65165f"
-dependencies = [
- "dyn-clone",
- "ref-cast",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "schemars"
 version = "1.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "687274d293b6cdc6e73e0fee520bf2049650090d7164f87672d212a3c530cf4a"
 dependencies = [
  "dyn-clone",
- "indexmap 2.14.0",
+ "indexmap",
  "ref-cast",
  "schemars_derive",
  "serde",
@@ -9455,7 +9428,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "foldhash",
- "indexmap 2.14.0",
+ "indexmap",
  "itoa",
  "memchr",
  "serde",
@@ -9507,22 +9480,8 @@ dependencies = [
 [[package]]
 name = "serde_with"
 version = "3.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee78f1fbe43ac4a0e47aadb3dbd357b69eb0d3793e948624cd03dd2750ab1c0a"
 dependencies = [
- "base64 0.22.1",
- "bs58",
- "chrono",
- "hex",
- "indexmap 1.9.3",
- "indexmap 2.14.0",
- "jiff 0.2.35",
- "schemars 0.9.0",
- "schemars 1.2.2",
- "serde_core",
- "serde_json",
  "serde_with_macros",
- "time",
 ]
 
 [[package]]
@@ -10340,7 +10299,9 @@ checksum = "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
 dependencies = [
  "deranged",
  "js-sys",
+ "libc",
  "num-conv",
+ "num_threads",
  "powerfmt",
  "serde_core",
  "time-core",
@@ -10549,7 +10510,7 @@ version = "1.1.6+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "920602543f0911ab71da12c50d59701da54c196d1a2bf5cb4b75667f137a406a"
 dependencies = [
- "indexmap 2.14.0",
+ "indexmap",
  "serde_core",
  "serde_spanned 1.1.1",
  "toml_datetime 1.1.1+spec-1.1.0",
@@ -10582,7 +10543,7 @@ version = "0.22.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41fe8c660ae4257887cf66394862d21dbca4a6ddd26f04a3560410406a2f819a"
 dependencies = [
- "indexmap 2.14.0",
+ "indexmap",
  "serde",
  "serde_spanned 0.6.9",
  "toml_datetime 0.6.11",
@@ -10596,7 +10557,7 @@ version = "0.25.13+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6975367e4d2ef766d86af01ffad14b622fecc8d4357a998fbc4deb6e9bacaf9b"
 dependencies = [
- "indexmap 2.14.0",
+ "indexmap",
  "toml_datetime 1.1.1+spec-1.1.0",
  "toml_parser",
  "winnow 1.0.4",
@@ -10773,9 +10734,9 @@ dependencies = [
 
 [[package]]
 name = "turso"
-version = "0.9.0-pre.8"
+version = "0.9.0-pre.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00f51d2f9277db9e4958e07cb03c9acc99ec13cca038072d9fd80cac7e8b5a67"
+checksum = "b2264ef4c80a0001e580fca4abfff7f6aaf15d8aad4a061e46b0d2c596ddf692"
 dependencies = [
  "thiserror 2.0.20",
  "tracing",
@@ -10786,9 +10747,8 @@ dependencies = [
 
 [[package]]
 name = "turso_ast"
-version = "0.9.0-pre.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0790585d66cdc10a7d925cb019945472ebdfb9861c3200b9573d402d3d6b5d40"
+version = "0.9.0-pre.10"
+source = "git+https://github.com/domenkozar/turso?rev=7891bd41e06a26971e6e61127c538ef1f86e0556#7891bd41e06a26971e6e61127c538ef1f86e0556"
 dependencies = [
  "bitflags 2.13.2",
  "miette",
@@ -10800,14 +10760,14 @@ dependencies = [
 
 [[package]]
 name = "turso_core"
-version = "0.9.0-pre.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "64d3213b1f64d9ab6ef771f47728b9491a37759f0c7fa330776f2951c0a4ecbb"
+version = "0.9.0-pre.10"
+source = "git+https://github.com/domenkozar/turso?rev=7891bd41e06a26971e6e61127c538ef1f86e0556#7891bd41e06a26971e6e61127c538ef1f86e0556"
 dependencies = [
  "aegis",
  "aes 0.8.4",
  "aes-gcm 0.10.3",
  "allocator-api2 0.4.0",
+ "anodized",
  "antithesis_sdk",
  "arc-swap",
  "aristo",
@@ -10817,7 +10777,6 @@ dependencies = [
  "bytemuck",
  "cfg_aliases",
  "cfg_block",
- "chrono",
  "crc32c",
  "crossbeam-epoch",
  "crossbeam-utils",
@@ -10835,6 +10794,7 @@ dependencies = [
  "libloading",
  "libm",
  "loom",
+ "memchr",
  "miette",
  "num-traits",
  "pack1",
@@ -10857,6 +10817,7 @@ dependencies = [
  "strum_macros 0.26.4",
  "tempfile",
  "thiserror 2.0.20",
+ "time",
  "tracing",
  "tracing-subscriber",
  "turso_ast",
@@ -10870,20 +10831,18 @@ dependencies = [
 
 [[package]]
 name = "turso_ext"
-version = "0.9.0-pre.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7520d4783ce386921dc38fc50401c1375752c9e03fe61ea092acd7fae841aea5"
+version = "0.9.0-pre.10"
+source = "git+https://github.com/domenkozar/turso?rev=7891bd41e06a26971e6e61127c538ef1f86e0556#7891bd41e06a26971e6e61127c538ef1f86e0556"
 dependencies = [
- "chrono",
  "getrandom 0.4.3",
+ "time",
  "turso_macros",
 ]
 
 [[package]]
 name = "turso_macros"
-version = "0.9.0-pre.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d341019533aa255dc6d0530b175d04a73359679ce2a931d52f3d1ead4014412"
+version = "0.9.0-pre.10"
+source = "git+https://github.com/domenkozar/turso?rev=7891bd41e06a26971e6e61127c538ef1f86e0556#7891bd41e06a26971e6e61127c538ef1f86e0556"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -10892,9 +10851,9 @@ dependencies = [
 
 [[package]]
 name = "turso_parser"
-version = "0.9.0-pre.8"
+version = "0.9.0-pre.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "abdd9b31a7b7fe85f10ca6d9af3d8ceaf4f7b96be77840f20256f65185fb6d6d"
+checksum = "6f481617a88dabb3427fd17da41e0047bc5a458d6c83a4797936dfd2ab11a926"
 dependencies = [
  "memchr",
  "turso_ast",
@@ -10903,9 +10862,9 @@ dependencies = [
 
 [[package]]
 name = "turso_sdk_kit"
-version = "0.9.0-pre.8"
+version = "0.9.0-pre.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7848c0652c18a652e3fc07546bcb38ddbdf329714f3383122eb35013abb0cd9"
+checksum = "5ec60bf602354e514ba6f7e1afe84ebd36ff07c05d5c14e7455be28924b3d6af"
 dependencies = [
  "bindgen",
  "env_logger",
@@ -10922,9 +10881,9 @@ dependencies = [
 
 [[package]]
 name = "turso_sdk_kit_macros"
-version = "0.9.0-pre.8"
+version = "0.9.0-pre.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7093295c72d584f956adbcbf5ed2fa951bd8b65a78539102501109488756e1a"
+checksum = "259c06f5b55e4a83710de58443b0adfb64063b39d01c14201b5afb61a02e2ae0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -10933,9 +10892,9 @@ dependencies = [
 
 [[package]]
 name = "turso_sqlite"
-version = "0.9.0-pre.8"
+version = "0.9.0-pre.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "17f7478fff6e0a76ed4608a17950248154863230a06cf38db0f83d2f557be9e6"
+checksum = "2054cd03669454d85b0ae35e8c643270605ec4298ead22c469ac73559a113aa3"
 dependencies = [
  "turso_core",
  "turso_parser",
@@ -11558,7 +11517,7 @@ dependencies = [
  "cfg_aliases",
  "document-features",
  "hashbrown 0.17.1",
- "indexmap 2.14.0",
+ "indexmap",
  "log",
  "naga",
  "naga-types",
@@ -12851,7 +12810,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "getrandom 0.4.3",
- "indexmap 2.14.0",
+ "indexmap",
  "libc",
  "memchr",
  "nix",

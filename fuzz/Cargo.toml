@@ -18,6 +18,13 @@ factorseal = { path = "..", default-features = false, features = ["fuzzing"] }
 members = ["."]
 
 [patch.crates-io]
+# Keep the published Rust bindings and SQL frontend. The engine and extensions
+# use time in place of Chrono. Share their AST and macros with the SQL parser.
+turso_core = { git = "https://github.com/domenkozar/turso", rev = "7891bd41e06a26971e6e61127c538ef1f86e0556" }
+turso_ext = { git = "https://github.com/domenkozar/turso", rev = "7891bd41e06a26971e6e61127c538ef1f86e0556" }
+turso_ast = { git = "https://github.com/domenkozar/turso", rev = "7891bd41e06a26971e6e61127c538ef1f86e0556" }
+turso_macros = { git = "https://github.com/domenkozar/turso", rev = "7891bd41e06a26971e6e61127c538ef1f86e0556" }
+
 # The published i18n-config 0.4.8 still depends on unmaintained basic-toml.
 i18n-config = { git = "https://github.com/kellpossible/cargo-i18n.git", rev = "10e345470d97c9cffb3bc611182f595ad93251bf" }
 
