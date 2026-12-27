@@ -3697,7 +3697,7 @@ dependencies = [
 [[package]]
 name = "turso_ast"
 version = "0.9.0-pre.10"
-source = "git+https://github.com/domenkozar/turso?rev=7891bd41e06a26971e6e61127c538ef1f86e0556#7891bd41e06a26971e6e61127c538ef1f86e0556"
+source = "git+https://github.com/domenkozar/turso?rev=7a4d3655ab2cafbfe3d60cde78417e1c624bebc9#7a4d3655ab2cafbfe3d60cde78417e1c624bebc9"
 dependencies = [
  "bitflags",
  "miette",
@@ -3710,7 +3710,7 @@ dependencies = [
 [[package]]
 name = "turso_core"
 version = "0.9.0-pre.10"
-source = "git+https://github.com/domenkozar/turso?rev=7891bd41e06a26971e6e61127c538ef1f86e0556#7891bd41e06a26971e6e61127c538ef1f86e0556"
+source = "git+https://github.com/domenkozar/turso?rev=7a4d3655ab2cafbfe3d60cde78417e1c624bebc9#7a4d3655ab2cafbfe3d60cde78417e1c624bebc9"
 dependencies = [
  "aegis",
  "aes 0.8.4",
@@ -3781,7 +3781,7 @@ dependencies = [
 [[package]]
 name = "turso_ext"
 version = "0.9.0-pre.10"
-source = "git+https://github.com/domenkozar/turso?rev=7891bd41e06a26971e6e61127c538ef1f86e0556#7891bd41e06a26971e6e61127c538ef1f86e0556"
+source = "git+https://github.com/domenkozar/turso?rev=7a4d3655ab2cafbfe3d60cde78417e1c624bebc9#7a4d3655ab2cafbfe3d60cde78417e1c624bebc9"
 dependencies = [
  "getrandom 0.4.3",
  "time",
@@ -3791,7 +3791,7 @@ dependencies = [
 [[package]]
 name = "turso_macros"
 version = "0.9.0-pre.10"
-source = "git+https://github.com/domenkozar/turso?rev=7891bd41e06a26971e6e61127c538ef1f86e0556#7891bd41e06a26971e6e61127c538ef1f86e0556"
+source = "git+https://github.com/domenkozar/turso?rev=7a4d3655ab2cafbfe3d60cde78417e1c624bebc9#7a4d3655ab2cafbfe3d60cde78417e1c624bebc9"
 dependencies = [
  "proc-macro2",
  "quote",

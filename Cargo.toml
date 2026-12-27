@@ -312,10 +312,10 @@ opt-level = 3
 [patch.crates-io]
 # Keep the published Rust bindings and SQL frontend. The engine and extensions
 # use time in place of Chrono. Share their AST and macros with the SQL parser.
-turso_core = { git = "https://github.com/domenkozar/turso", rev = "7891bd41e06a26971e6e61127c538ef1f86e0556" }
-turso_ext = { git = "https://github.com/domenkozar/turso", rev = "7891bd41e06a26971e6e61127c538ef1f86e0556" }
-turso_ast = { git = "https://github.com/domenkozar/turso", rev = "7891bd41e06a26971e6e61127c538ef1f86e0556" }
-turso_macros = { git = "https://github.com/domenkozar/turso", rev = "7891bd41e06a26971e6e61127c538ef1f86e0556" }
+turso_core = { git = "https://github.com/domenkozar/turso", rev = "7a4d3655ab2cafbfe3d60cde78417e1c624bebc9" }
+turso_ext = { git = "https://github.com/domenkozar/turso", rev = "7a4d3655ab2cafbfe3d60cde78417e1c624bebc9" }
+turso_ast = { git = "https://github.com/domenkozar/turso", rev = "7a4d3655ab2cafbfe3d60cde78417e1c624bebc9" }
+turso_macros = { git = "https://github.com/domenkozar/turso", rev = "7a4d3655ab2cafbfe3d60cde78417e1c624bebc9" }
 
 # Backport Skrifa for SVG fallback and color fonts (zed-industries/gpui#451)
 # and ashpd 0.14 for Linux portals (#336) until the next GPUI release.
