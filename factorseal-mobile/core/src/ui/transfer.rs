@@ -82,11 +82,19 @@ enum Pick {
     Import(Option<TransferKey>),
 }
 
+// Where Back leads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Origin {
+    Settings,
+    Vault,
+}
+
 pub(super) struct Transfer {
     pub(super) reveal: Option<(&'static str, Instant)>,
     pub(super) validation: Option<&'static str>,
     format: Format,
     import: bool,
+    origin: Origin,
     use_key: bool,
     key: Option<SelectedKey>,
     plaintext: bool,
@@ -97,8 +105,12 @@ pub(super) struct Transfer {
 }
 
 impl Transfer {
+    pub(super) fn is_backup(&self) -> bool {
+        self.format == Format::FactorSeal
+    }
+
     pub(super) fn title(&self) -> &'static str {
-        match (self.format == Format::FactorSeal, self.review.is_some()) {
+        match (self.is_backup(), self.review.is_some()) {
             (true, true) => "Review restore",
             (false, true) => "Review import",
             (true, false) => "Vault backup",
@@ -128,8 +140,17 @@ impl Transfer {
         hidden
     }
 
-    pub(super) fn returns_to_settings(&self) -> bool {
-        self.review.is_none()
+    // A review asks before it is left, so it has no page to preview behind it.
+    pub(super) fn returns_to(&self) -> Option<Origin> {
+        self.review.is_none().then_some(self.origin)
+    }
+
+    // Start over with another choice, but keep the way back.
+    fn restart(&mut self, next: Self) {
+        *self = Self {
+            origin: self.origin,
+            ..next
+        };
     }
 
     pub(super) fn new(backup: bool) -> Self {
@@ -142,6 +163,7 @@ impl Transfer {
                 Format::CxfAge
             },
             import: false,
+            origin: Origin::Settings,
             use_key: false,
             key: None,
             plaintext: false,
@@ -313,7 +335,7 @@ fn change_label(change: &ImportChange) -> &str {
     }
 }
 
-fn retained_label(value: UnusableData) -> &'static str {
+pub(super) fn retained_label(value: UnusableData) -> &'static str {
     match value {
         UnusableData::Passkeys => "passkeys",
         UnusableData::PasswordHistory => "password history",
@@ -353,11 +375,24 @@ impl Mobile {
             } else {
                 self.cancel_review(cx);
             }
+        } else if page.origin == Origin::Vault {
+            self.home(cx);
         } else {
             self.clear_page_inputs();
             self.page = Page::More;
             cx.notify();
         }
+    }
+
+    pub(super) fn import_from_app(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.blur(cx);
+        self.menu = None;
+        self.clear_page_inputs();
+        let mut page = Transfer::new(false);
+        page.import = true;
+        page.origin = Origin::Vault;
+        self.page = Page::Transfer(Box::new(page));
+        cx.notify();
     }
 
     pub(super) fn cancel_review(&mut self, cx: &mut Context<Self>) {
@@ -705,7 +740,7 @@ impl Mobile {
                             let mut next = Transfer::new(false);
                             next.format = value;
                             next.import = current.import;
-                            **current = next;
+                            current.restart(next);
                             window.blur(cx);
                             this.clear_page_inputs();
                         }
@@ -762,7 +797,9 @@ impl Mobile {
                 let mut next = Transfer::new(backup);
                 next.import = index == 1;
                 next.format = direction_format(format, next.import);
-                this.page = Page::Transfer(Box::new(next));
+                if let Page::Transfer(current) = &mut this.page {
+                    current.restart(next);
+                }
                 window.blur(cx);
                 this.clear_page_inputs();
             },
@@ -1346,6 +1383,18 @@ mod tests {
         ));
         assert!(backup.hide_expired());
         assert!(backup.reveal.is_none());
+    }
+
+    #[test]
+    fn changing_the_format_keeps_the_way_back() {
+        use super::Origin;
+        let mut page = Transfer::new(false);
+        assert_eq!(page.returns_to(), Some(Origin::Settings));
+        page.origin = Origin::Vault;
+        page.restart(Transfer::new(false));
+        assert_eq!(page.returns_to(), Some(Origin::Vault));
+        page.review = Some(Review::new(1, vec![]));
+        assert_eq!(page.returns_to(), None);
     }
 
     #[test]

@@ -197,6 +197,58 @@ fn matches(login: &Login, query: &str) -> bool {
         .all(|term| fields.iter().any(|field| field.contains(term)))
 }
 
+#[cfg(target_os = "android")]
+pub(super) const CHROME: &str =
+    "In Chrome, also choose Autofill using another service under Settings, Autofill services.";
+
+#[cfg(target_os = "android")]
+impl Mobile {
+    pub(super) fn autofill_offer(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if !self.preferences.offer_autofill || !native::autofill_offered() {
+            return None;
+        }
+        let dismiss = self.button(
+            "dismiss-autofill",
+            "Not now",
+            |this, _, cx| {
+                this.preferences.offer_autofill = false;
+                this.save_settings();
+                cx.notify();
+            },
+            cx,
+        );
+        let enable = self.primary(
+            "offer-autofill",
+            "Set up",
+            |_, _, _| native::enable_autofill(),
+            cx,
+        );
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_4()
+                .rounded_xl()
+                .bg(self.colors.panel)
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Fill passwords with FactorSeal"),
+                )
+                .child(self.caption(CHROME))
+                .child(
+                    div()
+                        .flex()
+                        .gap_3()
+                        .pt_1()
+                        .child(dismiss.flex_1())
+                        .child(enable.flex_1()),
+                ),
+        )
+    }
+}
+
 impl Mobile {
     pub(super) fn start_autofill(&mut self, cx: &mut Context<Self>) {
         let Some(form) = self.autofill.as_ref() else {

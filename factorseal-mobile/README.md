@@ -14,15 +14,18 @@ the prompt to use another available method.
 Tap **+** to add an item. Hold a vault row or tap its three dots for quick
 actions. **Add field** offers unused fields for that item and nine custom
 types. Tap a custom field’s type to change it. Tap **Save** to keep the edit.
+**Undo** takes back a saved edit or a deletion for 10 seconds.
 Websites and custom URLs on logins are both used for autofill.
 
 **Settings** includes security, appearance, password generation, activity,
 transfer and backup. Under **Appearance**, choose System, Light or Dark and
 turn on **Reduce motion** to skip the unlock animation.
 
-To pair a device, open **Devices** and scan the pairing code from Desktop.
+To pair a device, open **Devices** and scan the pairing code from Desktop, or
+paste it.
 
-On Android, choose **Settings** and **Autofill settings** to enable FactorSeal.
+On Android, choose **Settings** and **Set up autofill** to enable FactorSeal.
+Chrome also needs **Autofill using another service** in its own settings.
 Review the destination before sharing a login. **Fill once** leaves it
 unlinked. **Fill and link** remembers that specific app or HTTPS origin.
 

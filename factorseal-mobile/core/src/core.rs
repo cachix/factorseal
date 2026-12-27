@@ -74,7 +74,7 @@ pub(crate) struct Core {
     caller: CallerIdentity,
     session: Arc<RwLock<Option<Arc<VaultService>>>>,
     sync: Devices,
-    restore: Mutex<Option<PersonalSecret>>,
+    restore: Mutex<Option<Previous>>,
     import: Mutex<Option<(u64, ReviewedImport)>>,
     import_generation: AtomicU64,
     codes: Mutex<Option<CodeCache>>,
@@ -949,12 +949,25 @@ impl Core {
             }
             None => None,
         };
+        let previous = current.as_ref().map(PersonalSecret::encode).transpose();
         let item = items::apply(draft, current)?;
         let version = self.write(&item, expected.as_ref())?;
+        // An edit that is already saved must not fail because it has no undo.
+        let previous = previous.ok().flatten().and_then(|encoded| {
+            Some(Previous {
+                item: PersonalSecret::decode_current(&encoded).ok()?,
+                replaced_by: Some(parse_version(&version).ok()?),
+            })
+        });
+        self.keep_previous(previous);
         Ok(Response::Saved {
             id: item.id.clone(),
             version,
         })
+    }
+
+    fn keep_previous(&self, previous: Option<Previous>) {
+        *self.restore.lock().unwrap_or_else(PoisonError::into_inner) = previous;
     }
 
     fn delete(&self, id: &str, version: &str) -> Outcome<Response> {
@@ -973,18 +986,21 @@ impl Core {
                 address: WireSecretAddress::new(id, None),
             },
         )?;
-        *self.restore.lock().unwrap_or_else(PoisonError::into_inner) = restorable(item);
+        self.keep_previous(restorable(item).map(|item| Previous {
+            item,
+            replaced_by: None,
+        }));
         Ok(Response::Deleted)
     }
 
     fn restore(&self) -> Outcome<Response> {
-        let item = self
+        let Previous { item, replaced_by } = self
             .restore
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()
             .ok_or_else(|| Failure::new(ErrorCode::NothingToRestore, "nothing to restore"))?;
-        let version = self.write(&item, None)?;
+        let version = self.write(&item, replaced_by.as_ref())?;
         Ok(Response::Saved {
             id: item.id.clone(),
             version,
@@ -1004,6 +1020,13 @@ fn parse_version(version: &str) -> Outcome<[u8; 32]> {
     hex::decode_to_slice(version, &mut bytes)
         .map_err(|_| Failure::new(ErrorCode::Invalid, "the item version is malformed"))?;
     Ok(bytes)
+}
+
+// What the last edit or deletion replaced. It goes back only while the vault
+// still holds that edit, so an undo never overwrites a newer change.
+struct Previous {
+    item: PersonalSecret,
+    replaced_by: Option<[u8; 32]>,
 }
 
 // A deleted login cannot get its passkeys back, so it is not offered again.

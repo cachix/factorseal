@@ -172,4 +172,6 @@ var resources = URLResourceValues()
 resources.isExcludedFromBackup = true
 try directory.setResourceValues(resources)
 Host.shared.observe()
-directory.path.withCString { factorseal_gpui_run($0, callbacks) }
+directory.path.withCString { path in
+    UIDevice.current.name.withCString { name in factorseal_gpui_run(path, name, callbacks) }
+}

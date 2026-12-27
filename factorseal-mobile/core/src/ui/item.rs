@@ -1,5 +1,6 @@
 //! Keep read-only views redacted. Editing is an explicit, versioned request.
 use super::*;
+use factorseal::transfer::UnusableData;
 mod picker;
 mod review;
 use factorseal::personal::{generator::Strength, totp};
@@ -44,6 +45,8 @@ pub(super) struct ItemPage {
     // Only editors opened from a detail page have a detail page to go back to.
     detail_scroll: Option<ScrollHandle>,
     pub(super) activity: Option<(activity::Log, ScrollHandle)>,
+    recent: Option<activity::Log>,
+    all_recent: bool,
 
     pub(super) editing: bool,
     confirm: Option<Confirmation>,
@@ -67,6 +70,16 @@ pub(super) struct ItemPage {
     template_ids: HashMap<Row, String>,
     pub(super) focus: Option<String>,
     pub(super) validation: Option<(String, String)>,
+}
+
+fn kept_from_import(item: &Item) -> Option<String> {
+    let kept: Vec<_> = item
+        .retained
+        .iter()
+        .filter(|data| **data != UnusableData::Passkeys || item.passkeys.is_empty())
+        .map(|data| super::transfer::retained_label(*data))
+        .collect();
+    (!kept.is_empty()).then(|| format!("Kept from import: {}.", kept.join(", ")))
 }
 
 fn text(field: &Field) -> Zeroizing<String> {
@@ -331,6 +344,8 @@ impl ItemPage {
             .collect();
         Self {
             hidden,
+            recent: None,
+            all_recent: false,
             added: HashSet::new(),
             changing: None,
             make_visible: None,
@@ -612,6 +627,23 @@ impl ItemPage {
     }
 }
 
+type SetupKey = (Zeroizing<String>, Option<String>, Option<String>);
+
+// Sites offer a setup link, or only the key inside it.
+fn setup_key(text: &str) -> Option<SetupKey> {
+    let text = text.trim();
+    match crate::qr::classify(text) {
+        Scan::OneTimePassword {
+            value,
+            issuer,
+            account,
+        } => Some((value.0, issuer, account)),
+        _ => totp::stored(text)
+            .filter(|key| !key.is_empty())
+            .map(|key| (key, None, None)),
+    }
+}
+
 // The code names its own account, so treat it as untrusted text.
 fn scan_name(name: Option<&str>) -> String {
     name.map(activity::visible_text)
@@ -639,6 +671,7 @@ impl Mobile {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.undo.take_if(|(undo, _)| *undo == Undo::Edit);
         let mut next = ItemPage::new(item, editing);
         let mut scroll = None;
         match std::mem::replace(&mut self.page, Page::Starting) {
@@ -849,9 +882,18 @@ impl Mobile {
 
     fn write_draft(&mut self, request: Request, cx: &mut Context<Self>) {
         self.edited.clear();
-        self.request(request, cx, |this, response, _, cx| {
-            if let Response::Saved { id, .. } = response {
-                this.finish_save(id, cx);
+        let before = match &request {
+            Request::Save { version, .. } => version.clone(),
+            _ => None,
+        };
+        self.request(request, cx, move |this, response, _, cx| {
+            if let Response::Saved { id, version } = response {
+                let changed = before.as_ref().is_some_and(|before| *before != version);
+                this.undo = None;
+                if before.is_none() || changed {
+                    this.note_write(&id);
+                }
+                this.finish_save(id, changed, cx);
             }
         });
         // Most saves finish before a progress label could be read.
@@ -911,9 +953,9 @@ impl Mobile {
                 this.return_to_list(cx);
                 if restorable {
                     this.notice = None;
-                    this.undo_delete = Some(Instant::now());
+                    this.undo = Some((Undo::Delete, Instant::now()));
                 } else {
-                    this.undo_delete = None;
+                    this.undo = None;
                     this.message("Login deleted");
                 }
             },
@@ -960,6 +1002,27 @@ impl Mobile {
         cx.notify();
     }
 
+    fn empty_input(&self, key: &str, cx: &App) -> bool {
+        self.inputs
+            .get(key)
+            .is_none_or(|input| input.read(cx).value().is_empty())
+    }
+
+    fn paste_setup_key(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) {
+        let pasted = Zeroizing::new(native::paste(cx).unwrap_or_default());
+        let Some((value, issuer, account)) = setup_key(&pasted) else {
+            self.message("Copy a setup key or setup link first.");
+            return;
+        };
+        window.blur(cx);
+        if let Page::Item(page) = &mut self.page {
+            page.scan = Some(row);
+        }
+        self.item_scan(value, issuer, account, window, cx);
+        // Whoever holds the setup key can make codes. Do not leave it behind.
+        native::forget_paste(cx);
+    }
+
     pub(super) fn tick_item(&mut self, cx: &mut Context<Self>) {
         let Page::Item(page) = &mut self.page else {
             return;
@@ -971,8 +1034,42 @@ impl Mobile {
         {
             cx.notify();
         }
-        if page.editing || !rows(&page.item).any(|(_, _, f)| f.filled && f.kind == FieldType::Totp)
-        {
+        if page.editing {
+            return;
+        }
+        self.refresh_codes(cx);
+        self.load_recent(cx);
+    }
+
+    fn load_recent(&mut self, cx: &mut Context<Self>) {
+        if self.busy || self.poll.is_some() {
+            return;
+        }
+        let Page::Item(page) = &mut self.page else {
+            return;
+        };
+        if page.recent.is_some() {
+            return;
+        }
+        // Read it once for each visit, even if that fails.
+        page.recent = Some(activity::Log::from(vec![]));
+        let id = page.item.id.clone();
+        self.poll(Request::Activity, cx, move |this, response, _| {
+            if let (Page::Item(page), Response::Activity { mut entries }) =
+                (&mut this.page, response)
+                && page.item.id == id
+            {
+                entries.retain(|entry| entry.item.as_ref() == Some(&id));
+                page.recent = Some(entries.into());
+            }
+        });
+    }
+
+    fn refresh_codes(&mut self, cx: &mut Context<Self>) {
+        let Page::Item(page) = &mut self.page else {
+            return;
+        };
+        if !rows(&page.item).any(|(_, _, f)| f.filled && f.kind == FieldType::Totp) {
             return;
         }
         if matches!(page.code_state, CodeState::Stale) {
@@ -1140,12 +1237,24 @@ impl Mobile {
         if self.inputs.get(&row.key("value")) != Some(source) {
             return;
         }
-        let input = source.downgrade();
-        let epoch = self.epoch;
         page.rating = None;
-        // Dropping a previous task cancels its pending result. Leaving the
-        // editor and sealing drop both the job and the non-secret score.
-        page.rating_job = Some(cx.spawn(async move |view, cx| {
+        // Leaving the editor and sealing drop both the job and the score.
+        page.rating_job = Some(Self::rate(source, cx, move |this, strength| {
+            if let Page::Item(page) = &mut this.page {
+                page.rating = Some((row, strength));
+            }
+        }));
+    }
+
+    // Dropping the task cancels its pending result.
+    pub(super) fn rate(
+        source: &Entity<SecretInputState>,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Self, Strength) + 'static,
+    ) -> gpui::Task<()> {
+        let input = source.downgrade();
+        let epoch = EPOCH.load(Ordering::Acquire);
+        cx.spawn(async move |view, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(350))
                 .await;
@@ -1163,14 +1272,12 @@ impl Mobile {
                 .spawn(async move { Strength::of(&password) })
                 .await;
             let _ = view.update(cx, |this, cx| {
-                if this.epoch == epoch
-                    && let Page::Item(page) = &mut this.page
-                {
-                    page.rating = Some((row, strength));
+                if this.epoch == epoch {
+                    done(this, strength);
                     cx.notify();
                 }
             });
-        }));
+        })
     }
 
     fn password_rating(&self, row: Row) -> Option<Div> {
@@ -1180,17 +1287,19 @@ impl Mobile {
         let (_, strength) = page
             .rating
             .filter(|(target, _)| *target == row && !page.removed.contains(&row))?;
-        Some(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if strength == Strength::Weak {
-                    self.colors.red
-                } else {
-                    self.colors.muted
-                })
-                .child(super::generator::strength_label(strength)),
-        )
+        Some(self.strength_text(strength))
+    }
+
+    pub(super) fn strength_text(&self, strength: Strength) -> Div {
+        div()
+            .text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if strength == Strength::Weak {
+                self.colors.red
+            } else {
+                self.colors.muted
+            })
+            .child(super::generator::strength_label(strength))
     }
 
     pub(super) fn use_generated(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1227,9 +1336,15 @@ impl Mobile {
         };
         self.request(request, cx, |this, response, _, cx| {
             if let Response::Saved { id, .. } = response {
+                this.note_write(&id);
                 this.open_item(id, cx);
             }
         });
+    }
+
+    pub(super) fn note_write(&mut self, id: &str) {
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+        self.written = now.ok().map(|now| (id.to_owned(), now.as_secs()));
     }
 
     fn toggle_number(&mut self, row: Row, cx: &mut Context<Self>) {
@@ -1708,6 +1823,44 @@ impl Mobile {
             .child(actions)
     }
 
+    fn value_button(
+        &self,
+        row: Row,
+        field: &Field,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        // An empty setup key has nothing to show. Offer to paste one instead.
+        if field.kind == FieldType::Totp && self.empty_input(&row.key("value"), cx) {
+            return Some(self.icon_button(
+                row.key("paste"),
+                "Paste setup key",
+                controls::PASTE,
+                move |this, window, cx| this.paste_setup_key(row, window, cx),
+                cx,
+            ));
+        }
+        let hidden = !matches!(&self.page, Page::Item(page) if page.revealed(row).is_some());
+        field.concealed.then(|| {
+            self.icon_button(
+                row.key("show"),
+                format!("{} {name}", if hidden { "Show" } else { "Hide" }),
+                if hidden {
+                    controls::EYE
+                } else {
+                    controls::HIDE
+                },
+                move |this, _, cx| {
+                    if let Page::Item(page) = &mut this.page {
+                        page.toggle_reveal(row);
+                    }
+                    cx.notify();
+                },
+                cx,
+            )
+        })
+    }
+
     fn edit_actions(
         &self,
         page: &ItemPage,
@@ -1718,8 +1871,6 @@ impl Mobile {
         cx: &mut Context<Self>,
     ) -> Div {
         let removed = page.removed.contains(&row);
-        let hidden = field.concealed && page.revealed(row).is_none();
-
         let name = if custom(section, field) {
             type_name(&field.kind)
         } else {
@@ -1766,23 +1917,8 @@ impl Mobile {
         if !removed && let Some(tool) = self.field_tool(row, section, field, compact, cx) {
             actions = actions.child(tool);
         }
-        if field.concealed && !removed {
-            actions = actions.child(self.icon_button(
-                row.key("show"),
-                format!("{} {name}", if hidden { "Show" } else { "Hide" }),
-                if hidden {
-                    controls::EYE
-                } else {
-                    controls::HIDE
-                },
-                move |this, _, cx| {
-                    if let Page::Item(page) = &mut this.page {
-                        page.toggle_reveal(row);
-                    }
-                    cx.notify();
-                },
-                cx,
-            ));
+        if !removed {
+            actions = actions.children(self.value_button(row, field, name, cx));
         }
         actions = actions.child(self.icon_button(
             row.key("remove"),
@@ -2071,12 +2207,62 @@ impl Mobile {
         if !editing && !item.passkeys.is_empty() {
             screen = screen.child(self.saved_passkeys(&item));
         }
-        if !item.retained.is_empty() {
-            screen = screen.child(div().text_sm().text_color(self.colors.muted).child(
-                "This item includes additional imported data. FactorSeal keeps it when you save.",
-            ));
+        if let Some(kept) = kept_from_import(&item) {
+            screen = screen.child(self.caption(kept).px_1());
         }
-        screen.child(self.add_field_button(editing, cx).self_start())
+        screen = screen.child(self.add_field_button(editing, cx).self_start());
+        if let Page::Item(page) = &self.page
+            && !editing
+        {
+            screen = screen.children(self.recent_access(page, cx)).children(
+                self.modified(&item.id)
+                    .map(|label| self.caption(label).px_1()),
+            );
+        }
+        screen
+    }
+
+    fn recent_access(&self, page: &ItemPage, cx: &mut Context<Self>) -> Option<Div> {
+        const FEW: usize = 5;
+        let log = page.recent.as_ref().filter(|log| !log.is_empty())?;
+        let shown = if page.all_recent { usize::MAX } else { FEW };
+        let list = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .px_1()
+            .child(
+                div()
+                    .pt_2()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Recent access"),
+            )
+            .children(self.recent_rows(log, shown));
+        Some(list.when(log.len() > shown, |list| {
+            list.child(
+                self.button(
+                    "all-recent-access",
+                    "Show all",
+                    |this, _, _| {
+                        if let Page::Item(page) = &mut this.page {
+                            page.all_recent = true;
+                        }
+                    },
+                    cx,
+                )
+                .self_start(),
+            )
+        }))
+    }
+
+    // The list is only read again on the way back to it, so a change made here
+    // is newer than what it says.
+    fn modified(&self, id: &str) -> Option<String> {
+        let at = match &self.written {
+            Some((written, at)) if written == id => *at,
+            _ => self.items.iter().find(|item| item.id == id)?.updated_at?,
+        };
+        activity::modified_label(at)
     }
 
     fn saved_passkeys(&self, item: &Item) -> Div {
@@ -2413,6 +2599,43 @@ mod tests {
 
         let saved = ItemPage::new(crate::items::draft(&login, Some(&[1; 32])), true);
         assert_eq!(saved.scan_names(Some("GitHub"), Some("ada")), none);
+    }
+
+    #[test]
+    fn data_kept_from_an_import_is_named_once() {
+        use factorseal::transfer::UnusableData;
+        let note = templates::new_item(PersonalSecretKind::SecureNote);
+        let mut item = crate::items::draft(&note, None);
+        assert_eq!(super::kept_from_import(&item), None);
+        item.retained = vec![UnusableData::Passkeys, UnusableData::PasswordHistory];
+        assert_eq!(
+            super::kept_from_import(&item).unwrap(),
+            "Kept from import: passkeys, password history."
+        );
+        // Usable passkeys already have a list of their own.
+        item.passkeys = vec![crate::api::Passkey {
+            site: "example.invalid".into(),
+            account: None,
+        }];
+        assert_eq!(
+            super::kept_from_import(&item).unwrap(),
+            "Kept from import: password history."
+        );
+    }
+
+    #[test]
+    fn a_pasted_setup_key_can_be_a_link_or_a_plain_key() {
+        const KEY: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+        let link = format!(" otpauth://totp/GitHub:ada?secret={KEY}&issuer=GitHub\n");
+        let (_, issuer, account) = super::setup_key(&link).unwrap();
+        assert_eq!(issuer.as_deref(), Some("GitHub"));
+        assert_eq!(account.as_deref(), Some("ada"));
+        let (value, issuer, _) = super::setup_key(&format!(" {KEY} ")).unwrap();
+        assert_eq!(value.as_str(), KEY);
+        assert_eq!(issuer, None);
+        for other in ["", "https://example.com", "factorseal-sync:abc"] {
+            assert!(super::setup_key(other).is_none(), "{other}");
+        }
     }
 
     #[test]

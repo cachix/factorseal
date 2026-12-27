@@ -464,14 +464,15 @@ impl Mobile {
 
     // A slow save leaves the fields editable. Reopen the saved item only if
     // nothing was typed after the draft was sent.
-    pub(super) fn finish_save(&mut self, id: String, cx: &mut Context<Self>) {
+    pub(super) fn finish_save(&mut self, id: String, changed: bool, cx: &mut Context<Self>) {
         let request = Request::Item { id: id.clone() };
-        self.request(request, cx, |this, response, window, cx| {
+        self.request(request, cx, move |this, response, window, cx| {
             let Response::Item { item } = response else {
                 return;
             };
             if this.edited.is_empty() {
                 this.show_item(item, false, window, cx);
+                this.undo = changed.then(|| (Undo::Edit, Instant::now()));
                 this.tick_item(cx);
                 return;
             }

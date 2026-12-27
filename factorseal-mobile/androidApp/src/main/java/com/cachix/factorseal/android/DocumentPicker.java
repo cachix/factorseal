@@ -24,6 +24,7 @@ final class DocumentPicker {
     void attach(Activity activity) { this.activity = activity; }
 
     private native void picked(byte[] bytes);
+    private native void saved();
 
     void open() {
         launch(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*"), null);
@@ -80,9 +81,12 @@ final class DocumentPicker {
             if (generation == token) stream.write(bytes);
         } catch (IOException | RuntimeException failure) {
             activity.runOnUiThread(this::saveFailed);
+            return;
         } finally {
             Arrays.fill(bytes, (byte) 0);
         }
+        // Providers can report a full disk only when the stream closes.
+        if (generation == token) saved();
     }
 
     private void saveFailed() {

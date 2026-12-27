@@ -44,6 +44,7 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
     private long windowId;
     private long deadline;
     private volatile boolean autofillEnabled;
+    private volatile boolean autofillOffered;
     private boolean enteringForeground = true;
     // GPUI is drawing a predictive back gesture that still needs its cancel or commit.
     private boolean backGesture;
@@ -231,6 +232,7 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
         android.view.autofill.AutofillManager manager =
                 getSystemService(android.view.autofill.AutofillManager.class);
         autofillEnabled = manager != null && manager.hasEnabledAutofillServices();
+        autofillOffered = manager != null && manager.isAutofillSupported() && !autofillEnabled;
         sendSystemColors();
         active(windowId, true);
         syncBackTarget();
@@ -465,9 +467,19 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
         });
         return true;
     }
+    public String pasteText() { return SensitiveClipboard.paste(this); }
+    public void forgetPaste() { SensitiveClipboard.forget(this); }
+
+    public String deviceName() {
+        String name = Settings.Global.getString(getContentResolver(), Settings.Global.DEVICE_NAME);
+        return name == null || name.isBlank() ? Build.MODEL : name;
+    }
+
     public boolean biometricAvailable() { return Biometrics.available(this); }
 
     public boolean autofillEnabled() { return autofillEnabled; }
+
+    public boolean autofillOffered() { return autofillOffered; }
 
     public void enableAutofill() {
         runOnUiThread(() -> {

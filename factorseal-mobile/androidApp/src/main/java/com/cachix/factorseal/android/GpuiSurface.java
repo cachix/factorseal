@@ -58,8 +58,17 @@ final class GpuiSurface extends SurfaceView {
         if (event.isSystem() || (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP)) {
             return super.dispatchKeyEvent(event);
         }
+        if (input != 0 && event.isCtrlPressed() && event.getKeyCode() == KeyEvent.KEYCODE_V) {
+            if (action == KeyEvent.ACTION_DOWN) paste();
+            return true;
+        }
         key(event.getKeyCode(), action, event.getMetaState());
         return true;
+    }
+
+    private void paste() {
+        String text = SensitiveClipboard.paste(getContext());
+        if (text != null) ime(session, COMMIT, text, 0, 0);
     }
 
     void showKeyboard(int kind, long session) {
@@ -197,6 +206,14 @@ final class GpuiSurface extends SurfaceView {
             // Some IMEs send digits and Backspace as keys. Do not post these
             // to a different editor after focus has moved.
             return event.isSystem() ? super.sendKeyEvent(event) : dispatchKeyEvent(event);
+        }
+
+        // GPUI has no text toolbar on Android. Keyboards offer Paste themselves.
+        @Override public boolean performContextMenuAction(int id) {
+            if (id != android.R.id.paste && id != android.R.id.pasteAsPlainText) return false;
+            if (!active() || !finishComposingText()) return false;
+            paste();
+            return true;
         }
 
         @Override public boolean performEditorAction(int action) {

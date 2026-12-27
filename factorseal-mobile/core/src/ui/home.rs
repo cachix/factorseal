@@ -547,6 +547,10 @@ impl Mobile {
         }
         let count = all;
         let mut screen = div().flex().flex_col().gap_2().w_full().child(search);
+        #[cfg(target_os = "android")]
+        if terms.is_empty() {
+            screen = screen.children(self.autofill_offer(cx));
+        }
         if count == 0 {
             return screen.child(self.empty_results(!terms.is_empty(), cx));
         }
@@ -722,10 +726,22 @@ impl Mobile {
                 ),
             );
         }
-        empty.child(
-            self.button("add-first", "More item types", Self::show_picker, cx)
-                .bg(gpui::transparent_black()),
+        empty
+            .child(
+                self.button("add-first", "More item types", Self::show_picker, cx)
+                    .bg(gpui::transparent_black()),
+            )
+            .child(self.import_button(cx))
+    }
+
+    fn import_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.button(
+            "import-from-app",
+            "Import from another app",
+            Self::import_from_app,
+            cx,
         )
+        .bg(gpui::transparent_black())
     }
 
     pub(super) fn new_sheet(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -786,6 +802,9 @@ impl Mobile {
                 );
             }
             sheet = sheet.child(row);
+        }
+        if current.is_none() {
+            sheet = sheet.child(self.import_button(cx).flex_none());
         }
         self.sheet(sheet, cx)
     }

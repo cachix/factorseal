@@ -191,8 +191,11 @@ impl Mobile {
         self.caption(label).pt_3().font_weight(FontWeight::SEMIBOLD)
     }
 
-    pub(in crate::ui) fn caption(&self, label: &'static str) -> Div {
-        div().text_sm().text_color(self.colors.muted).child(label)
+    pub(in crate::ui) fn caption(&self, label: impl Into<SharedString>) -> Div {
+        div()
+            .text_sm()
+            .text_color(self.colors.muted)
+            .child(label.into())
     }
 
     fn security(&self, mut page: Div, cx: &mut Context<Self>) -> Div {
@@ -230,6 +233,31 @@ impl Mobile {
             .child(self.caption("Timer changes apply on next unlock. Leaving the app or turning off the screen also seals the vault."))
             .child(self.section_title("Clipboard"))
             .child(self.caption("FactorSeal tries to clear copied values after 30 seconds or when the vault seals."));
+        if let Some(hardware) = self
+            .status
+            .as_ref()
+            .and_then(|s| hardware(s.backend.as_deref()?))
+        {
+            let more = self
+                .preference(
+                    "How FactorSeal protects your vault",
+                    controls::SHIELD,
+                    |this, _| {
+                        if !native::open_website("https://factorseal.dev/security") {
+                            this.message("Could not open this website.");
+                        }
+                    },
+                    cx,
+                )
+                .child(div().flex_1().child("How FactorSeal protects your vault"))
+                .child(self.external());
+            page = page
+                .child(self.section_title("Device key"))
+                .child(self.caption(format!(
+                    "Stored in {hardware}. A copy of the vault files cannot be unlocked on another device."
+                )))
+                .child(self.group([more], cx));
+        }
         page
     }
 
@@ -405,6 +433,14 @@ impl Mobile {
             .text_color(self.colors.muted)
     }
 
+    fn external(&self) -> impl IntoElement + use<> {
+        svg()
+            .data(controls::EXTERNAL)
+            .flex_none()
+            .size(px(17.))
+            .text_color(self.colors.muted)
+    }
+
     pub(in crate::ui) fn setting_row(
         &self,
         name: &'static str,
@@ -462,14 +498,14 @@ impl Mobile {
                     cx,
                 )
                 .child(div().flex_1().child("Set up autofill"))
-                .child(
-                    svg()
-                        .data(controls::EXTERNAL)
-                        .size(px(17.))
-                        .text_color(self.colors.muted),
-                );
+                .child(self.external());
             self.group([security, appearance, generator, setup], cx)
         };
+        #[cfg(target_os = "android")]
+        let preferences = div().flex().flex_col().gap_2().child(preferences).when(
+            native::autofill_enabled() || native::autofill_offered(),
+            |group| group.child(self.caption(crate::ui::autofill::CHROME).px_4()),
+        );
         #[cfg(not(target_os = "android"))]
         let preferences = self.group(rows, cx);
         let tools = self.group(
@@ -510,9 +546,33 @@ impl Mobile {
             .child(tools)
     }
 }
+
+fn hardware(backend: &str) -> Option<&'static str> {
+    Some(match backend {
+        "secure-enclave" => "the Secure Enclave",
+        "android-strongbox" => "Android StrongBox",
+        // The key store does not say whether it used StrongBox.
+        "android-trusted-environment" => "the Android Keystore",
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_phone_key_store_has_a_name() {
+        use factorseal::vault::HardwareBackend as Backend;
+        for (backend, named) in [
+            (Backend::SecureEnclave, true),
+            (Backend::AndroidStrongBox, true),
+            (Backend::AndroidTrustedEnvironment, true),
+            (Backend::Tpm, false),
+        ] {
+            assert_eq!(hardware(backend.as_str()).is_some(), named);
+        }
+    }
 
     #[test]
     fn security_shows_the_actual_unlock_policy() {

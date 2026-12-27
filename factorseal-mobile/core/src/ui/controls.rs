@@ -342,6 +342,8 @@ pub(super) const SYMBOLS: &[u8] = stroke!("M12 4v16M5 8l14 8M5 16l14-8");
 
 pub(super) const MOBILE: &[u8] =
     stroke!("M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2");
+pub(super) const PASTE: &[u8] =
+    stroke!("M9 4H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2M9 2h6v4H9z");
 pub(super) const SCAN: &[u8] =
     stroke!("M3 8V5q0-2 2-2h3M16 3h3q2 0 2 2v3M21 16v3q0 2-2 2h-3M8 21H5q-2 0-2-2v-3M4 12h16");
 pub(super) const QR: &[u8] =

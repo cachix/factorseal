@@ -298,6 +298,41 @@ fn invalid_setup_keys_are_refused_when_saving() {
 }
 
 #[test]
+fn an_edit_can_be_undone_until_the_item_changes_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let core = core(directory.path());
+    create(&core);
+    let mut item = send(&core, &json!({"type": "template", "kind": "secure-note"}))["item"].clone();
+    item["title"] = json!("Door code");
+    let save = |item: &Value, version: &Value| {
+        send(
+            &core,
+            &json!({"type": "save", "item": draft(item), "version": version}),
+        )
+    };
+    let title = || send(&core, &json!({"type": "items"}))["items"][0]["title"].clone();
+    let restore = || send(&core, &json!({"type": "restore"}));
+
+    let saved = save(&item, &Value::Null);
+    assert_eq!(restore()["code"], "nothing-to-restore");
+    item["title"] = json!("Garage code");
+    let edited = save(&item, &saved["version"]);
+    assert_eq!(title(), "Garage code");
+    let undone = restore();
+    assert_eq!(undone["version"], saved["version"]);
+    assert_eq!(title(), "Door code");
+    assert_ne!(edited["version"], undone["version"]);
+
+    save(&item, &undone["version"]);
+    send(
+        &core,
+        &json!({"type": "favorite", "id": saved["id"], "favorite": true}),
+    );
+    assert_eq!(restore()["code"], "changed");
+    assert_eq!(title(), "Garage code");
+}
+
+#[test]
 fn deleted_items_can_be_restored_until_the_vault_seals() {
     let directory = tempfile::tempdir().unwrap();
     let core = core(directory.path());

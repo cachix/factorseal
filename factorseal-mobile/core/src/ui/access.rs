@@ -9,6 +9,20 @@ fn settings_path(directory: &str) -> std::path::PathBuf {
     let root = Path::new(directory);
     root.parent().unwrap_or(root).join("preferences.json")
 }
+
+// Other devices see this name. Take the one the phone already has, and keep it
+// within the limits of a name typed by hand.
+fn device_name(phone: Option<&str>, platform: api::Platform) -> String {
+    let name = phone.map(activity::visible_text).unwrap_or_default();
+    let end = name.floor_char_boundary(80);
+    match (name[..end].trim(), platform) {
+        ("", api::Platform::Android) => "Android",
+        ("", api::Platform::Ios) => "iPhone",
+        (name, _) => name,
+    }
+    .to_owned()
+}
+
 fn read_settings(directory: &str) -> serde_json::Value {
     std::fs::read(settings_path(directory))
         .ok()
@@ -126,14 +140,11 @@ impl Mobile {
     }
 
     pub(super) fn load_settings(&mut self) {
-        match self.platform {
-            api::Platform::Android => "Android",
-            api::Platform::Ios => "iPhone",
-        }
-        .clone_into(&mut self.device_name);
+        self.device_name = device_name(native::device_name().as_deref(), self.platform);
         let settings = read_settings(&self.directory);
         self.preferences.automatic_biometrics =
             settings["automaticBiometrics"].as_bool().unwrap_or(false);
+        self.preferences.offer_autofill = settings["offerAutofill"].as_bool().unwrap_or(true);
         self.preferences.dark = settings["dark"].as_bool();
         self.preferences.system_colors = settings["systemColors"].as_bool().unwrap_or(false);
         self.preferences.reduced_motion = settings["reducedMotion"].as_bool().unwrap_or(false);
@@ -167,6 +178,7 @@ impl Mobile {
         settings["idleSeconds"] = self.lease.idle_seconds.into();
         settings["maximumSeconds"] = self.lease.maximum_seconds.into();
         settings["automaticBiometrics"] = self.preferences.automatic_biometrics.into();
+        settings["offerAutofill"] = self.preferences.offer_autofill.into();
         settings["dark"] = self.preferences.dark.into();
         settings["systemColors"] = self.preferences.system_colors.into();
         settings["reducedMotion"] = self.preferences.reduced_motion.into();
@@ -640,11 +652,37 @@ impl Mobile {
         self.access_form(page, height, setup, &groups, window, cx)
     }
 
+    // The vault refuses a weak password, so say so before it is confirmed.
+    pub(super) fn rate_vault_password(
+        &mut self,
+        source: &Entity<SecretInputState>,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .status
+            .as_ref()
+            .is_none_or(|status| status.vault != VaultState::Absent)
+        {
+            return;
+        }
+        self.vault_rating = Rating {
+            strength: None,
+            _job: Some(Self::rate(source, cx, |this, strength| {
+                this.vault_rating.strength = Some(strength);
+            })),
+        };
+    }
+
     fn password_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let visible = self.password_visible.is_some();
         let field = self.input("password", "", "Vault password", !visible, window, cx);
         self.input_group("password", window, cx)
             .child(div().min_w_0().flex_1().child(field))
+            .children(
+                self.vault_rating
+                    .strength
+                    .map(|strength| self.strength_text(strength).flex_none()),
+            )
             .child(self.icon_button(
                 "see-password",
                 if visible {
@@ -949,8 +987,22 @@ impl Mobile {
 #[cfg(test)]
 mod tests {
     use super::{
-        ErrorCode, Factor, access_error, biometric_only, password_fallback, policy, read_settings,
+        ErrorCode, Factor, access_error, api::Platform, biometric_only, device_name,
+        password_fallback, policy, read_settings,
     };
+
+    #[test]
+    fn a_new_phone_pairs_under_its_own_name() {
+        let named = |name: Option<&str>| device_name(name, Platform::Android);
+        assert_eq!(named(Some("Ada\u{2019}s Pixel")), "Ada\u{2019}s Pixel");
+        assert_eq!(named(Some(" Pixel\u{202e}\n 8a ")), "Pixel 8a");
+        assert_eq!(named(Some(&"\u{e9}".repeat(60))), "\u{e9}".repeat(40));
+        for missing in [None, Some(""), Some(" \n")] {
+            assert_eq!(named(missing), "Android");
+            assert_eq!(device_name(missing, Platform::Ios), "iPhone");
+        }
+    }
+
     #[test]
     fn automatic_prompts_require_an_independent_biometric_unlock_method() {
         assert!(!biometric_only(&policy(0)));

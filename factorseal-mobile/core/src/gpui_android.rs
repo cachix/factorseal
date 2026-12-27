@@ -324,6 +324,14 @@ pub extern "system" fn Java_com_cachix_factorseal_android_DocumentPicker_picked(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cachix_factorseal_android_DocumentPicker_saved(
+    _env: EnvUnowned<'_>,
+    _picker: JObject<'_>,
+) {
+    ui::file_saved();
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_cachix_factorseal_android_CodeScanner_frame(
     mut env: EnvUnowned<'_>,
     _scanner: JObject<'_>,
@@ -402,6 +410,37 @@ pub(crate) fn biometric_available() -> bool {
     })
 }
 
+fn text(name: &jni22::strings::JNIStr) -> Option<String> {
+    with_activity(|env, activity| {
+        let text = env
+            .call_method(
+                activity,
+                name,
+                jni_sig!(jni = jni22, "()Ljava/lang/String;"),
+                &[],
+            )?
+            .l()?;
+        if text.is_null() {
+            return Ok(None);
+        }
+        let text = env.cast_local::<JString>(text)?;
+        text.try_to_string(env).map(Some)
+    })
+}
+
+pub(crate) fn device_name() -> Option<String> {
+    text(jni_str!(jni = jni22, "deviceName"))
+}
+
+// GPUI's own Android clipboard stays inside the process.
+pub(crate) fn paste(_: &gpui::App) -> Option<String> {
+    text(jni_str!(jni = jni22, "pasteText"))
+}
+
+pub(crate) fn forget_paste(_: &gpui::App) {
+    action(jni_str!(jni = jni22, "forgetPaste"));
+}
+
 fn action(name: &jni22::strings::JNIStr) {
     with_activity(|env, activity| {
         env.call_method(activity, name, jni_sig!(jni = jni22, "()V"), &[])?
@@ -450,6 +489,19 @@ pub(crate) fn autofill_enabled() -> bool {
         env.call_method(
             activity,
             jni_str!(jni = jni22, "autofillEnabled"),
+            jni_sig!(jni = jni22, "()Z"),
+            &[],
+        )?
+        .z()
+    })
+}
+
+/// Android supports Autofill here, and FactorSeal does not provide it yet.
+pub(crate) fn autofill_offered() -> bool {
+    with_activity(|env, activity| {
+        env.call_method(
+            activity,
+            jni_str!(jni = jni22, "autofillOffered"),
             jni_sig!(jni = jni22, "()Z"),
             &[],
         )?

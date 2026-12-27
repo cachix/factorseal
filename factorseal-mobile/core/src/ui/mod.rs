@@ -21,7 +21,7 @@ use std::{
         Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use transfer::Transfer;
 use zeroize::Zeroizing;
@@ -54,12 +54,21 @@ mod native {
         true
     }
     pub fn cancel_requests() {}
+    pub fn device_name() -> Option<String> {
+        None
+    }
     pub fn clear_clipboard() {}
     pub fn copy(_: &str) -> bool {
         false
     }
     pub fn open_website(_: &str) -> bool {
         false
+    }
+    pub fn paste(cx: &gpui::App) -> Option<String> {
+        cx.read_from_clipboard()?.text()
+    }
+    pub fn forget_paste(cx: &gpui::App) {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
     }
     pub fn scan() {}
     pub fn pick_file() {}
@@ -114,6 +123,12 @@ impl SealClock {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum Undo {
+    Delete,
+    Edit,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Menu {
     DiscardReview,
     ReplaceImport,
@@ -157,6 +172,7 @@ enum Event {
     Lock,
     Scan(Scan),
     File(Option<Zeroizing<Vec<u8>>>),
+    Saved,
     Back,
     Predictive(predictive::Gesture),
     Keyboard(f32),
@@ -202,6 +218,10 @@ pub(crate) fn scan_frame(read: impl FnOnce() -> Scan) -> bool {
 }
 pub(crate) fn file_picked(bytes: Option<Vec<u8>>) {
     post(Event::File(bytes.map(Zeroizing::new)));
+}
+#[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
+pub(crate) fn file_saved() {
+    post(Event::Saved);
 }
 pub(crate) fn keyboard_inset(bottom: f32) {
     post(Event::Keyboard(bottom));
@@ -254,6 +274,7 @@ struct Preferences {
     system_colors: bool,
     reduced_motion: bool,
     automatic_biometrics: bool,
+    offer_autofill: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -262,6 +283,13 @@ enum UnlockStep {
     Password,
     PasswordFallback,
     KeyInvalidated,
+}
+
+// How strong a new vault password is, and the job still working that out.
+#[derive(Default)]
+struct Rating {
+    strength: Option<factorseal::personal::generator::Strength>,
+    _job: Option<gpui::Task<()>>,
 }
 
 const DEFAULT_LEASE: Lease = Lease {
@@ -283,6 +311,7 @@ struct Mobile {
     home_offset: usize,
     unfiltered: Option<ScrollHandle>,
     setup_mode: Option<usize>,
+    vault_rating: Rating,
     motion: motion::Motion,
     unseal_motion: Option<UnsealMotion>,
     password_visible: Option<Instant>,
@@ -292,7 +321,9 @@ struct Mobile {
     generator: factorseal::personal::generator::Options,
     generated: Option<generator::Preview>,
     slider: Option<(generator::Measure, usize)>,
-    undo_delete: Option<Instant>,
+    undo: Option<(Undo, Instant)>,
+    // The item last written here and when, in seconds since 1970.
+    written: Option<(String, u64)>,
     status: Option<Status>,
     lease: Lease,
     busy: bool,
@@ -370,6 +401,7 @@ pub(crate) fn launch(
                 home_offset: 0,
                 unfiltered: None,
                 setup_mode: None,
+                vault_rating: Rating::default(),
                 motion: motion::Motion::default(),
                 unseal_motion: None,
                 password_visible: None,
@@ -379,7 +411,8 @@ pub(crate) fn launch(
                 generator: factorseal::personal::generator::Options::default(),
                 generated: None,
                 slider: None,
-                undo_delete: None,
+                undo: None,
+                written: None,
                 status: None,
                 lease: DEFAULT_LEASE,
                 busy: false,
@@ -430,15 +463,7 @@ pub(crate) fn launch(
                 }
             })
             .detach();
-            cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor().timer(Duration::from_secs(1)).await;
-                    if this.update(cx, Mobile::tick).is_err() {
-                        break;
-                    }
-                }
-            })
-            .detach();
+            Mobile::tick_each_second(cx);
             app
         })
     })
@@ -446,6 +471,18 @@ pub(crate) fn launch(
 }
 
 impl Mobile {
+    fn tick_each_second(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                if this.update(cx, Self::tick).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn handle(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             Event::Keyboard(bottom) => self.move_keyboard(px(bottom.max(0.))),
@@ -466,6 +503,15 @@ impl Mobile {
             }
             Event::Scan(Scan::Nothing) => {}
             Event::Scan(_) => self.message("This code is for a different action."),
+            Event::Saved => {
+                let backup = matches!(&self.page, Page::Transfer(page) if page.is_backup());
+                self.message(if backup {
+                    "Backup saved."
+                } else {
+                    "File saved."
+                });
+                cx.notify();
+            }
             Event::File(bytes) if matches!(self.page, Page::Transfer(_)) => {
                 self.transfer_file(bytes, cx);
             }
@@ -522,7 +568,8 @@ impl Mobile {
         self.notice = None;
         self.setup_mode = None;
         self.unlock_step = UnlockStep::Choose;
-        self.undo_delete = None;
+        self.undo = None;
+        self.written = None;
         self.generated = None;
         self.slider = None;
         if let Some(form) = &mut self.autofill {
@@ -566,10 +613,10 @@ impl Mobile {
             cx.notify();
         }
         if self
-            .undo_delete
-            .is_some_and(|at| at.elapsed() >= Duration::from_secs(10))
+            .undo
+            .take_if(|(_, at)| at.elapsed() >= Duration::from_secs(10))
+            .is_some()
         {
-            self.undo_delete = None;
             cx.notify();
         }
         if !matches!(self.page, Page::Access | Page::Starting)
@@ -661,12 +708,13 @@ impl Mobile {
     ) {
         debug_assert!(matches!(
             request,
-            Request::SyncView | Request::Codes { .. } | Request::Touch
+            Request::SyncView | Request::Codes { .. } | Request::Activity | Request::Touch
         ));
         if self.busy || self.poll.is_some() || self.epoch != EPOCH.load(Ordering::Acquire) {
             return;
         }
         let refreshing_codes = matches!(request, Request::Codes { .. });
+        let optional = matches!(request, Request::Activity);
         // Keep dispatch serialized without disabling the UI. Closing the sender
         // releases a queued command before the UI thread receives the poll result.
         let (finished, pending) = async_channel::bounded(1);
@@ -700,6 +748,7 @@ impl Mobile {
                             page.invalidate_codes();
                         }
                     }
+                    Err(_) if optional => {}
                     Err(error) => this.message(error.message),
                 }
                 cx.notify();
@@ -836,7 +885,12 @@ impl Mobile {
                 self.list = home::List::Failed(error.message);
                 return;
             }
-            (Recovery::Restore, _) => self.undo_delete = None,
+            (Recovery::Restore, ErrorCode::Changed) => {
+                self.undo = None;
+                self.message("This item changed again, so it was left as it is.");
+                return;
+            }
+            (Recovery::Restore, _) => self.undo = None,
             _ => {}
         }
         if matches!(self.page, Page::Access) {
@@ -869,6 +923,7 @@ impl Mobile {
     fn clear_inputs(&mut self) {
         self.clear_page_inputs();
         self.inputs.clear();
+        self.vault_rating = Rating::default();
     }
     // Keep Vault search across tab and nested page changes, never across sealing.
     fn clear_page_inputs(&mut self) {
@@ -1090,7 +1145,12 @@ impl Mobile {
                         self.submit_password(window, cx);
                     }
                 }
-                input_style::InputEvent::Change => self.notice = None,
+                input_style::InputEvent::Change => {
+                    self.notice = None;
+                    if first_password {
+                        self.rate_vault_password(source, cx);
+                    }
+                }
                 input_style::InputEvent::Blur => {}
             }
         } else if matches!(event, input_style::InputEvent::Change) {
@@ -1371,27 +1431,36 @@ impl Mobile {
                 .child(title),
         )
     }
-    fn undo(&self, cx: &mut Context<Self>) -> Div {
-        div()
+    fn undo(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let (undo, _) = self.undo?;
+        let label = match (undo, &self.page) {
+            (Undo::Delete, Page::Home) => "Item deleted",
+            (Undo::Edit, Page::Home) => "Item saved",
+            (Undo::Edit, Page::Item(page)) if !page.editing => "Item saved",
+            _ => return None,
+        };
+        let bar = div()
             .flex()
             .px_4()
             .items_center()
             .justify_between()
             .bg(self.colors.panel)
-            .child("Item deleted")
+            .child(label)
             .child(self.button(
-                "undo-delete",
+                "undo",
                 "Undo",
                 |this, _, cx| {
                     this.request(Request::Restore, cx, |this, response, _, cx| {
-                        this.undo_delete = None;
+                        this.undo = None;
                         if let Response::Saved { id, .. } = response {
+                            this.note_write(&id);
                             this.open_item(id, cx);
                         }
                     });
                 },
                 cx,
-            ))
+            ));
+        Some(bar)
     }
     // Keep a single, stationary Up target. The same route handles the system gesture.
     fn back_header(&self, title: &'static str, cx: &mut Context<Self>) -> Div {
@@ -1795,6 +1864,12 @@ impl Mobile {
             } else {
                 16.
             };
+            // Stay clear of the Undo bar.
+            let offset = if self.undo(cx).is_some() {
+                offset + 56.
+            } else {
+                offset
+            };
             screen = screen.child(
                 div()
                     .absolute()
@@ -1878,11 +1953,11 @@ impl Render for Mobile {
             Page::Transfer(page) => self.transfer_action(page, cx),
             _ => None,
         };
+        if let Some(undo) = self.undo(cx) {
+            screen = screen.child(undo.flex_none().mx_4().mb_2().rounded_xl());
+        }
         if let Some(action) = footer {
             screen = screen.child(action.opacity(1. - slide.abs()));
-        }
-        if self.undo_delete.is_some() && matches!(self.page, Page::Home) {
-            screen = screen.child(self.undo(cx).flex_none().mx_4().mb_2().rounded_xl());
         }
         if matches!(self.page, Page::Home | Page::Devices(_) | Page::More) {
             screen = screen.child(self.navigation(&self.page, slide, cx));

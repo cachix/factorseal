@@ -2,7 +2,7 @@ use crate::api::{Revealed, Scan};
 use factorseal::personal::{qr, totp};
 use zeroize::Zeroizing;
 
-const PAIRING_PREFIX: &str = "factorseal-sync:";
+pub(crate) const PAIRING_PREFIX: &str = "factorseal-sync:";
 const MAX_SIDE: usize = 4096;
 
 pub(crate) fn scan(pixels: &[u8], width: usize, height: usize, stride: usize) -> Scan {

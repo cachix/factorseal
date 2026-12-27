@@ -20,10 +20,18 @@ pub struct Host {
 }
 
 static HOST: OnceLock<Host> = OnceLock::new();
+static DEVICE_NAME: OnceLock<String> = OnceLock::new();
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn factorseal_gpui_run(directory: *const c_char, host: Host) {
-    // Swift's withCString supplies a non-null UTF-8 path until this call returns.
+pub unsafe extern "C" fn factorseal_gpui_run(
+    directory: *const c_char,
+    device_name: *const c_char,
+    host: Host,
+) {
+    // Swift's withCString supplies non-null UTF-8 text until this call returns.
+    if let Ok(name) = unsafe { CStr::from_ptr(device_name) }.to_str() {
+        let _ = DEVICE_NAME.set(name.to_owned());
+    }
     let Ok(directory) = unsafe { CStr::from_ptr(directory) }.to_str() else {
         return;
     };
@@ -75,6 +83,18 @@ pub(crate) fn biometric_available() -> bool {
     HOST.get().is_some_and(|host| (host.biometric_available)())
 }
 
+pub(crate) fn paste(cx: &gpui::App) -> Option<String> {
+    cx.read_from_clipboard()?.text()
+}
+
+pub(crate) fn forget_paste(cx: &gpui::App) {
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+}
+
+pub(crate) fn device_name() -> Option<String> {
+    DEVICE_NAME.get().cloned()
+}
+
 pub(crate) fn open_website(text: &str) -> bool {
     HOST.get()
         .is_some_and(|host| (host.open_website)(text.as_ptr(), text.len()))
@@ -118,6 +138,11 @@ pub unsafe extern "C" fn factorseal_gpui_file_picked(bytes: *const u8, length: u
         unsafe { std::slice::from_raw_parts(bytes, length) }.to_vec()
     };
     ui::file_picked(Some(data));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn factorseal_gpui_file_saved() {
+    ui::file_saved();
 }
 
 #[unsafe(no_mangle)]

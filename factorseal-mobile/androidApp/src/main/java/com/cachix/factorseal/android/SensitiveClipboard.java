@@ -41,6 +41,25 @@ final class SensitiveClipboard {
         return true;
     }
 
+    // Android only hands the clipboard to the app in focus.
+    static String paste(Context context) {
+        try {
+            ClipData clip = context.getSystemService(ClipboardManager.class).getPrimaryClip();
+            CharSequence text = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
+            return text == null || text.length() == 0 ? null : text.toString();
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+    }
+
+    static void forget(Context context) {
+        try {
+            context.getSystemService(ClipboardManager.class).clearPrimaryClip();
+        } catch (RuntimeException ignored) {
+            // Device policy can block the clipboard.
+        }
+    }
+
     static synchronized void clearOnSeal(Context context) {
         deadline = 0;
         expire(context);

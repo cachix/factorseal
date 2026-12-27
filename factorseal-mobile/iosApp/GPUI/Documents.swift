@@ -59,7 +59,12 @@ final class Documents: NSObject, UIDocumentPickerDelegate {
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         guard controller === picker else { return }
-        guard !exporting, let url = urls.first else {
+        if exporting {
+            cancel()
+            if !urls.isEmpty { factorseal_gpui_file_saved() }
+            return
+        }
+        guard let url = urls.first else {
             cancel()
             return
         }

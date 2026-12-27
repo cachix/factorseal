@@ -1,4 +1,5 @@
 //! Transitions retain only layout state. Sealing always drops the visible page immediately.
+use super::transfer::Origin;
 use super::*;
 use std::{cell::Cell, rc::Rc};
 
@@ -645,7 +646,10 @@ impl Mobile {
         }
         match &self.page {
             Page::Activity(_) | Page::Settings(_) => Some(Parent::Settings),
-            Page::Transfer(t) if t.returns_to_settings() => Some(Parent::Settings),
+            Page::Transfer(page) => page.returns_to().map(|origin| match origin {
+                Origin::Vault => Parent::Vault,
+                Origin::Settings => Parent::Settings,
+            }),
             Page::Home if self.unfiltered.is_some() => Some(Parent::Search),
             Page::Pairing { .. } => Some(Parent::Devices),
             Page::More | Page::Devices(_) => Some(Parent::Vault),

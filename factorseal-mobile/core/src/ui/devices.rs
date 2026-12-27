@@ -2,6 +2,7 @@
 //! specific request whose code the user saw, even if a newer one arrives.
 use super::*;
 use crate::api::{Device, Invitation, Review};
+use crate::qr::PAIRING_PREFIX;
 use factorseal::personal::totp::unix_now;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -181,7 +182,7 @@ impl Mobile {
         if !matches!(self.page, Page::Devices(_)) {
             return;
         }
-        if !ticket.trim().starts_with("factorseal-sync:") {
+        if !ticket.trim().starts_with(PAIRING_PREFIX) {
             self.message("Use a pairing code from FactorSeal.");
             return;
         }
@@ -428,11 +429,13 @@ impl Mobile {
                         .map(|d| self.device_row(d)),
                 );
             if view.conflicts > 0 {
-                body = body.child(
-                    div()
-                        .text_color(self.colors.red)
-                        .child(format!("{} sync conflicts", view.conflicts)),
-                );
+                body = body.child(div().text_color(self.colors.red).child(
+                    if view.conflicts == 1 {
+                        "1 item has conflicting versions.".to_owned()
+                    } else {
+                        format!("{} items have conflicting versions.", view.conflicts)
+                    },
+                ));
             }
             body = body.child(
                 div()
@@ -527,6 +530,28 @@ impl Mobile {
         self.group([name], cx)
     }
 
+    fn paste_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.button("paste-ticket", "Paste", Self::paste_ticket, cx)
+            .flex_row_reverse()
+            .gap_2()
+            .child(
+                svg()
+                    .data(controls::PASTE)
+                    .size(px(19.))
+                    .text_color(self.colors.fg),
+            )
+    }
+
+    fn paste_ticket(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pasted = Zeroizing::new(native::paste(cx).unwrap_or_default());
+        if pasted.trim().starts_with(PAIRING_PREFIX) {
+            self.notice = None;
+            self.set_value("pairing-ticket", pasted.trim(), window, cx);
+        } else {
+            self.message("Copy the pairing code on your other device first.");
+        }
+    }
+
     fn open_device_input(&mut self, input: Input) {
         self.notice = None;
         self.menu = Some(Menu::Device(input));
@@ -596,6 +621,9 @@ impl Mobile {
                     )),
             )
             .child(field)
+            .when(form == Input::Code && self.value(key, cx).is_empty(), |s| {
+                s.child(self.paste_button(cx))
+            })
             .when_some(self.notice.as_ref(), |s, (message, _)| {
                 s.child(
                     div()

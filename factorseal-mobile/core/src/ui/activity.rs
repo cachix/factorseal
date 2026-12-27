@@ -26,7 +26,25 @@ fn requester(entry: &Access) -> String {
     })
 }
 
+pub(super) fn modified_label(at: u64) -> Option<String> {
+    let zone = TimeZone::system();
+    let today = Zoned::now().with_time_zone(zone.clone());
+    let day = day_label(&zoned(at, &zone)?, &today);
+    Some(match day.as_str() {
+        "Today" | "Yesterday" => format!("Modified {}", day.to_lowercase()),
+        _ => format!("Modified on {day}"),
+    })
+}
+
 impl Log {
+    pub(super) fn is_empty(&self) -> bool {
+        self.groups.is_empty()
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.groups.len()
+    }
+
     fn visible(&self) -> impl Iterator<Item = (usize, &Group)> {
         self.groups
             .iter()
@@ -146,7 +164,64 @@ impl Mobile {
     }
 }
 
+impl Group {
+    fn outcome(&self) -> String {
+        let state = if self.access.allowed {
+            "Allowed"
+        } else {
+            "Denied"
+        };
+        if self.count == 1 {
+            state.to_owned()
+        } else {
+            format!("{state} {} times", self.count)
+        }
+    }
+
+    // Reads come newest first.
+    fn time(&self) -> &str {
+        &self.reads[0].0[..5]
+    }
+}
+
 impl Mobile {
+    pub(super) fn recent_rows(&self, log: &Log, count: usize) -> Vec<Div> {
+        let row = |group: &Group| {
+            div()
+                .flex()
+                .gap_3()
+                .justify_between()
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .child(div().truncate().child(requester(&group.access)))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(self.outcome_color(group))
+                                .child(group.outcome()),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_sm()
+                        .text_color(self.colors.muted)
+                        .child(format!("{}, {}", group.day, group.time())),
+                )
+        };
+        log.groups.iter().take(count).map(row).collect()
+    }
+
+    fn outcome_color(&self, group: &Group) -> Hsla {
+        if group.access.allowed {
+            self.colors.green
+        } else {
+            self.colors.red
+        }
+    }
+
     fn activity_detail(
         &self,
         group: &Group,
@@ -226,16 +301,8 @@ impl Mobile {
             },
             |i| visible_text(&i.title),
         );
-        let (state, color) = if entry.allowed {
-            ("Allowed", self.colors.green)
-        } else {
-            ("Denied", self.colors.red)
-        };
-        let outcome = if group.count == 1 {
-            state.to_owned()
-        } else {
-            format!("{state} {} times", group.count)
-        };
+        let color = self.outcome_color(group);
+        let outcome = group.outcome();
         let name = requester(entry);
         self.button_surface(
             ("activity", index),
@@ -271,7 +338,7 @@ impl Mobile {
             div()
                 .text_sm()
                 .text_color(self.colors.muted)
-                .child(group.reads[0].0[..5].to_owned()),
+                .child(group.time().to_owned()),
         )
         .child(
             svg()
@@ -309,6 +376,14 @@ mod tests {
         entry.requester = Requester::Website;
         entry.name = "https://example.invalid/".into();
         assert_eq!(requester(&entry), "example.invalid");
+    }
+    #[test]
+    fn a_change_date_reads_as_a_sentence() {
+        let now = u64::try_from(Zoned::now().timestamp().as_second()).unwrap();
+        assert_eq!(modified_label(now).unwrap(), "Modified today");
+        let old = modified_label(1_600_000_000).unwrap();
+        assert!(old.starts_with("Modified on ") && old.ends_with("September 2020"));
+        assert!(modified_label(u64::MAX).is_none());
     }
     #[test]
     fn repeated_reads_keep_times_separate_from_denials_and_other_days() {
