@@ -468,6 +468,23 @@ test('the field button disappears on fill and returns on an edit',async()=>{
   await settle();
   assert.equal(p.views().length,1);
 });
+test('buttons and offers leave open pages once the extension is updated or removed',async()=>{
+  const p=page({pending:true});
+  p.username.padding='5px';
+  await settle();
+  assert.equal(p.views().length,2);
+  const sent=p.messages.length;
+  p.context.browser.runtime.id=undefined;
+  p.context.browser.runtime.sendMessage=()=>{throw new Error('Extension context invalidated.');};
+  p.mutate([{type:'attributes',target:p.username}]);
+  await settle();
+  assert.equal(p.views().length,0);
+  assert.equal(p.username.padding,'5px');
+  p.edit();
+  p.username.value='alice';p.password.value='secret';
+  p.submit();
+  assert.equal(p.messages.length,sent);
+});
 test('the popup receives availability but not field values, and only on enabled sites',async()=>{
   for(const show of [false,true]){
     const p=page({show});await settle();

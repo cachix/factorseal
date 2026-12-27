@@ -5,6 +5,15 @@
   const documentId=crypto.randomUUID();
   const buttons=new Map(), hosts=new WeakMap(), completed=new WeakSet();
   let selected, enabled=false, policy, scheduled, placing, notice, review;
+  // An updated or removed extension leaves this script in open pages, where
+  // its buttons can no longer do anything. Take them away.
+  const alive=()=>{
+    if(api.runtime?.id)return true;
+    enabled=false;selected=null;review=null;
+    notice?.remove();notice=null;
+    place();
+    return false;
+  };
   const visible=input=>{
     if(!(input instanceof HTMLInputElement) || input.disabled || input.readOnly || !input.getClientRects().length)return false;
     for(let parent=input;parent;parent=parent.parentElement){
@@ -304,6 +313,7 @@
   }
   function detect() {
     scheduled=false;
+    if(!alive())return;
     if(selected && !valid())invalidate();
     place();
   }
@@ -343,7 +353,7 @@
     return {document:documentId,username:username.value,password:chosen[0].value};
   }
   document.addEventListener('submit',event=>{
-    if(!enabled || submitted || !event.isTrusted || !navigator.userActivation.isActive)return;
+    if(!enabled || !alive() || submitted || !event.isTrusted || !navigator.userActivation.isActive)return;
     if(reviewed(event.target) || (review?.skipOffer && review.owner===event.target))return;
     const values=captureSave(event.target,event.submitter);
     if(!values)return;
@@ -355,7 +365,7 @@
     const input=event.target;
     if(review && input?.form===review.owner && (textInput(input) || input.type==='password'))review=null;
     if(completed.delete(event.target))reposition();
-    if(!event.isTrusted)return;
+    if(!event.isTrusted || !alive())return;
     submitted=false;
     if(selected && (selected.source.targets.includes(input) || selected.account?.input===input))invalidate();
     reposition();
