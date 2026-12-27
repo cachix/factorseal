@@ -524,7 +524,7 @@ impl Item {
         &self,
         session: OwnedObjectPath,
         #[zbus(header)] header: zbus::message::Header<'_>,
-    ) -> Result<Secret, SecretServiceError> {
+    ) -> Result<(Secret,), SecretServiceError> {
         let agent = self
             .authorized_agent(&header, super::super::PermissionOperation::Get)
             .await?;
@@ -535,9 +535,10 @@ impl Item {
             .get(secret_item(&self.id))
             .map_err(failed)?
             .ok_or_else(|| no_item(&self.id))?;
-        Ok(self
+        // Nest the tuple so Secret Service sees one struct argument rather than four.
+        Ok((self
             .shared
-            .encrypt_secret(session, &owner, &value, item.content_type)?)
+            .encrypt_secret(session, &owner, &value, item.content_type)?,))
     }
 
     async fn set_secret(

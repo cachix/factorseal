@@ -1758,10 +1758,27 @@ mod tests {
             )
             .await
             .unwrap();
-            let secret: Secret = item_proxy
-                .call("GetSecret", &(session.clone(),))
+            let reply = client
+                .call_method(
+                    Some(BUS_NAME),
+                    item.clone(),
+                    Some("org.freedesktop.Secret.Item"),
+                    "GetSecret",
+                    &session,
+                )
                 .await
                 .unwrap();
+            let bytes = reply.data().bytes();
+            let header = &bytes[..bytes.len() - reply.body().len()];
+            // SIGNATURE header field (code 8), variant `g`, value "(oayays)".
+            let signature_field = b"\x08\x01g\x00\x08(oayays)\x00";
+            assert!(
+                header
+                    .windows(signature_field.len())
+                    .any(|window| window == signature_field),
+                "GetSecret must return one Secret Service struct argument"
+            );
+            let secret: Secret = reply.body().deserialize().unwrap();
             assert_eq!(secret.2, b"first");
             item_proxy
                 .call::<_, _, ()>(
