@@ -582,7 +582,7 @@ fn install_theme(loaded: &LoadedTheme, cx: &mut App) {
     let theme = Theme::global_mut(cx);
     apply_native_theme(theme, &loaded.resolved);
     let background = loaded.resolved.input.background_color;
-    cx.set_global(InputBackground(gpui::rgb_to_hsla(gpui::rgba(
+    cx.set_global(InputBackground(gpui::Hsla::from(gpui::rgba(
         u32::from_be_bytes([background.r, background.g, background.b, background.a]),
     ))));
     Theme::sync_base(cx);
@@ -593,7 +593,7 @@ pub(crate) fn apply_native_theme(
     native: &native_theme::theme::ResolvedTheme,
 ) {
     let color = |value: native_theme::color::Rgba| -> gpui::Hsla {
-        gpui::rgb_to_hsla(gpui::rgba(u32::from_be_bytes([
+        gpui::Hsla::from(gpui::rgba(u32::from_be_bytes([
             value.r, value.g, value.b, value.a,
         ])))
     };
@@ -679,8 +679,8 @@ fn luminance(color: gpui::Hsla) -> f32 {
             ((channel + 0.055) / 1.055).powf(2.4)
         }
     };
-    let rgb = gpui::hsla_to_rgba(color).color;
-    0.2126 * linear(rgb.red) + 0.7152 * linear(rgb.green) + 0.0722 * linear(rgb.blue)
+    let rgb = color.to_rgb();
+    0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
 }
 
 pub(crate) fn contrast(first: gpui::Hsla, second: gpui::Hsla) -> f32 {
@@ -803,8 +803,6 @@ pub(crate) fn map_app_tokens(theme: &mut gpui_component::theme::Theme) {
 }
 
 pub(crate) fn sync_component_colors(theme: &mut gpui_component::theme::Theme) {
-    use gpui::ColorExt as _;
-
     theme.transparent = theme.secondary_hover.opacity(0.);
     theme.tab = theme.background;
     theme.tab_foreground = theme.muted_foreground;
@@ -910,7 +908,7 @@ mod tests {
                     .variant;
                 super::apply_native_theme(&mut target, &native);
                 let background = native.window.background_color;
-                let expected = gpui::rgb_to_hsla(gpui::rgba(u32::from_be_bytes([
+                let expected = gpui::Hsla::from(gpui::rgba(u32::from_be_bytes([
                     background.r,
                     background.g,
                     background.b,

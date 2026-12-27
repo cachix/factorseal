@@ -220,15 +220,10 @@ impl DesktopView {
                 .child(content)
                 .into_any_element();
         }
-        div()
-            .id("sidebar-width")
+        let pane = div()
             .relative()
             .flex_none()
             .h_full()
-            .w(width)
-            .when(self.panes.drag.is_none(), |pane| {
-                pane.transitions(|t| t.w(crate::motion::change()))
-            })
             .bg(cx.theme().sidebar)
             .border_r_1()
             .border_color(cx.theme().sidebar_border)
@@ -238,8 +233,15 @@ impl DesktopView {
                     .overflow_hidden()
                     .child(div().h_full().w(width).child(content)),
             )
-            .when(!rail, |pane| pane.child(self.divider(Split::Sidebar, cx)))
+            .when(!rail, |pane| pane.child(self.divider(Split::Sidebar, cx)));
+        if self.panes.drag.is_some() {
+            pane.w(width).into_any_element()
+        } else {
+            crate::motion::change("sidebar-width", self.panes.visible.sidebar, move |value| {
+                pane.w(rems(value / 16.))
+            })
             .into_any_element()
+        }
     }
 
     pub(super) fn list_pane(&self, cx: &mut Context<Self>) -> Div {
@@ -332,38 +334,49 @@ impl DesktopView {
         }
         let moving = cx.entity().downgrade();
         let released = moving.clone();
-        vault
-            .child(div().absolute().inset_0().occlude().cursor_col_resize())
-            .on_mouse_move_all(move |event, phase, _, _, cx| {
-                if phase != DispatchPhase::Capture {
-                    return;
-                }
-                let _ = moving.update(cx, |view, cx| {
-                    if !event.dragging() {
-                        view.end_resize(cx);
+        let tracker = gpui::canvas(
+            |_, _, _| (),
+            move |_, (), window, _| {
+                window.on_mouse_event::<gpui::MouseMoveEvent>(move |event, phase, _, cx| {
+                    if phase != DispatchPhase::Capture {
                         return;
                     }
-                    if let Some(drag) = &mut view.panes.drag {
-                        let delta = (event.position.x - drag.origin)
-                            / (crate::appearance::rem_size(cx) / 16.);
-                        let min = match drag.split {
-                            Split::Sidebar => SIDEBAR_MIN,
-                            Split::List => LIST_MIN,
-                        };
-                        drag.width = (drag.initial + delta)
-                            .round()
-                            .clamp(min, drag.limit.max(min));
-                        cx.notify();
+                    let _ = moving.update(cx, |view, cx| {
+                        if !event.dragging() {
+                            view.end_resize(cx);
+                            return;
+                        }
+                        if let Some(drag) = &mut view.panes.drag {
+                            let delta = (event.position.x - drag.origin)
+                                / (crate::appearance::rem_size(cx) / 16.);
+                            let min = match drag.split {
+                                Split::Sidebar => SIDEBAR_MIN,
+                                Split::List => LIST_MIN,
+                            };
+                            drag.width = (drag.initial + delta)
+                                .round()
+                                .clamp(min, drag.limit.max(min));
+                            cx.notify();
+                            cx.stop_propagation();
+                        }
+                    });
+                });
+                window.on_mouse_event::<gpui::MouseUpEvent>(move |event, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                        let _ = released.update(cx, Self::end_resize);
                         cx.stop_propagation();
                     }
                 });
-            })
-            .on_mouse_up_all(move |event, phase, _, _, cx| {
-                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                    let _ = released.update(cx, Self::end_resize);
-                    cx.stop_propagation();
-                }
-            })
+            },
+        );
+        vault.child(
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .cursor_col_resize()
+                .child(tracker.size_full()),
+        )
     }
 }
 

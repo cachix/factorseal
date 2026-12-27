@@ -220,7 +220,7 @@ factorseal-sudo = { path = "crates/factorseal-sudo", optional = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 seccompiler = { version = "0.5.0", default-features = false, optional = true }
 landlock = { version = "0.4.7", optional = true }
-zbus = { version = "6.2.1", default-features = false, features = ["tokio", "proxy", "service", "object-manager", "tracing"], optional = true }
+zbus = { version = "6.9.0", default-features = false, features = ["tokio", "proxy", "service", "object-manager", "tracing"], optional = true }
 nix = { version = "0.31.3", features = ["socket", "user", "process", "resource", "poll"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -309,6 +309,13 @@ opt-level = 3
 opt-level = 3
 
 [patch.crates-io]
+# Backport Skrifa for SVG fallback and color fonts (zed-industries/gpui#451)
+# and ashpd 0.14 for Linux portals (#336) until the next GPUI release.
+gpui = { git = "https://github.com/domenkozar/gpui", rev = "71a5523d817aca080ea2c05d11146d1c4f62e8c3" }
+gpui_renderer_wgpu = { git = "https://github.com/domenkozar/gpui", rev = "71a5523d817aca080ea2c05d11146d1c4f62e8c3" }
+gpui_platform_linux = { git = "https://github.com/domenkozar/gpui", rev = "71a5523d817aca080ea2c05d11146d1c4f62e8c3" }
+# The published Unix adapter still needs zbus 5 via AT-SPI.
+accesskit_unix = { git = "https://github.com/domenkozar/accesskit", rev = "65c40700ac3de96a5e1964689ea94445fa43d7d9" }
 # Windows route discovery without WMI: https://github.com/n0-computer/net-tools/pull/226
 netwatch = { git = "https://github.com/domenkozar/net-tools.git", rev = "199444a9709347156d1f6e7168bdfcc0259fb1d8" }
 # Use pastey through the macro names transitive dependencies still expect.

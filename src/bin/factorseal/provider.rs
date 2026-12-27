@@ -134,21 +134,21 @@ impl FactorsealProvider {
         &self,
         context: &RequestContext,
         mut action: F,
-        _opened_desktop: &mut bool,
+        opened_desktop: &mut bool,
         address: Option<&factorseal::SecretSpecAddress>,
     ) -> RpcResult<VaultResponseBody>
     where
         F: FnMut() -> factorseal::VaultResult<VaultAction>,
     {
         #[cfg(not(target_os = "linux"))]
-        let _ = address;
+        let _ = (address, opened_desktop);
         let first = self
             .request_once(action().map_err(|e| map_vault_error(&e))?)
             .await;
         #[cfg(target_os = "linux")]
         let first = if matches!(&first, Err(error) if error.data.kind == ErrorKind::InteractionRequired && error.data.interaction.is_none())
         {
-            *_opened_desktop = true;
+            *opened_desktop = true;
             self.unlock_desktop(context, address).await?;
             self.request_once(action().map_err(|error| map_vault_error(&error))?)
                 .await

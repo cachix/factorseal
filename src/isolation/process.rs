@@ -21,7 +21,7 @@ pub(super) use super::windows::{Channel, Owner, spawn};
 pub(super) use std::os::unix::net::UnixStream as Channel;
 
 /// Helpers are installed beside their host executable. Cargo test binaries
-/// live one directory below the helpers built by `cargo build --bins`.
+/// live below the profile directory containing the standalone helpers.
 /// A provisioned macOS vault worker lives in a nested bundle below the app.
 pub fn helper_executable(host: &Path, name: &str) -> io::Result<PathBuf> {
     if !matches!(name, "factorseal-parser" | "factorseal-network") {
@@ -50,13 +50,9 @@ pub fn helper_executable(host: &Path, name: &str) -> io::Result<PathBuf> {
     } else {
         name.to_owned()
     };
-    let path = directory.join(name);
-    // Cargo can place intermediate test executables in a separate build-dir.
-    // The override exists only in unit-test builds, never shipped hosts.
     #[cfg(test)]
-    let path = std::env::var_os("FACTORSEAL_TEST_HELPER_DIR").map_or(path.clone(), |directory| {
-        PathBuf::from(directory).join(path.file_name().expect("helper filename"))
-    });
+    let directory = super::test_binary_dir(&directory);
+    let path = directory.join(name);
     // Follow symlinks: packaged installs such as Nix profiles expose the
     // helper beside the host through a link farm. The target still has to
     // be a regular file rather than a FIFO or device.

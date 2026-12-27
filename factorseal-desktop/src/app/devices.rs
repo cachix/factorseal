@@ -977,21 +977,21 @@ fn qr(modules: Vec<Vec<bool>>) -> impl gpui::IntoElement {
     gpui::canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
-            window.paint_quad(gpui::PaintQuad::new(bounds).background(gpui::white()));
+            window.paint_quad(gpui::fill(bounds, gpui::white()));
             for (y, row) in modules.iter().enumerate() {
                 for (x, dark) in row.iter().enumerate() {
                     if *dark {
-                        window.paint_quad(
-                            gpui::PaintQuad::new(gpui::Bounds::new(
+                        window.paint_quad(gpui::fill(
+                            gpui::Bounds::new(
                                 bounds.origin
                                     + gpui::point(
                                         px((x + 4) as f32 * module),
                                         px((y + 4) as f32 * module),
                                     ),
                                 gpui::size(px(module), px(module)),
-                            ))
-                            .background(gpui::black()),
-                        );
+                            ),
+                            gpui::black(),
+                        ));
                     }
                 }
             }

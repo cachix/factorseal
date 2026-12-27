@@ -8,8 +8,8 @@ use std::{
 };
 
 use gpui::{
-    App, Background, Bounds, ColorExt as _, Hsla, IntoElement, PathBuilder, Pixels, Window, canvas,
-    div, linear_color_stop, linear_gradient, point, prelude::*, px, rems, svg,
+    App, Background, Bounds, Hsla, IntoElement, PathBuilder, Pixels, Window, canvas, div,
+    linear_color_stop, linear_gradient, point, prelude::*, px, rems, svg,
 };
 use gpui_component::theme::Theme;
 
@@ -535,10 +535,10 @@ fn settle(time: f32, start: f32, end: f32) -> f32 {
 
 fn lift(ink: Hsla, amount: f32) -> Hsla {
     let mut color = ink;
-    color.lightness = if ink.lightness < 0.5 {
-        ink.lightness + amount
+    color.l = if ink.l < 0.5 {
+        ink.l + amount
     } else {
-        ink.lightness - amount
+        ink.l - amount
     }
     .clamp(0., 1.);
     color
@@ -658,7 +658,7 @@ impl Painter {
 
     fn colors(&self, item: &Visible) -> (Background, Hsla) {
         let ink = self.ink;
-        let dark = ink.lightness < 0.5;
+        let dark = ink.l < 0.5;
         let lit = item.normal.dot(LIGHT.normalized()).max(0.);
         let shaded = |amount_dark: f32, amount_light: f32| {
             let color = lift(ink, if dark { amount_dark } else { amount_light });

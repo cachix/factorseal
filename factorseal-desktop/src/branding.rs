@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use gpui::{ColorExt as _, Hsla, SharedString, px, rgb, rgb_to_hsla};
+use gpui::{Hsla, SharedString, px, rgb};
 use gpui_component::{IconNamed, scroll::ScrollbarMode, theme::Theme};
 
 pub(crate) const MARK_ASSET: &str = "factorseal-mark.svg";
@@ -168,7 +168,7 @@ static DEFINITION: LazyLock<Definition> = LazyLock::new(|| {
 });
 
 fn color(hex: u32) -> Hsla {
-    rgb_to_hsla(rgb(hex))
+    rgb(hex).into()
 }
 
 /// Apply `FactorSeal`'s Ink brand to the native component theme.
@@ -289,10 +289,8 @@ mod tests {
     #[test]
     fn paper_surfaces_stay_subtle_and_text_stays_readable() {
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
-            let mut theme = Theme {
-                mode,
-                ..Theme::default()
-            };
+            let mut theme = Theme::default();
+            theme.mode = mode;
             apply(&mut theme);
             for color in [
                 theme.background,
@@ -312,16 +310,14 @@ mod tests {
                 theme.info,
                 theme.ring,
             ] {
-                let rgb = gpui::hsla_to_rgba(color).color;
-                assert!((rgb.red - rgb.blue).abs() <= 14. / 255.);
-                assert!(
-                    rgb.red + f32::EPSILON >= rgb.green && rgb.green + f32::EPSILON >= rgb.blue
-                );
+                let rgb = color.to_rgb();
+                assert!((rgb.r - rgb.b).abs() <= 14. / 255.);
+                assert!(rgb.r + f32::EPSILON >= rgb.g && rgb.g + f32::EPSILON >= rgb.b);
             }
             for panel in [theme.sidebar, theme.muted] {
-                let rgb = gpui::hsla_to_rgba(panel).color;
-                assert!(rgb.red >= rgb.green && rgb.green >= rgb.blue);
-                assert!(rgb.red - rgb.blue <= 11. / 255.);
+                let rgb = panel.to_rgb();
+                assert!(rgb.r >= rgb.g && rgb.g >= rgb.b);
+                assert!(rgb.r - rgb.b <= 11. / 255.);
             }
             for text in [theme.foreground, theme.muted_foreground] {
                 for surface in [
@@ -342,12 +338,10 @@ mod tests {
             (ThemeMode::Light, 0x00f8_f5ee, 0x0015_1515, 0x0030_3030),
             (ThemeMode::Dark, 0x0015_1515, 0x00fa_f8f4, 0x00e6_e6e6),
         ] {
-            let mut theme = Theme {
-                mode,
-                font_family: "Test font".into(),
-                font_size: px(19.),
-                ..Theme::default()
-            };
+            let mut theme = Theme::default();
+            theme.mode = mode;
+            theme.font_family = "Test font".into();
+            theme.font_size = px(19.);
             apply(&mut theme);
             assert_eq!(theme.mode, mode);
             assert_eq!(theme.background, color(background));

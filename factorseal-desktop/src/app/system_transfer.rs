@@ -23,14 +23,13 @@ pub(super) fn setup(cx: &mut App) {
     cx.spawn(async move |cx| {
         while let Ok(event) = receiver.recv().await {
             cx.update(|cx| {
-                open_desktop(&OpenDesktop, cx);
-                let holder = Arc::clone(&cx.global::<DesktopWindow>().view);
-                let view = holder.lock().ok().and_then(|view| view.clone());
-                if let Some(view) = view {
-                    view.update(cx, |view, cx| view.system_transfer_event(event, cx));
-                } else {
-                    apple_exchange::finish();
-                }
+                present_desktop(cx, move |view, cx| {
+                    if let Some(view) = view {
+                        view.update(cx, |view, cx| view.system_transfer_event(event, cx));
+                    } else {
+                        apple_exchange::finish();
+                    }
+                });
             });
         }
     })

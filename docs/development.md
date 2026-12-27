@@ -1,7 +1,7 @@
 # Development
 
 On Linux, use [devenv](https://devenv.sh). On macOS and Windows, install Rust
-1.97 or later and run the same `cargo` commands without `devenv shell --`.
+1.101 or later and run the same `cargo` commands without `devenv shell --`.
 On macOS, run Desktop from `packaging/macos/Factorseal.xcodeproj` in Xcode 26 or
 later. The Keychain refuses an unsigned binary.
 
@@ -70,11 +70,16 @@ CI checks the package and OpenPAM entry points without changing host policy.
 Desktop uses the XDG FileChooser portal through GPUI. Install a portal backend
 that implements FileChooser to use file dialogs on Linux.
 
-Desktop uses ashpd 0.14 with zbus 6 for settings and screenshots. GPUI,
-its components and oo7 still depend on ashpd 0.13, whose crates.io release
-uses zbus 5. The other zbus 5 paths (DEP-7) are oo7 and AT-SPI accessibility.
-See the [dependency policy](../security/dependency-exceptions.toml) for the
-current RustSec exceptions and migration tasks.
+The GPUI 0.3.0 patches backport ashpd 0.14 for portals and Skrifa for
+font lookup and color glyph detection. The renderer pins cosmic-text for
+fontdb 0.24, which includes its own subset of the old font parser. The Unix
+AccessKit patch uses the AT-SPI port to zbus 6.
+
+As compatible releases reach crates.io, remove the corresponding patches
+and Nix hashes. Verify that only zbus 6 remains, that `ttf-parser` stays
+out of Cargo.lock, and that SVG fallback and color fonts still render.
+Run `python3 scripts/check-dependencies.py` and review the
+[dependency policy](../security/dependency-exceptions.toml).
 
 See also [Packaging](../packaging/README.md),
 [Android and iOS](../factorseal-mobile/README.md),

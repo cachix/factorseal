@@ -7,28 +7,19 @@ use crate::controls::text_field;
 use factorseal::security::LockedBytes;
 use gpui::{
     App, Bounds, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle,
-    Focusable, KeyDownEvent, MouseButton, Pixels, Point, ShapedText, SharedString, TextRun,
-    UTF16Selection, Window, canvas, div, prelude::*, px, rems,
+    Focusable, KeyDownEvent, MouseButton, Pixels, Point, SharedString, TextRun, UTF16Selection,
+    Window, WrappedLine, canvas, div, prelude::*, px, rems,
 };
 use gpui_component::{ActiveTheme as _, input::InputEvent, tooltip::Tooltip};
 use std::ops::{Deref, Range};
 use zeroize::Zeroizing;
 
 fn line_x_for_index(line: &gpui::ShapedLine, index: usize) -> Pixels {
-    line.platform_layout
-        .caret_bounds(
-            gpui::CaretPosition::attached_to_next_cluster(index.min(line.len())),
-            line.font_size,
-        )
-        .map_or(line.width, |bounds| bounds.origin.x)
+    line.x_for_index(index.min(line.len()))
 }
 
 fn line_index_for_x(line: &gpui::ShapedLine, x: Pixels) -> usize {
-    let height = line.font_size.max(px(1.));
-    line.platform_layout
-        .caret_from_pixel_point(gpui::point(x, height / 2.), height)
-        .unwrap_or_else(|caret| caret)
-        .index
+    line.closest_index_for_x(x)
 }
 
 fn fitting_index(line: &gpui::ShapedLine, text: &str, width: Pixels) -> usize {
@@ -63,6 +54,19 @@ fn rendered_index(value: &str, index: usize, masked: bool) -> usize {
     }
 }
 
+fn source_index(value: &str, index: usize, masked: bool) -> usize {
+    if masked {
+        value
+            .char_indices()
+            .nth(index / "•".len())
+            .map_or(value.len(), |(i, _)| i)
+    } else if value.is_char_boundary(index) {
+        index
+    } else {
+        value.len()
+    }
+}
+
 fn shaped_text(value: &str, masked: bool, wrap: bool) -> String {
     rendered_text(value, masked).replace(|c| c == '\r' || (c == '\n' && !wrap), " ")
 }
@@ -70,16 +74,78 @@ fn shaped_text(value: &str, masked: bool, wrap: bool) -> String {
 const LINE_HEIGHT: gpui::Rems = rems(20. / 16.);
 const ELLIPSIS: &str = "…";
 
-fn wrapped_position(lines: &ShapedText, index: usize, line_height: Pixels) -> Point<Pixels> {
-    lines
-        .visual_position_for_byte_index(index, line_height)
-        .unwrap_or_default()
+// GPUI shapes one WrappedLine per paragraph. Its indices exclude the
+// newline between paragraphs, but the input buffer counts that byte.
+fn wrapped_position(lines: &[WrappedLine], mut index: usize, line_height: Pixels) -> Point<Pixels> {
+    let mut origin = Point::default();
+    for line in lines {
+        if index <= line.len() {
+            return origin
+                + line
+                    .position_for_index(index, line_height)
+                    .unwrap_or_default();
+        }
+        index -= line.len() + 1;
+        origin.y += line.size(line_height).height;
+    }
+    origin
 }
 
-fn wrapped_index_for_point(lines: &ShapedText, point: Point<Pixels>, line_height: Pixels) -> usize {
-    lines
-        .closest_byte_index_for_pixel_point(point, line_height)
-        .unwrap_or_else(|index| index)
+fn wrapped_index_for_point(
+    lines: &[WrappedLine],
+    mut point: Point<Pixels>,
+    line_height: Pixels,
+) -> usize {
+    let mut start = 0usize;
+    for line in lines {
+        let height = line.size(line_height).height;
+        if point.y < height {
+            return start
+                + line
+                    .closest_index_for_position(point, line_height)
+                    .unwrap_or_else(|index| index);
+        }
+        start += line.len() + 1;
+        point.y -= height;
+    }
+    start.saturating_sub(1)
+}
+
+fn selection_rects(
+    lines: &[WrappedLine],
+    selection: Range<usize>,
+    line_height: Pixels,
+) -> Vec<Bounds<Pixels>> {
+    let mut rects = Vec::new();
+    let mut start = 0;
+    let mut y = px(0.);
+    for line in lines {
+        if start >= selection.end {
+            break;
+        }
+        let layout = &line.unwrapped_layout;
+        let mut row_start = 0;
+        let breaks = line
+            .wrap_boundaries
+            .iter()
+            .map(|boundary| layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index);
+        for row_end in breaks.chain([line.len()]) {
+            let from = selection.start.saturating_sub(start).max(row_start);
+            let to = selection.end.saturating_sub(start).min(row_end);
+            if from < to {
+                let x = layout.x_for_index(from);
+                let right = layout.x_for_index(to);
+                rects.push(Bounds::new(
+                    gpui::point(x.min(right) - layout.x_for_index(row_start), y),
+                    gpui::size((right - x).abs(), line_height),
+                ));
+            }
+            row_start = row_end;
+            y += line_height;
+        }
+        start += line.len() + 1;
+    }
+    rects
 }
 
 const MAX_BYTES: usize = 64 * 1024;
@@ -161,7 +227,7 @@ pub(crate) struct SecretInputState {
     reversed: bool,
     last_layout: Option<(gpui::ShapedLine, Point<Pixels>)>,
     wrap: bool,
-    last_wrapped: Option<(ShapedText, Point<Pixels>, Pixels)>,
+    last_wrapped: Option<(Vec<WrappedLine>, Point<Pixels>, Pixels)>,
     truncated: bool,
 }
 pub(crate) struct CancelEdit;
@@ -309,30 +375,21 @@ impl SecretInputState {
     fn wraps(&self) -> bool {
         self.wrap && (self.read_only || !self.masked)
     }
+    fn rendered_selection(&self) -> Range<usize> {
+        let display = |index| rendered_index(&self.secret.text, index, self.masked);
+        display(self.selection.start)..display(self.selection.end)
+    }
     fn byte_index_for_point(&self, point: Point<Pixels>) -> usize {
-        if self.wraps()
+        let index = if self.wraps()
             && let Some((lines, origin, line_height)) = &self.last_wrapped
         {
-            let index = wrapped_index_for_point(lines, point - *origin, *line_height);
-            return if self.secret.text.is_char_boundary(index) {
-                index
-            } else {
-                self.secret.text.len()
-            };
-        }
-        let Some((line, origin)) = &self.last_layout else {
+            wrapped_index_for_point(lines, point - *origin, *line_height)
+        } else if let Some((line, origin)) = &self.last_layout {
+            line_index_for_x(line, point.x - origin.x)
+        } else {
             return self.secret.text.len();
         };
-        let index = line_index_for_x(line, point.x - origin.x);
-        if !self.masked {
-            return index.min(self.secret.text.len());
-        }
-        let index = index / "•".len();
-        self.secret
-            .text
-            .char_indices()
-            .nth(index)
-            .map_or(self.secret.text.len(), |(i, _)| i)
+        source_index(&self.secret.text, index, self.masked)
     }
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
@@ -609,11 +666,12 @@ impl Render for SecretInputState {
                                 background_color: None,
                                 underline: None,
                                 strikethrough: None,
-                                letter_spacing: style.letter_spacing,
                             };
                             let shape = |text: SharedString| {
                                 let runs = [run(text.len())];
-                                window.text_system().shape_line(text, font_size, &runs)
+                                window
+                                    .text_system()
+                                    .shape_line(text, font_size, &runs, None)
                             };
                             let line = shape(text.clone());
                             if !truncate || line.width <= bounds.size.width {
@@ -626,10 +684,7 @@ impl Render for SecretInputState {
                         move |bounds, (line, truncated), window, cx| {
                             let input = entity.read(cx);
                             let focus = input.focus.clone();
-                            let display_index =
-                                |index| rendered_index(&input.secret.text, index, input.masked);
-                            let selection = display_index(input.selection.start)
-                                ..display_index(input.selection.end);
+                            let selection = input.rendered_selection();
                             let caret = line_x_for_index(
                                 &line,
                                 if input.reversed {
@@ -646,23 +701,23 @@ impl Render for SecretInputState {
                             let origin = bounds.origin - gpui::point(offset, px(0.));
                             if focus.is_focused(window) {
                                 if selection.is_empty() {
-                                    window.paint_quad(
-                                        gpui::PaintQuad::new(Bounds::new(
+                                    window.paint_quad(gpui::fill(
+                                        Bounds::new(
                                             origin + gpui::point(caret, px(0.)),
                                             gpui::size(px(1.), bounds.size.height),
-                                        ))
-                                        .background(cx.theme().foreground),
-                                    );
+                                        ),
+                                        cx.theme().foreground,
+                                    ));
                                 } else {
-                                    for selected_bounds in line
-                                        .platform_layout
-                                        .selection_bounds(selection, bounds.size.height)
-                                    {
-                                        window.paint_quad(
-                                            gpui::PaintQuad::new(selected_bounds + origin)
-                                                .background(cx.theme().selection),
-                                        );
-                                    }
+                                    let start = line_x_for_index(&line, selection.start);
+                                    let end = line_x_for_index(&line, selection.end);
+                                    window.paint_quad(gpui::fill(
+                                        Bounds::new(
+                                            origin + gpui::point(start.min(end), px(0.)),
+                                            gpui::size((end - start).abs(), bounds.size.height),
+                                        ),
+                                        cx.theme().selection,
+                                    ));
                                 }
                             }
                             window.handle_input(
@@ -722,9 +777,8 @@ impl SecretInputState {
                     background_color: None,
                     underline: None,
                     strikethrough: None,
-                    letter_spacing: style.letter_spacing,
                 };
-                window
+                let lines = window
                     .text_system()
                     .shape_text(
                         text,
@@ -733,7 +787,8 @@ impl SecretInputState {
                         Some(bounds.size.width),
                         None,
                     )
-                    .ok()
+                    .ok()?;
+                Some(lines.into_vec())
             },
             move |bounds, lines, window, cx| {
                 let Some(lines) = lines else {
@@ -742,35 +797,35 @@ impl SecretInputState {
                 let input = entity.read(cx);
                 let focus = input.focus.clone();
                 if focus.is_focused(window) {
-                    if input.selection.is_empty() {
-                        let caret = wrapped_position(&lines, input.selection.end, line_height);
-                        window.paint_quad(
-                            gpui::PaintQuad::new(Bounds::new(
-                                bounds.origin + caret,
-                                gpui::size(px(1.), line_height),
-                            ))
-                            .background(cx.theme().foreground),
-                        );
+                    let selection = input.rendered_selection();
+                    if selection.is_empty() {
+                        let caret = wrapped_position(&lines, selection.end, line_height);
+                        window.paint_quad(gpui::fill(
+                            Bounds::new(bounds.origin + caret, gpui::size(px(1.), line_height)),
+                            cx.theme().foreground,
+                        ));
                     } else {
-                        for selected_bounds in
-                            lines.selection_bounds(input.selection.clone(), line_height)
-                        {
-                            window.paint_quad(
-                                gpui::PaintQuad::new(selected_bounds + bounds.origin)
-                                    .background(cx.theme().selection),
-                            );
+                        for selected_bounds in selection_rects(&lines, selection, line_height) {
+                            window.paint_quad(gpui::fill(
+                                selected_bounds + bounds.origin,
+                                cx.theme().selection,
+                            ));
                         }
                     }
                 }
                 window.handle_input(&focus, ElementInputHandler::new(bounds, entity.clone()), cx);
-                let _ = lines.paint(
-                    bounds.origin,
-                    line_height,
-                    gpui::TextAlign::Left,
-                    Some(bounds),
-                    window,
-                    cx,
-                );
+                let mut origin = bounds.origin;
+                for line in &lines {
+                    let _ = line.paint(
+                        origin,
+                        line_height,
+                        gpui::TextAlign::Left,
+                        Some(bounds),
+                        window,
+                        cx,
+                    );
+                    origin.y += line.size(line_height).height;
+                }
                 entity.update(cx, |input, _| {
                     input.last_wrapped = Some((lines, bounds.origin, line_height));
                 });
@@ -792,9 +847,13 @@ mod tests {
     use super::*;
 
     fn text_system() -> std::sync::Arc<gpui::TextSystem> {
-        let system = std::sync::Arc::new(gpui::TextSystem::new(std::sync::Arc::new(
-            gpui_ce_parley::ParleyTextSystem::without_system_fonts(),
-        )));
+        // The macOS benchmark helper creates an AppKit platform, which requires
+        // the main thread. The text renderer itself can run on a test thread.
+        #[cfg(target_os = "macos")]
+        let renderer = std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new());
+        #[cfg(not(target_os = "macos"))]
+        let renderer = gpui_platform::bench_text_system();
+        let system = std::sync::Arc::new(gpui::TextSystem::new(renderer));
         system
             .add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!(
                 "../../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf"
@@ -806,10 +865,10 @@ mod tests {
     #[test]
     fn wrapped_carets_round_trip_across_unicode_and_hard_breaks() {
         let system = gpui::WindowTextSystem::new(text_system());
-        let text = "abé🙂\nsecond line wraps here";
+        let text = "abé🙂\n\nsecond line wraps here\n";
         let lines = system
             .shape_text(
-                text,
+                text.into(),
                 px(16.),
                 &[TextRun {
                     len: text.len(),
@@ -819,7 +878,12 @@ mod tests {
                 None,
             )
             .unwrap();
-        assert!(lines.line_count() > 2);
+        assert!(lines.iter().any(|line| !line.wrap_boundaries.is_empty()));
+        let selected = selection_rects(&lines, 2..text.len(), px(20.));
+        assert_eq!(selected[0].origin.x, wrapped_position(&lines, 2, px(20.)).x);
+        assert_eq!(selected[1].origin.y, px(40.));
+        assert_eq!(selected.len(), 2 + lines[2].wrap_boundaries.len());
+        assert!(selected.iter().all(|rect| rect.size.width > px(0.)));
         for index in text
             .char_indices()
             .map(|(index, _)| index)
@@ -842,13 +906,13 @@ mod tests {
                 len: display.len(),
                 ..Default::default()
             }],
+            None,
         );
         assert_eq!(line.text.as_ref(), "•".repeat(secret.chars().count()));
-        for index in (0..=secret.chars().count()).map(|index| index * "•".len()) {
-            assert_eq!(
-                line_index_for_x(&line, line_x_for_index(&line, index)),
-                index
-            );
+        for offset in secret.char_indices().map(|(i, _)| i).chain([secret.len()]) {
+            let index = rendered_index(secret, offset, true);
+            let hit = line_index_for_x(&line, line_x_for_index(&line, index));
+            assert_eq!(source_index(secret, hit, true), offset);
         }
     }
 

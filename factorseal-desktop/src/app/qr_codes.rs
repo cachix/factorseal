@@ -433,7 +433,6 @@ impl DesktopView {
             .border_2()
             .border_color(theme.ring)
             .bg(theme.background.opacity(0.92))
-            .transitions(|transitions| transitions.opacity(crate::motion::hover()))
             .opacity(0.)
             .drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.opacity(1.))
             .on_drop(cx.listener(|view, paths: &gpui::ExternalPaths, _, cx| {

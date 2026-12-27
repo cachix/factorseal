@@ -37,10 +37,10 @@ use clap::Parser;
 use gpui::{AssetSource, SharedString};
 
 #[cfg(not(target_family = "wasm"))]
-use gpui_component_assets::Assets as ComponentIcons;
+use gpui_kit_assets::Assets as ComponentIcons;
 
 #[cfg(target_family = "wasm")]
-gpui_component_assets::icon_assets!(
+gpui_kit_assets::icon_assets!(
     ComponentIcons,
     [
         ALargeSmall,
@@ -450,6 +450,7 @@ fn main() {
     gpui_platform::single_threaded_web()
         .with_assets(Assets)
         .run(move |cx| {
+            let _ = keymap::BROWSER_OS.set(cx.platform_info().os);
             app::setup(
                 runtime::RuntimeConfig::browser(),
                 matches!(site::demo(), site::Demo::Access | site::Demo::Browser),

@@ -3,8 +3,7 @@ use gpui::{
     Window, div, prelude::*, rems,
 };
 use gpui_component::{
-    ActiveTheme as _, Colorize as _, Disableable as _, IconName, IndexPath, Sizable as _,
-    StyledExt as _,
+    ActiveTheme as _, Disableable as _, IconName, IndexPath, Sizable as _, StyledExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     kbd::Kbd,
@@ -191,9 +190,10 @@ fn record(shortcut: Shortcut, keystroke: &Keystroke, settings: &DesktopSettings)
     if defaults.len() == 1 && keymap::same(&defaults[0], keystroke) {
         changed.shortcuts.remove(shortcut.id());
     } else {
-        changed
-            .shortcuts
-            .insert(shortcut.id().to_owned(), keystroke.unparse());
+        changed.shortcuts.insert(
+            shortcut.id().to_owned(),
+            keystroke.unparse(keymap::host_os()),
+        );
     }
     Recorded::Saved(changed)
 }
@@ -389,7 +389,12 @@ impl SettingsView {
             .max_w_full()
             .flex_none()
             .rounded(theme.radius)
-            .hover(|style| style.ring(gpui::px(1.)).ring_color(theme.muted_foreground))
+            .hover(|style| {
+                style.shadow(vec![
+                    gpui::BoxShadow::new(gpui::px(0.), gpui::px(0.), theme.muted_foreground)
+                        .spread_radius(gpui::px(1.)),
+                ])
+            })
             .child(
                 Select::new(&self.controls[index])
                     .accessibility_label(label)

@@ -32,7 +32,7 @@
   languages.rust = {
     enable = true;
     channel = "stable";
-    version = "1.99.0";
+    version = "1.101.0";
     targets = [ "x86_64-pc-windows-msvc" "wasm32-unknown-unknown" ];
   };
 

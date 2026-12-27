@@ -2,7 +2,10 @@
 use super::*;
 
 #[derive(Default)]
-struct BrowserWindow(Option<(AnyWindowHandle, gpui::Entity<BrowserView>)>);
+struct BrowserWindow {
+    current: Option<(AnyWindowHandle, gpui::Entity<BrowserView>)>,
+    opening: Option<super::super::approval_window::Opening>,
+}
 impl Global for BrowserWindow {}
 
 struct BrowserView {
@@ -25,7 +28,8 @@ pub(super) fn setup(cx: &mut App) {
 }
 
 fn close(cx: &mut App) {
-    if let Some((handle, view)) = cx.global_mut::<BrowserWindow>().0.take() {
+    cx.global_mut::<BrowserWindow>().opening = None;
+    if let Some((handle, view)) = cx.global_mut::<BrowserWindow>().current.take() {
         view.update(cx, |view, cx| {
             view.password.update(cx, SecretInputState::clear);
         });
@@ -58,11 +62,11 @@ pub(super) fn sync(request: Option<Prompt>, cx: &mut App) {
     // is something to approve: a page with no stored login must not take the
     // foreground from the browser, only to close again.
     if matches!(request.state.as_str(), "reading" | "decoding" | "matching")
-        && cx.global::<BrowserWindow>().0.is_none()
+        && cx.global::<BrowserWindow>().current.is_none()
     {
         return;
     }
-    if let Some((_, view)) = cx.global::<BrowserWindow>().0.clone() {
+    if let Some((_, view)) = cx.global::<BrowserWindow>().current.clone() {
         if view.read(cx).request.session == request.session
             && view.read(cx).request.generation == request.generation
         {
@@ -93,15 +97,15 @@ pub(super) fn sync(request: Option<Prompt>, cx: &mut App) {
         }
         close(cx);
     }
-    open(&request, &snapshot, cx);
+    open(request, cx);
 }
 
-fn open(request: &Prompt, snapshot: &Snapshot, cx: &mut App) {
+fn open(request: Prompt, cx: &mut App) {
     let session = request.session.clone();
     let generation = request.generation;
-    let mut entity = None;
-    let mut build = |window: &mut Window, cx: &mut App| {
-        let session = session.clone();
+    let build = move |_, window: &mut Window, cx: &mut App| {
+        let snapshot = cx.global::<DesktopWindow>().snapshot.clone();
+        let session = request.session.clone();
         window.on_window_should_close(cx, move |_, cx| {
             let session = session.clone();
             cx.defer(move |cx| deny(&session, generation, cx));
@@ -141,10 +145,11 @@ fn open(request: &Prompt, snapshot: &Snapshot, cx: &mut App) {
                 _submit: submit,
             }
         });
-        entity = Some(view.clone());
+        let state = cx.global_mut::<BrowserWindow>();
+        state.opening = None;
+        state.current = Some((window.window_handle(), view.clone()));
         cx.new(|cx| Root::new(view, window, cx))
     };
-    let layered = cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some();
     let options = |layered, cx: &App| {
         super::super::approval_window::options(
             layered,
@@ -154,17 +159,15 @@ fn open(request: &Prompt, snapshot: &Snapshot, cx: &mut App) {
             cx,
         )
     };
-    let mut opened = cx.open_window(options(layered, cx), &mut build);
-    if opened.is_err() && layered {
-        opened = cx.open_window(options(false, cx), &mut build);
-    }
-    match opened {
-        Ok(handle) => cx.global_mut::<BrowserWindow>().0 = Some((handle.into(), entity.unwrap())),
-        Err(error) => {
+    cx.global_mut::<BrowserWindow>().opening = Some(super::super::approval_window::open(
+        options,
+        build,
+        move |error, cx| {
             eprintln!("FactorSeal: could not open browser approval window: {error}");
-            deny(&request.session, request.generation, cx);
-        }
-    }
+            deny(&session, generation, cx);
+        },
+        cx,
+    ));
 }
 
 impl BrowserView {

@@ -688,7 +688,7 @@ impl<V> Draft<V> {
         self.sections
             .iter()
             .find(|section| section.rows.iter().any(|row| row.key == key))
-            .map(|section| {
+            .map_or_default(|section| {
                 section
                     .rows
                     .iter()
@@ -696,7 +696,6 @@ impl<V> Draft<V> {
                     .map(|row| row.key)
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     pub(super) fn move_row(&mut self, key: usize, target: usize) -> bool {
@@ -1305,7 +1304,6 @@ pub(super) fn shown_on_hover(
 ) -> gpui::Stateful<Div> {
     element
         .id(id)
-        .transitions(|transitions| transitions.opacity(crate::motion::hover()))
         .opacity(if shown { 1. } else { 0. })
         .when(!shown, |element| {
             element.group_hover(group, |style| style.opacity(1.))
@@ -1319,7 +1317,6 @@ fn hidden_on_hover(
 ) -> gpui::Stateful<Div> {
     element
         .id(id)
-        .transitions(|transitions| transitions.opacity(crate::motion::hover()))
         .opacity(1.)
         .group_hover(group, |style| style.opacity(0.))
 }
@@ -1344,7 +1341,6 @@ fn value_fill(
         .rounded(theme.radius)
         .border_1()
         .bg(theming::input_background(cx))
-        .transitions(|transitions| transitions.border_color(crate::motion::hover()))
         .border_color(if focused {
             theme.muted_foreground
         } else {
@@ -1353,16 +1349,16 @@ fn value_fill(
         .when(!focused, |fill| {
             fill.group_hover(group, move |style| style.border_color(hover))
         })
-        .child(
-            div()
-                .id(SharedString::from(format!("{name}-tint")))
-                .size_full()
-                .rounded(theme.radius)
-                .transitions(|transitions| transitions.bg(crate::motion::change()))
-                .bg(theme
-                    .foreground
-                    .opacity(if changed { CHANGED_TINT } else { 0. })),
-        )
+        .child(crate::motion::change(
+            SharedString::from(format!("{name}-tint")),
+            theme
+                .foreground
+                .opacity(if changed { CHANGED_TINT } else { 0. }),
+            {
+                let radius = theme.radius;
+                move |color| div().size_full().rounded(radius).bg(color)
+            },
+        ))
 }
 
 fn placeholder(field_type: &PersonalFieldType) -> &'static str {
@@ -2673,14 +2669,13 @@ impl DesktopView {
             .personal_detail
             .item()
             .filter(|_| !editor.is_new())
-            .map(|item| {
+            .map_or_default(|item| {
                 let values = self.editor_values(cx);
                 (
                     editor.draft.changed(item, &values),
                     editor.draft.replaced(item, &values),
                 )
-            })
-            .unwrap_or_default();
+            });
         let expiry = editor.draft.expiry_pair();
         let year = expiry.map(|(_, year)| year);
         let mut groups = v_flex().w_full().gap_4();
@@ -2974,9 +2969,6 @@ impl DesktopView {
                     .child(
                         div()
                             .id(("editor-grip-color", key))
-                            .transitions(|transitions| {
-                                transitions.text_color(crate::motion::hover())
-                            })
                             .text_color(theme.muted_foreground)
                             .group_hover(grip_group, |style| style.text_color(grip_hover))
                             .child(Icon::from(Glyph::Grip).small()),
@@ -3077,12 +3069,11 @@ impl DesktopView {
             .group(row_group)
             .children(scroll_to)
             .children(anchor)
-            .child(
-                field_label(handle, label, label_color)
-                    .id(("editor-label", key))
-                    .transitions(|transitions| transitions.text_color(crate::motion::change()))
-                    .text_color(label_color),
-            )
+            .child(crate::motion::change(
+                ("editor-label", key),
+                label_color,
+                move |color| field_label(handle, label, color),
+            ))
             .child(
                 field_body()
                     .child(

@@ -12,7 +12,7 @@ if ! command -v rustup >/dev/null 2>&1; then
   sh "$build_tools/rustup-init.sh" -y --no-modify-path --profile minimal --default-toolchain none
 fi
 export PATH="$HOME/.cargo/bin:$PATH"
-export RUSTUP_TOOLCHAIN=1.99.0
+export RUSTUP_TOOLCHAIN=1.101.0
 rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
 
 curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \

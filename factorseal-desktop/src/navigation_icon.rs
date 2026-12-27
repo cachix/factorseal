@@ -1,4 +1,4 @@
-use gpui::{InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, div};
+use gpui::{IntoElement, ParentElement as _, Styled as _, div};
 use gpui_component::{Icon, IconName};
 
 use crate::branding::Glyph;
@@ -65,24 +65,20 @@ navigation_icons! {
 
 impl NavigationIcon {
     pub(crate) fn render(self, selected: bool) -> impl IntoElement {
-        let layer = |id: &'static str, icon: Icon, visible: bool| {
+        crate::motion::change("icon-selection", f32::from(selected), move |amount| {
+            let layer = |icon: Icon, opacity: f32| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .opacity(opacity)
+                    .child(icon.size_full())
+            };
             div()
-                .id(id)
-                .absolute()
-                .inset_0()
-                .opacity(if visible { 1. } else { 0. })
-                .transitions(|style| style.opacity(crate::motion::hover()))
-                .child(icon.size_full())
-        };
-        div()
-            .relative()
-            .flex_none()
-            .size_4()
-            .child(layer("outline", self.outline(), !selected))
-            .child(layer(
-                "filled",
-                Icon::default().path(self.asset()),
-                selected,
-            ))
+                .relative()
+                .flex_none()
+                .size_4()
+                .child(layer(self.outline(), 1. - amount))
+                .child(layer(Icon::default().path(self.asset()), amount))
+        })
     }
 }

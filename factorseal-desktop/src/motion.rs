@@ -1,13 +1,12 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationElement, AnimationExt as _, ElementId, Hsla, IntoElement, Motion,
-    ParentElement, Styled,
+    Animation, AnimationElement, AnimationExt as _, ElementId, Hsla, IntoElement, ParentElement,
+    Styled,
 };
 use gpui_component::animation::ease_out_cubic;
 
 const ENTER_DURATION: Duration = Duration::from_millis(160);
-const HOVER_DURATION: Duration = Duration::from_millis(120);
 pub(crate) const LEAVE_DURATION: Duration = Duration::from_millis(140);
 
 pub(crate) fn enter<E: IntoElement + Styled + 'static>(
@@ -41,12 +40,42 @@ pub(crate) fn leave<E: IntoElement + Styled + 'static>(
     })
 }
 
-pub(crate) fn change() -> Motion {
-    Motion::new(ENTER_DURATION).with_easing(ease_out_cubic)
+// Sample the transition while GPUI has the parent element's state in scope.
+// The first render starts at the target, so mounting a row never flashes.
+#[derive(IntoElement)]
+struct AnimatedValue<T: gpui_base::Interpolate + PartialEq + 'static> {
+    id: ElementId,
+    target: T,
+    render: Box<dyn FnOnce(T) -> gpui::AnyElement>,
 }
 
-pub(crate) fn hover() -> Motion {
-    Motion::new(HOVER_DURATION).with_easing(ease_out_cubic)
+impl<T: gpui_base::Interpolate + PartialEq + 'static> gpui::RenderOnce for AnimatedValue<T> {
+    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        let value = gpui_base::transition(
+            self.id,
+            self.target,
+            gpui_base::Transition::new(ENTER_DURATION),
+            window,
+            cx,
+        );
+        (self.render)(value)
+    }
+}
+
+pub(crate) fn change<T, E>(
+    id: impl Into<ElementId>,
+    target: T,
+    render: impl FnOnce(T) -> E + 'static,
+) -> impl IntoElement
+where
+    T: gpui_base::Interpolate + PartialEq + 'static,
+    E: IntoElement,
+{
+    AnimatedValue {
+        id: id.into(),
+        target,
+        render: Box::new(move |value| render(value).into_any_element()),
+    }
 }
 
 pub(crate) fn copy_check(copy: u64, color: Hsla) -> impl IntoElement {
