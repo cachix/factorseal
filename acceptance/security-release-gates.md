@@ -53,8 +53,9 @@ hardware acceptance or independent review.
 
 Current automated verification is recorded by [CI](../.github/workflows/ci.yml)
 and the [daily dependency check](../.github/workflows/dependency-security.yml).
-The dependency checker reports six explicitly tracked maintenance exceptions;
-these are not vulnerability fixes. Automated tests and cross-compilation are
+The dependency checker permits only [listed maintenance advisories](../security/dependency-exceptions.toml)
+for exact package versions until their expiry dates. Vulnerability findings
+always fail the check. Automated tests and cross-compilation are
 not evidence of native GUI/Windows/macOS execution or physical TPM, Secure
 Enclave, Android or two-account acceptance.
 
