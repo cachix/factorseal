@@ -3073,6 +3073,7 @@ dependencies = [
  "gpui_ce_ios",
  "gpui_ce_mobile",
  "gpui_ce_parley",
+ "gpui_ce_wgpu",
  "hardwareseal",
  "hex",
  "jiff 0.2.35",

@@ -1,4 +1,6 @@
 # gpui_ce_wgpu 0.3.0 from crates.io without its tests, benches and examples.
+# The one change is src/pipeline_store.rs and its use, so that an app can keep
+# compiled pipelines between starts. Remove this copy once a release has that.
 
 [package]
 edition = "2024"

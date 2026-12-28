@@ -715,6 +715,8 @@ impl WgpuContext {
             .using_resolution(adapter.limits())
             .using_alignment(adapter.limits());
 
+        required_features |= adapter.features() & crate::pipeline_store::required_features();
+
         // Merge application-requested requirements.
         if let Some(reqs) = extra_requirements {
             required_features |= reqs.features;

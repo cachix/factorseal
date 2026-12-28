@@ -66,7 +66,7 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
         }
     };
 
-    private native void attach(long id, String directory, boolean autofill, String request);
+    private native void attach(long id, String directory, String cache, boolean autofill, String request);
     private native void showSurface(long id, Surface surface, float density);
     private native void removeSurface(long id);
     private native void active(long id, boolean active);
@@ -199,7 +199,8 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
             }
         }
         sendSystemColors();
-        attach(windowId, FactorSealApplication.vaultDirectory(this), isAutofill(), request);
+        // Android empties this folder when the app or the system is updated.
+        attach(windowId, FactorSealApplication.vaultDirectory(this), getCodeCacheDir().getPath(), isAutofill(), request);
         surface.getHolder().addCallback(this);
         setContentView(frame);
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);

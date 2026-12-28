@@ -20,11 +20,23 @@ pub extern "system" fn Java_com_cachix_factorseal_android_GpuiActivity_attach(
     activity: JObject<'_>,
     id: u64,
     directory: JString<'_>,
+    cache: JString<'_>,
     autofill: bool,
     request: JString<'_>,
 ) {
     env.with_env(|env| -> Result<(), Error> {
         let directory = directory.try_to_string(env)?;
+        let pipelines = std::path::PathBuf::from(cache.try_to_string(env)?).join("pipelines");
+        // SAFETY: the file is private to the app and load returns only what save wrote.
+        unsafe {
+            gpui_wgpu::set_pipeline_store(gpui_wgpu::PipelineStore {
+                load: Box::new({
+                    let file = pipelines.clone();
+                    move || crate::pipelines::load(&file)
+                }),
+                save: Box::new(move |data| crate::pipelines::save(&pipelines, data)),
+            });
+        }
         if let Err(error) = host::set_activity(env, id, &activity) {
             env.throw(error)?;
             return Ok(());

@@ -411,6 +411,8 @@ impl WgpuPipelines {
             shader::DataLayout::Surface => &surface_layout,
             shader::DataLayout::Blur => &blur_layout,
         };
+        let store = crate::pipeline_store::open(device);
+        let cache = store.as_ref().map(|(_, cache)| cache);
         let create =
             |specification: shader::Pipeline, target: &wgpu::ColorTargetState, samples, module| {
                 create_render_pipeline(
@@ -420,10 +422,11 @@ impl WgpuPipelines {
                     target,
                     samples,
                     module,
+                    cache,
                 )
             };
 
-        Self {
+        let pipelines = Self {
             quads: create(shader::QUADS, &scene_target, 1, &shader_module),
             smoothed_quads: create(shader::SMOOTHED_QUADS, &scene_target, 1, &shader_module),
             shadows: create(shader::SHADOWS, &scene_target, 1, &shader_module),
@@ -480,7 +483,13 @@ impl WgpuPipelines {
                 1,
                 &shader_module,
             ),
+        };
+        if let Some((store, cache)) = &store
+            && let Some(data) = cache.get_data()
+        {
+            (store.save)(&data);
         }
+        pipelines
     }
 }
 
@@ -568,6 +577,7 @@ fn create_render_pipeline(
     color_target: &wgpu::ColorTargetState,
     sample_count: u32,
     module: &wgpu::ShaderModule,
+    cache: Option<&wgpu::PipelineCache>,
 ) -> WgpuRenderPipeline {
     let raw = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(specification.label),
@@ -597,7 +607,7 @@ fn create_render_pipeline(
             ..Default::default()
         },
         multiview_mask: None,
-        cache: None,
+        cache,
     });
     WgpuRenderPipeline { raw, specification }
 }
