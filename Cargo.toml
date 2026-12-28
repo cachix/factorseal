@@ -21,7 +21,7 @@ members = [
     "factorseal-mobile/core",
 ]
 resolver = "2"
-exclude = ["fuzz"]
+exclude = ["crates/gpui_ce_wgpu", "fuzz"]
 
 [features]
 fuzzing = ["vault-store", "key-protection", "vault-client", "transfer", "personal-sync", "dep:secret-service-protocol", "hardwareseal/fuzzing"]
@@ -330,6 +330,8 @@ accesskit_unix = { git = "https://github.com/domenkozar/accesskit", rev = "65c40
 # takes a clock from one and nothing from the other. Remove both with GPUI CE.
 chrono = { path = "crates/chrono-compat" }
 ttf-parser = { path = "crates/ttf-parser-compat" }
+# The renderer of GPUI CE, carried to keep compiled pipelines between starts.
+gpui_ce_wgpu = { path = "crates/gpui_ce_wgpu" }
 # Windows route discovery without WMI: https://github.com/n0-computer/net-tools/pull/226
 netwatch = { git = "https://github.com/domenkozar/net-tools.git", rev = "199444a9709347156d1f6e7168bdfcc0259fb1d8" }
 # Use pastey through the macro names transitive dependencies still expect.
