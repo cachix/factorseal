@@ -6,8 +6,10 @@ use zeroize::Zeroizing;
 
 pub mod desktop;
 pub mod discovery;
+pub mod passkey;
 pub mod registration;
 pub use crate::vault::browser_transport as transport;
+use passkey::{PasskeyAccount, PasskeyApproval, PasskeyCredential, PasskeyRequest};
 
 pub const VERSION: u16 = 1;
 pub const MAX_FRAME: usize = 64 * 1024;
@@ -92,15 +94,24 @@ impl Command {
         }
         if let Action::Detect { origin: site, .. }
         | Action::Save { origin: site, .. }
-        | Action::OneTime { origin: site } = &self.action
+        | Action::OneTime { origin: site }
+        | Action::Passkey { origin: site, .. } = &self.action
             && (site.len() > 2048 || origin(site)? != *site)
         {
             return Err(invalid());
         }
-        if let Action::Detect { document, .. } | Action::Save { document, .. } = &self.action
+        if let Action::Detect { document, .. }
+        | Action::Save { document, .. }
+        | Action::Passkey { document, .. } = &self.action
             && (document.is_empty() || document.len() > 128)
         {
             return Err(invalid());
+        }
+        if let Action::Passkey {
+            origin, request, ..
+        } = &self.action
+        {
+            request.validate(origin)?;
         }
         if let Action::Image { size, data } = &self.action
             && (*size == 0
@@ -141,6 +152,11 @@ pub enum Action {
     OneTime {
         origin: String,
     },
+    Passkey {
+        origin: String,
+        document: String,
+        request: PasskeyRequest,
+    },
     Image {
         size: u32,
         data: WireSecret,
@@ -175,6 +191,9 @@ pub enum Response {
     Fill {
         username: WireSecret,
         password: WireSecret,
+    },
+    Passkey {
+        credential: PasskeyCredential,
     },
     Finished {
         reason: String,
@@ -254,6 +273,11 @@ pub enum WorkerAction {
         candidate: Candidate,
         confirmation: Signed,
     },
+    FinishPasskey {
+        approval: PasskeyApproval,
+        proof: Vec<u8>,
+        confirmation: Signed,
+    },
     Save {
         ticket: String,
         candidate: Option<Candidate>,
@@ -271,6 +295,15 @@ pub enum WorkerAction {
 pub enum WorkerReply {
     Done,
     AlreadySaved,
+    UseNative,
+    PasskeyExcluded,
+    PasskeyReview {
+        ticket: String,
+        accounts: Vec<PasskeyAccount>,
+    },
+    Passkey {
+        credential: PasskeyCredential,
+    },
     Candidates {
         ticket: String,
         candidates: Vec<Candidate>,

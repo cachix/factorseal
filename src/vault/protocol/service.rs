@@ -28,6 +28,8 @@ mod authorization;
 pub use authorization::{GrantAuthorization, GrantAuthorizationTarget};
 #[cfg(feature = "browser")]
 mod browser;
+#[cfg(feature = "browser")]
+mod passkey;
 #[cfg(feature = "vault-store")]
 mod state;
 #[cfg(feature = "personal-sync")]
@@ -75,6 +77,21 @@ pub struct VaultService {
 
 #[cfg(feature = "vault-store")]
 impl VaultService {
+    /// Called only by the key owner's inherited Desktop pipe after local consent.
+    #[cfg(all(
+        feature = "personal-sync",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    pub(crate) fn sign_sudo_request(&self, uid: u32, payload: Vec<u8>) -> VaultResult<Vec<u8>> {
+        if uid == 0 || uid != crate::sudo::current_uid() {
+            return Err(VaultError::Protocol("sudo account mismatch".into()));
+        }
+        self.state
+            .lock_live(Instant::now())?
+            .store()
+            .sign_sudo_request(payload)
+    }
+
     /// Open the encrypted store and create the sole request-processing service.
     ///
     /// The raw store deliberately remains internal so every application action
@@ -305,6 +322,37 @@ impl VaultService {
                 return Ok(VaultResponseBody::ExportRevision {
                     revision: state.store().export_revision()?,
                 });
+            }
+            #[cfg(feature = "browser")]
+            VaultAction::ExportPasskeyBackup { key, cursor } => {
+                require_live_manager(&state, caller, clock, valid_until)?;
+                let page = state.store().export_passkey_backup(key, cursor)?;
+                let (now, monotonic_now) = clock.sample();
+                clock.check(valid_until.get())?;
+                state.touch(now, monotonic_now)?;
+                return Ok(VaultResponseBody::PasskeyBackupPage {
+                    entries: page.items,
+                    next_cursor: page.next_cursor,
+                });
+            }
+            #[cfg(feature = "browser")]
+            VaultAction::RestorePasskeyBackup {
+                key,
+                entry,
+                validate_only,
+            } => {
+                require_live_manager(&state, caller, clock, valid_until)?;
+                let status = state.store().restore_passkey_backup(
+                    key,
+                    entry,
+                    validate_only,
+                    provenance,
+                    now,
+                )?;
+                let (now, monotonic_now) = clock.sample();
+                clock.check(valid_until.get())?;
+                state.touch(now, monotonic_now)?;
+                return Ok(VaultResponseBody::VaultEntryImported { status });
             }
             VaultAction::ListVaultEntries { cursor, limit } => {
                 return inventory(

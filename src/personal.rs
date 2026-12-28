@@ -149,6 +149,8 @@ pub struct PersonalSecret {
     pub kind: PersonalSecretKind,
     pub title: String,
     pub sections: Vec<PersonalSection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) passkeys: Vec<passkey::Passkey>,
     #[serde(default)]
     pub notes: Option<String>,
     #[serde(default)]
@@ -223,6 +225,7 @@ impl PersonalSecret {
             kind,
             title,
             sections: Vec::new(),
+            passkeys: Vec::new(),
             notes: None,
             folder: None,
             tags: Vec::new(),
@@ -333,6 +336,22 @@ impl PersonalSecret {
             .filter(|field| !field.is_concealed())
             .and_then(PersonalField::text)
             .filter(|username| !username.is_empty())
+    }
+
+    /// Relying-party IDs for display. The website field can be edited independently.
+    pub fn passkey_sites(&self) -> impl Iterator<Item = &str> {
+        self.passkeys.iter().map(|passkey| passkey.rp_id.as_str())
+    }
+
+    /// Site, credential ID and account label for displaying or removing a passkey.
+    pub fn website_passkeys(&self) -> impl Iterator<Item = (&str, [u8; 32], Option<&str>)> {
+        self.passkeys.iter().map(|passkey| {
+            (
+                passkey.rp_id.as_str(),
+                passkey.credential_id,
+                passkey.account.as_deref(),
+            )
+        })
     }
 
     #[must_use]
@@ -475,6 +494,16 @@ impl PersonalSecret {
     fn validate(&self) -> anyhow::Result<()> {
         if self.format != PERSONAL_FORMAT || self.version != 2 || self.id.is_empty() {
             bail!("invalid personal-item format, version or ID");
+        }
+        if !self.passkeys.is_empty() {
+            let mut ids = HashSet::new();
+            if self.kind != PersonalSecretKind::Login
+                || !self.passkeys.iter().all(|passkey| {
+                    passkey.valid() && ids.insert((&passkey.rp_id, passkey.credential_id))
+                })
+            {
+                bail!("invalid passkeys on personal item");
+            }
         }
         let mut sections = HashSet::new();
         for section in &self.sections {
@@ -1146,6 +1175,7 @@ pub mod generator;
 pub(crate) mod legacy;
 #[cfg(feature = "vault-store")]
 pub(crate) mod legacy_revision;
+pub(crate) mod passkey;
 #[cfg(feature = "personal-qr")]
 pub mod qr;
 #[cfg(feature = "vault-store")]

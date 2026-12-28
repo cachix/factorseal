@@ -131,7 +131,7 @@ pub(crate) fn vault_mark(ink: Hsla, edge: Hsla, motion: Option<UnsealMotion>) ->
             .justify_center()
             .child(
                 svg()
-                    .data(include_bytes!("../../assets/logo/factorseal-mark.svg").as_slice())
+                    .data(include_bytes!("../../../../assets/logo/factorseal-mark.svg").as_slice())
                     .size(rems(MARK_SIZE / 16.))
                     .text_color(ink),
             )

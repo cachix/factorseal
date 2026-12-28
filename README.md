@@ -30,7 +30,8 @@ $ nix run github:cachix/factorseal#factorseal-desktop
 ```
 
 On NixOS, use the [module](docs/nixos.md). It also makes FactorSeal your system
-keyring.
+keyring. On Linux and macOS, Desktop lets you [approve sudo requests](docs/usage.md#approve-sudo)
+from your unlocked vault.
 
 The [browser extension](extensions/browser/README.md) detects login forms and
 fills credentials after Desktop approval. Install it from the

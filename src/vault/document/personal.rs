@@ -6,6 +6,8 @@ use super::{
     Transactable, VaultError, VaultResult, Zeroizing, automerge_error, descriptor_mismatch,
 };
 use crate::personal::{PERSONAL_SECRET_NAMESPACE, PersonalSecret};
+#[cfg(feature = "browser")]
+use crate::vault::MutationContext;
 
 const PERSONAL_LAYOUT: &str = "personal-layout";
 const PERSONAL_ALIASES: &str = "personal-legacy-addresses";
@@ -43,6 +45,136 @@ impl SecretDocument {
 
     pub(super) fn is_personal(&self) -> bool {
         self.kind == DocumentKind::LocalKeyring && self.partition == PERSONAL_SECRET_NAMESPACE
+    }
+
+    pub(crate) fn public_value(
+        &self,
+        value: Zeroizing<Vec<u8>>,
+    ) -> VaultResult<Zeroizing<Vec<u8>>> {
+        // A stored value must match the metadata-only schema before leaving
+        // the worker, including when opening an old development vault.
+        if self.is_personal() && PersonalSecret::decode_current(&value).is_err() {
+            return Err(VaultError::InvalidData("invalid personal item".into()));
+        }
+        Ok(value)
+    }
+
+    pub(super) fn merge_personal_edit(
+        &self,
+        address: &SecretAddress,
+        value: &[u8],
+    ) -> VaultResult<Zeroizing<Vec<u8>>> {
+        let invalid = || VaultError::Protocol("invalid personal item edit".into());
+        let mut item = PersonalSecret::decode_current(value).map_err(|_| invalid())?;
+        let has_passkey_metadata = !item.passkeys.is_empty();
+        // Credential material and metadata always come from the current vault
+        // value. This also applies to password saves and password imports.
+        item.passkeys.clear();
+        if let Some(record) = self.records(&address.storage_key())?.into_iter().next() {
+            let mut stored = PersonalSecret::decode_current(&record.value)
+                .map_err(|_| VaultError::InvalidData("invalid personal item".into()))?;
+            item.passkeys = std::mem::take(&mut stored.passkeys);
+        }
+        if !has_passkey_metadata && item.passkeys.is_empty() {
+            return Ok(Zeroizing::new(value.to_vec()));
+        }
+        item.encode().map_err(|_| invalid())
+    }
+
+    #[cfg(feature = "browser")]
+    pub(crate) fn personal_logins(
+        &self,
+        matches: impl Fn(&PersonalSecret) -> bool,
+    ) -> VaultResult<Vec<PersonalSecret>> {
+        use crate::personal::PersonalSecretKind;
+
+        let replicas = self.personal_replicas()?;
+        let mut logins = Vec::new();
+        for (_, address) in self.addresses()? {
+            let Some(record) = self.records(&address.storage_key())?.into_iter().next() else {
+                continue;
+            };
+            let item = PersonalSecret::decode_current(&record.value)
+                .map_err(|_| VaultError::InvalidData("invalid personal login".into()))?;
+            if let Some(replica) = replicas.load(&item.id, self.document.get_actor().to_bytes())?
+                && let values = replica.values()?
+                && values.len() > 1
+            {
+                if values
+                    .iter()
+                    .flatten()
+                    .any(|value| value.kind == PersonalSecretKind::Login && matches(value))
+                {
+                    return Err(VaultError::Conflict);
+                }
+                continue;
+            }
+            if item.kind == PersonalSecretKind::Login && matches(&item) {
+                logins.push(item);
+            }
+        }
+        Ok(logins)
+    }
+
+    #[cfg(feature = "browser")]
+    pub(super) fn remove_passkey(
+        &mut self,
+        address: &SecretAddress,
+        rp_id: &str,
+        credential_id: &[u8; 32],
+        context: &MutationContext<'_>,
+    ) -> VaultResult<()> {
+        if !self.is_personal() {
+            return Err(VaultError::Protocol(
+                "passkeys require a website login".into(),
+            ));
+        }
+        let SecretRead::Value(value) = self.get(address, context.now)? else {
+            return Err(VaultError::Conflict);
+        };
+        let mut login =
+            PersonalSecret::decode_current(&value).map_err(|_| descriptor_mismatch())?;
+        let before = login.passkeys.len();
+        login
+            .passkeys
+            .retain(|passkey| passkey.rp_id != rp_id || passkey.credential_id != *credential_id);
+        if before == login.passkeys.len() {
+            return Err(VaultError::Conflict);
+        }
+        let bytes = login.encode().map_err(|_| descriptor_mismatch())?;
+        self.put_value_uncommitted(address, &bytes, None, context, true)
+    }
+
+    #[cfg(feature = "browser")]
+    pub(crate) fn store_passkey_login(
+        &mut self,
+        item: &PersonalSecret,
+        key: crate::personal::passkey::PasskeyKey,
+        context: &MutationContext<'_>,
+    ) -> VaultResult<DocumentMutation> {
+        if !self.is_personal()
+            || !key.valid()
+            || !item
+                .passkeys
+                .iter()
+                .any(|passkey| key.matches(&item.id, passkey))
+        {
+            return Err(VaultError::Protocol("invalid passkey login".into()));
+        }
+        let address = SecretAddress::new(&item.id, None)?;
+        let bytes = item
+            .encode()
+            .map_err(|_| VaultError::Protocol("invalid passkey login".into()))?;
+        self.mutate(|document| {
+            document.ensure_personal_unconflicted(&address)?;
+            document.put_value_uncommitted(&address, &bytes, None, context, true)?;
+            let mut catalog = document.personal_replicas()?;
+            if catalog.add_passkey_keys(&item.id, vec![key]) {
+                catalog.pending.insert(item.id.clone());
+            }
+            document.save_personal_replicas(&catalog)?;
+            document.finish_mutation()
+        })
     }
 
     pub(super) fn validate_personal_put(
@@ -259,6 +391,30 @@ mod tests {
             .put(ROOT, PARTITION_KEY, PERSONAL_SECRET_NAMESPACE.to_vec())
             .unwrap();
         document
+    }
+
+    #[test]
+    fn public_passkey_reads_reject_inline_key_material() {
+        let document = SecretDocument::new(
+            b"fixture",
+            DocumentKind::LocalKeyring,
+            PERSONAL_SECRET_NAMESPACE,
+        )
+        .unwrap();
+        let login = PersonalSecret::new(crate::personal::PersonalSecretKind::Login, "Test".into());
+        let mut bytes = serde_json::to_value(login).unwrap();
+        bytes["passkeys"] = serde_json::json!([{
+            "rp_id": "example.test",
+            "credential_id": vec![0_u8; 32],
+            "commitment": vec![0_u8; 32],
+        }]);
+        let encoded = || Zeroizing::new(serde_json::to_vec(&bytes).unwrap());
+        assert!(document.public_value(encoded()).is_ok());
+        bytes["passkeys"][0]["record"] = serde_json::json!([1, 2]);
+        assert!(matches!(
+            document.public_value(Zeroizing::new(serde_json::to_vec(&bytes).unwrap())),
+            Err(VaultError::InvalidData(_))
+        ));
     }
 
     #[test]

@@ -142,12 +142,15 @@ checks. Native Windows verifies the LPAC security attribute, exact capability
 set, parser request processing, and the network probe's allowed private-file,
 thread, and UDP operations alongside denied vault access and process creation.
 Native startup, restart, and concurrent-view checks also pass. Windows route
-discovery uses netdev instead of WMI, and HRESULT-only error handling avoids
-loading COM inside a helper. Netwatch is pinned to the Git commit submitted in
-[upstream PR #226](https://github.com/n0-computer/net-tools/pull/226) until a
-compatible release is available. Native tests verify that multi-megabyte buffers
-remain locked after neighboring allocations are freed, and that both helper
-roles can allocate protected protocol buffers under their restricted tokens.
+discovery uses the default adapter from the same netdev snapshot as the
+interface map. Down and loopback adapters are excluded. This avoids WMI, and
+HRESULT-only error handling avoids loading COM inside a helper. FactorSeal
+pins a [netwatch revision](https://github.com/domenkozar/net-tools/commit/199444a9709347156d1f6e7168bdfcc0259fb1d8)
+based on [upstream PR #226](https://github.com/n0-computer/net-tools/pull/226)
+until a compatible crates.io release is available. Native tests verify that
+multi-megabyte buffers remain locked after neighboring allocations are freed,
+and that both helper roles can allocate protected protocol buffers under
+their restricted tokens.
 The allocator expands the process working-set capacity only on lock-quota
 exhaustion; OS locking remains mandatory. Two-account tests also pass for
 private files, server-side pipe denial, and client-side authentication before

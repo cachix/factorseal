@@ -9,10 +9,12 @@ use crate::vault::{DocumentKind, Provenance, SecretAddress, VaultError, VaultRes
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
+mod passkey;
 
 #[derive(Default)]
 pub(super) struct BrowserState {
     tickets: HashMap<String, Ticket>,
+    passkeys: HashMap<String, passkey::Pending>,
     seen: HashSet<String>,
 }
 struct Ticket {
@@ -132,6 +134,7 @@ impl BrowserState {
         provenance: &Provenance,
     ) -> VaultResult<WorkerReply> {
         self.tickets.retain(|_, t| t.expires > Instant::now());
+        self.passkeys.retain(|_, t| t.expires > Instant::now());
         match action {
             WorkerAction::Pair { key } => {
                 key_valid(&key)?;
@@ -156,6 +159,7 @@ impl BrowserState {
                     now,
                 )?;
                 self.tickets.retain(|_, t| t.key != key);
+                self.passkeys.retain(|_, t| t.key != key);
                 Ok(WorkerReply::Done)
             }
             WorkerAction::Lookup { request } => self.lookup(store, &request, now),
@@ -188,6 +192,11 @@ impl BrowserState {
                 candidate,
                 confirmation,
             } => self.release(store, &ticket, &candidate, &confirmation, now),
+            WorkerAction::FinishPasskey {
+                approval,
+                proof,
+                confirmation,
+            } => self.finish_passkey(store, &approval, &proof, &confirmation, provenance, now),
         }
     }
     fn release(
@@ -232,6 +241,9 @@ impl BrowserState {
             return Err(denied());
         }
         let (username, password) = item.login_credentials().ok_or_else(denied)?;
+        if password.is_empty() && item.passkey_sites().next().is_some() {
+            return Err(denied());
+        }
         if username.len() > 4096 || password.len() > 4096 {
             return Err(VaultError::Protocol(
                 "login field exceeds browser limit".into(),
@@ -250,6 +262,17 @@ impl BrowserState {
     ) -> VaultResult<WorkerReply> {
         let command = request.verify()?;
         paired(store, &request.key, now)?;
+        let fingerprint = hex::encode(Sha256::digest(request.payload.as_bytes()));
+        // Exhaustion fails closed for this lease, rather than evicting replay evidence.
+        if self.seen.len() >= 4096
+            || self.tickets.len() + self.passkeys.len() >= 32
+            || !self.seen.insert(fingerprint.clone())
+        {
+            return Err(denied());
+        }
+        if matches!(command.action, Action::Passkey { .. }) {
+            return self.review_passkey(store, request, command);
+        }
         let (site, saving) = match &command.action {
             Action::Detect { origin, .. } | Action::OneTime { origin } => (origin, None),
             Action::Save {
@@ -261,14 +284,6 @@ impl BrowserState {
             _ => return Err(denied()),
         };
         let one_time = matches!(command.action, Action::OneTime { .. });
-        let fingerprint = hex::encode(Sha256::digest(request.payload.as_bytes()));
-        // Exhaustion fails closed for this lease, rather than evicting replay evidence.
-        if self.seen.len() >= 4096
-            || self.tickets.len() >= 32
-            || !self.seen.insert(fingerprint.clone())
-        {
-            return Err(denied());
-        }
         let mut candidates = vec![];
         let mut cursor = None;
         for _ in 0..4096 {
@@ -290,15 +305,19 @@ impl BrowserState {
                 if !item.is_login_for(site) {
                     continue;
                 }
-                let (username, _) = item.login_credentials().ok_or_else(denied)?;
+                let (username, stored_password) = item.login_credentials().ok_or_else(denied)?;
+                if saving.is_none()
+                    && !one_time
+                    && stored_password.is_empty()
+                    && item.passkey_sites().next().is_some()
+                {
+                    continue;
+                }
                 if let Some((submitted_username, password)) = saving {
                     if username != submitted_username {
                         continue;
                     }
-                    if item
-                        .login_credentials()
-                        .is_some_and(|(_, stored)| stored.as_bytes() == password.expose())
-                    {
+                    if stored_password.as_bytes() == password.expose() {
                         return Ok(WorkerReply::AlreadySaved);
                     }
                 }

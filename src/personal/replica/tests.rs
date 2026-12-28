@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn reloaded_replica_continues_the_device_actor_sequence_without_an_author() {
+    let item = PersonalSecret::generic("Original".into(), "password".into());
+    let mut replica = PersonalReplica::new(&item.id, b"device").unwrap();
+    replica.set(Some(&item), None).unwrap();
+    let saved = replica.save().unwrap();
+    let mut loaded = PersonalReplica::load(&item.id, &saved, b"device").unwrap();
+    loaded.set(None, None).unwrap();
+
+    let update = loaded.update().unwrap();
+    update.validate().unwrap();
+    let [first, second] = update.changes.as_slice() else {
+        panic!("expected both changes after reload");
+    };
+    for (bytes, seq) in [(first, 1), (second, 2)] {
+        let change = Change::from_bytes(bytes.clone()).unwrap();
+        assert_eq!(change.actor_id().to_bytes(), b"device");
+        assert_eq!(change.seq(), seq);
+        assert!(change.decode().author.is_none());
+    }
+}
+
+#[test]
 fn automerge_preserves_offline_heads_and_resolves_them_causally() {
     let mut item = PersonalSecret::generic("Original".into(), "first password".into());
     let mut a = PersonalReplica::new(&item.id, b"a").unwrap();
@@ -147,4 +169,47 @@ fn a_change_whose_checksum_does_not_match_its_hash_is_rejected() {
     let mut corrupted = update.changes.clone();
     corrupted[0][4] ^= 0x01;
     assert!(PersonalUpdate::new(item.id.clone(), corrupted).is_err());
+}
+
+#[cfg(feature = "personal-sync")]
+#[test]
+fn sync_accepts_only_keys_bound_to_the_current_login_and_excludes_them_from_history() {
+    use crate::personal::passkey::{Passkey, PasskeyKey};
+    let mut login =
+        PersonalSecret::new(crate::personal::PersonalSecretKind::Login, "Example".into());
+    let mut record = (-48_i32).to_be_bytes().to_vec();
+    record.extend([42; 33]);
+    let key = PasskeyKey {
+        rp_id: "example.test".into(),
+        credential_id: [7; 32],
+        record,
+    };
+    login.passkeys.push(Passkey {
+        rp_id: key.rp_id.clone(),
+        credential_id: key.credential_id,
+        account: None,
+        commitment: key.commitment(&login.id),
+    });
+    let mut replica = PersonalReplica::new(&login.id, b"a").unwrap();
+    replica.set(Some(&login), None).unwrap();
+    let mut packet = replica.update().unwrap();
+    let original = serde_json::to_vec(&packet).unwrap();
+    assert!(
+        serde_json::to_value(&packet)
+            .unwrap()
+            .get("passkey_keys")
+            .is_none()
+    );
+    packet.passkey_keys.push(key.clone());
+    packet.validate().unwrap();
+    assert_eq!(&packet.replica().unwrap().save().unwrap()[..], original);
+    packet.passkey_keys[0].record[4] ^= 1;
+    assert!(packet.validate().is_err());
+    packet.passkey_keys[0] = key.clone();
+    packet.passkey_keys.push(key.clone());
+    assert!(packet.validate().is_err());
+    replica.set(None, None).unwrap();
+    let mut deletion = replica.update().unwrap();
+    deletion.passkey_keys.push(key);
+    assert!(deletion.validate().is_err());
 }

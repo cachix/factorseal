@@ -480,16 +480,14 @@ mod tests {
     fn readable_text_is_lifted_only_as_far_as_needed() {
         use crate::theming::contrast;
 
-        let mut theme = Theme {
-            mode: ThemeMode::Dark,
-            ..Theme::default()
-        };
-        theme.background = gpui::rgb_to_hsla(gpui::rgb(0x0028_2c34));
-        theme.popover = gpui::rgb_to_hsla(gpui::rgb(0x003e_4451));
+        let mut theme = Theme::default();
+        theme.mode = ThemeMode::Dark;
+        theme.background = gpui::Hsla::from(gpui::rgb(0x0028_2c34));
+        theme.popover = gpui::Hsla::from(gpui::rgb(0x003e_4451));
         theme.muted = theme.background;
         theme.sidebar = theme.background;
-        theme.foreground = gpui::rgb_to_hsla(gpui::rgb(0x00ab_b2bf));
-        theme.muted_foreground = gpui::rgb_to_hsla(gpui::rgb(0x005c_6370));
+        theme.foreground = gpui::Hsla::from(gpui::rgb(0x00ab_b2bf));
+        theme.muted_foreground = gpui::Hsla::from(gpui::rgb(0x005c_6370));
         theme.border = theme.popover;
         crate::theming::map_app_tokens(&mut theme);
         let muted = contrast(theme.muted_foreground, theme.popover);
@@ -500,16 +498,14 @@ mod tests {
 
     #[test]
     fn visible_theme_border_is_kept() {
-        let mut theme = Theme {
-            mode: ThemeMode::Dark,
-            ..Theme::default()
-        };
-        theme.background = gpui::rgb_to_hsla(gpui::rgb(0x0028_2a36));
-        theme.popover = gpui::rgb_to_hsla(gpui::rgb(0x0034_3746));
+        let mut theme = Theme::default();
+        theme.mode = ThemeMode::Dark;
+        theme.background = gpui::Hsla::from(gpui::rgb(0x0028_2a36));
+        theme.popover = gpui::Hsla::from(gpui::rgb(0x0034_3746));
         theme.muted = theme.popover;
         theme.sidebar = theme.background;
-        theme.foreground = gpui::rgb_to_hsla(gpui::rgb(0x00f8_f8f2));
-        let border = gpui::rgb_to_hsla(gpui::rgb(0x0062_72a4));
+        theme.foreground = gpui::Hsla::from(gpui::rgb(0x00f8_f8f2));
+        let border = gpui::Hsla::from(gpui::rgb(0x0062_72a4));
         theme.border = border;
         crate::theming::map_app_tokens(&mut theme);
         assert_eq!(theme.border, border);
@@ -518,14 +514,9 @@ mod tests {
 
     #[test]
     fn every_theme_resolves_and_system_colors_are_restored() {
-        let system = Theme {
-            colors: gpui_component::ThemeColor {
-                background: gpui::rgb_to_hsla(gpui::rgb(0x0012_3456)),
-                ..Theme::default().colors
-            },
-            ..Theme::default()
-        };
-        let input = gpui::rgb_to_hsla(gpui::rgb(0x0065_4321));
+        let mut system = Theme::default();
+        system.background = gpui::rgb(0x0012_3456).into();
+        let input = gpui::Hsla::from(gpui::rgb(0x0065_4321));
         for choice in Choice::all() {
             let (theme, _) = resolve(choice, &system, input).unwrap();
             assert_eq!(

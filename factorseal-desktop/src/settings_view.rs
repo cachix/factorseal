@@ -3,8 +3,7 @@ use gpui::{
     Window, div, prelude::*, rems,
 };
 use gpui_component::{
-    ActiveTheme as _, Colorize as _, Disableable as _, IconName, IndexPath, Sizable as _,
-    StyledExt as _,
+    ActiveTheme as _, Disableable as _, IconName, IndexPath, Sizable as _, StyledExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     kbd::Kbd,
@@ -21,6 +20,9 @@ use crate::{
     navigation_icon::NavigationIcon,
     settings::DesktopSettings,
 };
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod sudo;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Value {
@@ -188,9 +190,10 @@ fn record(shortcut: Shortcut, keystroke: &Keystroke, settings: &DesktopSettings)
     if defaults.len() == 1 && keymap::same(&defaults[0], keystroke) {
         changed.shortcuts.remove(shortcut.id());
     } else {
-        changed
-            .shortcuts
-            .insert(shortcut.id().to_owned(), keystroke.unparse());
+        changed.shortcuts.insert(
+            shortcut.id().to_owned(),
+            keystroke.unparse(keymap::host_os()),
+        );
     }
     Recorded::Saved(changed)
 }
@@ -202,6 +205,8 @@ pub(crate) struct SettingsView {
     recording: Option<Recording>,
     export_busy: bool,
     export_complete: bool,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    sudo: sudo::Enrollment,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -301,6 +306,8 @@ impl SettingsView {
             recording: None,
             export_busy: false,
             export_complete: false,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            sudo: sudo::Enrollment::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -315,6 +322,10 @@ impl SettingsView {
 
     pub(crate) fn set_section(&mut self, section: Section, cx: &mut Context<Self>) {
         self.section = section;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if section == Section::Security {
+            self.load_sudo_enrollment(cx);
+        }
         self.error = None;
         self.recording = None;
         cx.notify();
@@ -378,7 +389,12 @@ impl SettingsView {
             .max_w_full()
             .flex_none()
             .rounded(theme.radius)
-            .hover(|style| style.ring(gpui::px(1.)).ring_color(theme.muted_foreground))
+            .hover(|style| {
+                style.shadow(vec![
+                    gpui::BoxShadow::new(gpui::px(0.), gpui::px(0.), theme.muted_foreground)
+                        .spread_radius(gpui::px(1.)),
+                ])
+            })
             .child(
                 Select::new(&self.controls[index])
                     .accessibility_label(label)

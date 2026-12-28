@@ -12,7 +12,7 @@ const VISIBLE_EDGE: Pixels = px(48.);
 
 pub(super) fn initial(default_height: Pixels, cx: &App) -> WindowBounds {
     let Some(saved) = crate::appearance::current(cx).window else {
-        return WindowBounds::centered(size(DEFAULT_WIDTH, default_height), cx);
+        return WindowBounds::centered(None, size(DEFAULT_WIDTH, default_height), cx);
     };
     let displays: Vec<_> = cx
         .displays()

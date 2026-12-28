@@ -217,6 +217,7 @@ fn change_label(change: &ImportChange) -> &str {
         ImportChange::Source => "Other data",
         ImportChange::Field(label) => label,
         ImportChange::OtherFields => "Other fields",
+        ImportChange::Passkeys => "Passkeys",
     }
 }
 

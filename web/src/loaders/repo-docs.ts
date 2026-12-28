@@ -19,6 +19,7 @@ export const repository = 'https://github.com/cachix/factorseal';
 export const repoDocs: RepoDoc[] = [
   { slug: 'overview', file: 'README.md', group: 'start', title: 'Overview' },
   { slug: 'usage', file: 'docs/usage.md', group: 'start', label: 'Using FactorSeal' },
+  { slug: 'compare', file: 'docs/compare.md', group: 'start' },
   { slug: 'migrate', file: 'docs/migrate.md', group: 'start', label: 'Switch password managers' },
   { slug: 'nixos', file: 'docs/nixos.md', group: 'start', label: 'NixOS' },
   { slug: 'desktop', file: 'factorseal-desktop/README.md', group: 'apps', label: 'Desktop' },

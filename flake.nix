@@ -78,6 +78,10 @@
             inherit pkgs;
             module = self.nixosModules.default;
           };
+          nixos-module-sudo = import ./nix/tests/factorseal-sudo.nix {
+            inherit pkgs;
+            module = self.nixosModules.default;
+          };
         };
     };
 }

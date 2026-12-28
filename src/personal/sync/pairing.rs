@@ -362,6 +362,32 @@ impl PairingInvitation {
     }
 }
 
+/// Trusted management view of a pending pairing, available only while unlocked.
+#[derive(Debug)]
+pub struct PairingStatus {
+    pub introduction: Option<VerifiedGroup>,
+    pub target: Option<VerifiedGroup>,
+    pub invitation: Option<PairingInvitation>,
+    pub request: Option<PairingRequest>,
+    pub joining: bool,
+}
+
+#[cfg(feature = "personal-sync-iroh")]
+impl PairingInvitation {
+    /// QR modules without a quiet zone, for in-memory UI drawing.
+    pub fn qr_modules(&self) -> VaultResult<Vec<Vec<bool>>> {
+        let ticket = self.ticket()?;
+        let code = qrcode::QrCode::new(ticket.as_bytes()).map_err(|_| invalid())?;
+        Ok((0..code.width())
+            .map(|y| {
+                (0..code.width())
+                    .map(|x| code[(x, y)] == qrcode::Color::Dark)
+                    .collect()
+            })
+            .collect())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,31 +428,5 @@ mod tests {
         assert!(PairingInvitation::from_ticket(&"x".repeat(257)).is_err());
         #[cfg(feature = "personal-sync-iroh")]
         assert!(invitation.qr_svg().unwrap().contains("<svg"));
-    }
-}
-
-/// Trusted management view of a pending pairing, available only while unlocked.
-#[derive(Debug)]
-pub struct PairingStatus {
-    pub introduction: Option<VerifiedGroup>,
-    pub target: Option<VerifiedGroup>,
-    pub invitation: Option<PairingInvitation>,
-    pub request: Option<PairingRequest>,
-    pub joining: bool,
-}
-
-#[cfg(feature = "personal-sync-iroh")]
-impl PairingInvitation {
-    /// QR modules without a quiet zone, for in-memory UI drawing.
-    pub fn qr_modules(&self) -> VaultResult<Vec<Vec<bool>>> {
-        let ticket = self.ticket()?;
-        let code = qrcode::QrCode::new(ticket.as_bytes()).map_err(|_| invalid())?;
-        Ok((0..code.width())
-            .map(|y| {
-                (0..code.width())
-                    .map(|x| code[(x, y)] == qrcode::Color::Dark)
-                    .collect()
-            })
-            .collect())
     }
 }

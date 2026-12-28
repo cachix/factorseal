@@ -237,6 +237,26 @@ fn has_one_time_code(item: &PersonalSecret) -> bool {
         .any(|value| Totp::parse(value).is_some())
 }
 
+/// Display the same prefix as the site's `WebAuthn` credential ID. All actions
+/// still use the full ID, even when two credentials share an account.
+#[cfg(not(target_family = "wasm"))]
+fn passkey_label(id: &[u8; 32]) -> String {
+    format!(
+        "Passkey {}…",
+        base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, &id[..6])
+    )
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn passkey_choice(id: &[u8; 32], account: &str) -> String {
+    let label = passkey_label(id);
+    if account.is_empty() {
+        label
+    } else {
+        format!("{account} · {label}")
+    }
+}
+
 fn modified_text(updated_at: u64, zone: &jiff::tz::TimeZone) -> Option<String> {
     let seconds = i64::try_from(updated_at)
         .ok()
@@ -643,6 +663,39 @@ impl DesktopView {
         }
         let retained = factorseal::transfer::unusable_data(item);
         let mut trailing = Vec::new();
+        #[cfg(not(target_family = "wasm"))]
+        if item.passkey_sites().next().is_some() {
+            let passkeys =
+                item.website_passkeys()
+                    .enumerate()
+                    .map(|(index, (site, id, account))| {
+                        let rp_id = site.to_owned();
+                        let label = account.map_or_else(
+                            || site.to_owned(),
+                            |account| format!("{account} · {site}"),
+                        );
+                        h_flex()
+                            .w_full()
+                            .justify_between()
+                            .px_3()
+                            .py_2()
+                            .child(
+                                v_flex().child(passkey_label(&id)).child(
+                                    div()
+                                        .text_caption()
+                                        .text_color(theme.muted_foreground)
+                                        .child(label),
+                                ),
+                            )
+                            .child(button(("remove-passkey", index)).label("Remove").on_click(
+                                cx.listener(move |view, _, window, cx| {
+                                    view.confirm_remove_passkey(rp_id.clone(), id, window, cx);
+                                }),
+                            ))
+                            .into_any_element()
+                    });
+            fields = fields.child(item_editor::field_group(None, passkeys, cx));
+        }
         if item.notes.as_deref().is_some_and(|notes| !notes.is_empty()) {
             trailing.push(self.render_personal_value(index, "Notes", None, cx));
         }
@@ -798,11 +851,96 @@ impl DesktopView {
         cx.notify();
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    fn confirm_remove_passkey(
+        &mut self,
+        rp_id: String,
+        credential_id: [u8; 32],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(item) = &self.personal_detail.item else {
+            return;
+        };
+        let item_id = item.id.clone();
+        let version = self.personal_detail.version;
+        let view = cx.weak_entity();
+        let overlay = Rc::clone(&self.shortcuts.overlay);
+        overlay.set(true);
+        window.open_dialog(cx, move |dialog, _, _| {
+            let view = view.clone();
+            let overlay = Rc::clone(&overlay);
+            let rp_id = rp_id.clone();
+            let item_id = item_id.clone();
+            dialog
+                .on_close(move |_, _, _| overlay.set(false))
+                .title(format!("Remove passkey for {rp_id}?"))
+                .width(px(420.))
+                .child(div().text_body().child(format!("FactorSeal will remove {} from the vault. The removal syncs to paired devices.", passkey_label(&credential_id))))
+                .footer(DialogFooter::new()
+                    .child(button("cancel-remove-passkey").label("Cancel").on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(CancelDialog), cx);
+                    }))
+                    .child(button("confirm-remove-passkey").danger().label("Remove").on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(ConfirmDialog { secondary: false }), cx);
+                    })))
+                .on_ok(move |_, _, cx| {
+                    let _ = view.update(cx, |view, cx| {
+                        view.remove_passkey(&item_id, version, rp_id.clone(), credential_id, cx);
+                    });
+                    true
+                })
+        });
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn remove_passkey(
+        &mut self,
+        item_id: &str,
+        version: Option<ItemVersion>,
+        rp_id: String,
+        credential_id: [u8; 32],
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_unsealed()
+            || self
+                .personal_detail
+                .item
+                .as_ref()
+                .is_none_or(|item| item.id != item_id)
+        {
+            return;
+        }
+        match self
+            .runtime
+            .remove_personal_passkey(item_id, version, rp_id, credential_id)
+        {
+            Ok(contents) => {
+                self.apply_personal_contents(contents, cx);
+                self.personal_history.clear();
+                if let Some(VaultSelection::Entry(entry)) = self.selected_vault_item.clone() {
+                    self.load_personal_item(*entry, cx);
+                }
+                self.show_toast("Passkey removed", None, false, cx);
+            }
+            Err(PersonalWriteError::Changed(contents)) => self.show_changed_item(*contents, cx),
+            Err(PersonalWriteError::Failed(error)) => {
+                self.personal_detail.error = Some(format!("Could not remove the passkey: {error}"));
+                cx.notify();
+            }
+        }
+    }
+
     fn confirm_delete_personal_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(item) = &self.personal_detail.item else {
             return;
         };
         let title = format!("Delete {}?", item.title);
+        let description = if item.passkey_sites().next().is_some() {
+            "Deleting this login also removes its saved passkeys."
+        } else {
+            "You can undo this right after."
+        };
         let view = cx.weak_entity();
         let overlay = Rc::clone(&self.shortcuts.overlay);
         overlay.set(true);
@@ -814,7 +952,7 @@ impl DesktopView {
                 .title(title.clone())
                 .width(window.rem_size() * 28.)
                 .close_button(false)
-                .child(div().text_body().child("You can undo this right after."))
+                .child(div().text_body().child(description))
                 .footer(
                     DialogFooter::new()
                         .flex_wrap()
@@ -863,11 +1001,16 @@ impl DesktopView {
                 self.apply_personal_contents(updated_contents, cx);
                 self.show_personal_panel(PersonalPanel::Overview, cx);
                 if let Some(item) = item {
-                    self.personal_history.record(Change::Delete {
-                        item,
-                        version: None,
-                    });
-                    self.show_toast("Item deleted", Some(Direction::Undo), false, cx);
+                    if item.passkey_sites().next().is_some() {
+                        self.personal_history.clear();
+                        self.show_toast("Item deleted", None, false, cx);
+                    } else {
+                        self.personal_history.record(Change::Delete {
+                            item,
+                            version: None,
+                        });
+                        self.show_toast("Item deleted", Some(Direction::Undo), false, cx);
+                    }
                 }
             }
             Err(PersonalWriteError::Changed(contents)) => self.show_changed_item(*contents, cx),
@@ -1318,6 +1461,17 @@ struct PersonalActions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(target_family = "wasm"))]
+    fn passkey_labels_match_the_public_webauthn_id_prefix() {
+        let mut id = [0; 32];
+        id[..6].copy_from_slice(&[0xfb, 0xff, 0xff, 0, 1, 2]);
+        assert_eq!(passkey_label(&id), "Passkey -___AAEC…");
+        assert_eq!(passkey_choice(&id, ""), passkey_label(&id));
+        assert_eq!(passkey_choice(&id, "alice"), "alice · Passkey -___AAEC…");
+        assert_ne!(passkey_label(&id), passkey_label(&[0; 32]));
+    }
 
     #[test]
     fn favoriting_preserves_everything_else() {

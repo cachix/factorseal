@@ -35,6 +35,7 @@ impl ImportSummary {
 pub struct PreparedImport {
     entries: Vec<VaultArchiveEntry>,
     items: Vec<ImportItem>,
+    passkeys: Option<crate::vault::passkey_backup::PasskeyBackup>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -93,11 +94,19 @@ impl PreparedImport {
             items.push(ImportItem::personal(&entry.metadata, &secret));
             entries.push(entry);
         }
-        Ok(Self { entries, items })
+        Ok(Self {
+            entries,
+            items,
+            passkeys: None,
+        })
     }
 
     pub fn archive(mut archive: VaultArchive, now: u64) -> anyhow::Result<Self> {
         archive.validate()?;
+        #[cfg(not(feature = "browser"))]
+        if archive.passkeys.is_some() {
+            bail!("restoring this archive requires a FactorSeal build with passkey support");
+        }
         if archive
             .entries
             .iter()
@@ -106,6 +115,7 @@ impl PreparedImport {
             bail!("archive contains an entry that has already expired");
         }
         let mut items = Vec::with_capacity(archive.entries.len());
+        let mut login_ids = std::collections::BTreeSet::new();
         for entry in &mut archive.entries {
             if entry.metadata.document_kind == DocumentKind::LocalKeyring
                 && entry.metadata.partition == crate::personal::PERSONAL_SECRET_NAMESPACE
@@ -119,6 +129,9 @@ impl PreparedImport {
                     bail!("personal items cannot have fields or expiry");
                 }
                 let item = crate::personal::PersonalSecret::decode(title, entry.value.expose())?;
+                if item.kind == crate::personal::PersonalSecretKind::Login {
+                    login_ids.insert(item.id.clone());
+                }
                 entry.metadata.address = SecretAddress::new(item.id.clone(), None)?;
                 entry.value = WireSecret::new(item.encode()?.to_vec())?;
                 items.push(ImportItem::personal(&entry.metadata, &item));
@@ -129,9 +142,18 @@ impl PreparedImport {
                 });
             }
         }
+        if let Some(backup) = &archive.passkeys
+            && backup
+                .entries
+                .iter()
+                .any(|entry| !login_ids.contains(&entry.login_id))
+        {
+            bail!("passkey backup contains a credential without its website login");
+        }
         Ok(Self {
             entries: archive.entries,
             items,
+            passkeys: archive.passkeys,
         })
     }
 
@@ -142,7 +164,14 @@ impl PreparedImport {
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.len() == 0
+    }
+
+    #[must_use]
+    pub fn passkey_count(&self) -> usize {
+        self.passkeys
+            .as_ref()
+            .map_or(0, |backup| backup.entries.len())
     }
 
     #[must_use]
@@ -200,6 +229,34 @@ impl PreparedImport {
         }) {
             bail!("an archive entry expired while awaiting import; no items were written");
         }
+        #[cfg(feature = "browser")]
+        let mut backup = self.passkeys;
+        #[cfg(feature = "browser")]
+        if let Some(backup) = &mut backup {
+            let selected: std::collections::BTreeSet<_> = self
+                .entries
+                .iter()
+                .zip(choices)
+                .filter(|(entry, choice)| {
+                    **choice != ImportChoice::Skip
+                        && entry.metadata.document_kind == DocumentKind::LocalKeyring
+                        && entry.metadata.partition == crate::personal::PERSONAL_SECRET_NAMESPACE
+                })
+                .filter_map(|(entry, _)| entry.metadata.address.as_local().map(|(id, _)| id))
+                .collect();
+            backup
+                .entries
+                .retain(|entry| selected.contains(entry.login_id.as_str()));
+            for entry in &backup.entries {
+                restore(client, &passkey_request(&backup.key, entry.clone(), true)?).map_err(
+                    |error| {
+                        anyhow::anyhow!(
+                            "Passkey validation failed before writing any items. {error}"
+                        )
+                    },
+                )?;
+            }
+        }
         let mut summary = ImportSummary::default();
         for (index, entry) in self.entries.into_iter().enumerate() {
             if choices[index] == ImportChoice::Skip {
@@ -242,8 +299,50 @@ impl PreparedImport {
                 VaultEntryImportStatus::KeptExisting => summary.kept_existing += 1,
             }
         }
+        #[cfg(feature = "browser")]
+        if let Some(backup) = backup {
+            for entry in backup.entries {
+                let request = passkey_request(&backup.key, entry, false)?;
+                let status = restore(client, &request).map_err(|error| anyhow::anyhow!(
+                    "Passkey restore interrupted after {} confirmed items. Retry the same archive to resume. {error}", summary.processed()
+                ))?;
+                match status {
+                    VaultEntryImportStatus::Added => summary.added += 1,
+                    VaultEntryImportStatus::Replaced => summary.replaced += 1,
+                    VaultEntryImportStatus::KeptExisting => summary.kept_existing += 1,
+                }
+            }
+        }
         Ok(summary)
     }
+}
+
+#[cfg(feature = "browser")]
+fn passkey_request(
+    key: &WireSecret,
+    entry: crate::vault::PasskeyBackupEntry,
+    validate_only: bool,
+) -> crate::VaultResult<VaultRequest> {
+    VaultRequest::new(VaultAction::RestorePasskeyBackup {
+        key: WireSecret::new(key.expose().to_vec())?,
+        entry,
+        validate_only,
+    })
+}
+
+#[cfg(feature = "browser")]
+fn restore(
+    client: &dyn VaultClient,
+    request: &VaultRequest,
+) -> anyhow::Result<VaultEntryImportStatus> {
+    let response = client.request(request)?;
+    let body = response
+        .result
+        .map_err(|error| anyhow::anyhow!("{}", error.message))?;
+    let VaultResponseBody::VaultEntryImported { status } = body else {
+        bail!("vault returned an unexpected import response");
+    };
+    Ok(status)
 }
 
 #[cfg(test)]

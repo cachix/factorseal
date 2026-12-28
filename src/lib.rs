@@ -22,6 +22,11 @@ pub mod diagnostics;
 #[cfg(any(feature = "key-protection", feature = "vault-store"))]
 mod error;
 pub mod security;
+#[cfg(all(
+    feature = "personal-sync",
+    any(target_os = "linux", target_os = "macos")
+))]
+pub use factorseal_sudo as sudo;
 
 #[cfg(feature = "fuzzing")]
 #[doc(hidden)]
@@ -35,6 +40,12 @@ pub mod keyring;
 #[cfg(feature = "helper-isolation")]
 #[doc(hidden)]
 pub mod isolation;
+
+#[cfg(any(
+    feature = "personal",
+    all(feature = "key-protection", feature = "vault-client")
+))]
+mod passkey_validation;
 
 #[cfg(feature = "personal")]
 pub mod personal;
@@ -85,7 +96,7 @@ pub use vault::{
 #[cfg(all(feature = "key-protection", feature = "vault-client"))]
 pub use vault::{
     VaultArchive, VaultArchiveEntry, decrypt_vault_archive, encrypt_vault_archive,
-    read_vault_export,
+    read_vault_archive, read_vault_export,
 };
 
 #[cfg(feature = "vault-store")]

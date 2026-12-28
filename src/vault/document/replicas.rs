@@ -4,7 +4,7 @@ use super::{
     DocumentMutation, ROOT, ReadDoc, SecretAddress, SecretDocument, Transactable, VaultError,
     VaultResult, Zeroizing, automerge_error, descriptor_mismatch,
 };
-use crate::personal::{PersonalSecret, replica::PersonalReplica};
+use crate::personal::{PersonalSecret, passkey::PasskeyKey, replica::PersonalReplica};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 const REPLICAS: &str = "personal-automerge-v1";
@@ -14,9 +14,78 @@ const MAX_CATALOG_BYTES: usize = 32 * 1024 * 1024;
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReplicaCatalog {
     pub replicas: BTreeMap<String, Vec<u8>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub passkey_keys: BTreeMap<String, Vec<PasskeyKey>>,
     pub pending: BTreeSet<String>,
 }
 impl ReplicaCatalog {
+    #[cfg(feature = "browser")]
+    pub(crate) fn passkey_key(
+        &self,
+        id: &str,
+        passkey: &crate::personal::passkey::Passkey,
+    ) -> Option<&PasskeyKey> {
+        self.passkey_keys
+            .get(id)?
+            .iter()
+            .find(|key| key.matches(id, passkey))
+    }
+
+    #[cfg(feature = "personal-sync")]
+    pub(crate) fn active_passkey_keys(
+        &self,
+        id: &str,
+        replica: &PersonalReplica,
+    ) -> VaultResult<Vec<PasskeyKey>> {
+        let Some(keys) = self.passkey_keys.get(id) else {
+            return Ok(Vec::new());
+        };
+        let values = replica.values()?;
+        let [Some(login)] = values.as_slice() else {
+            return Ok(Vec::new());
+        };
+        Ok(keys
+            .iter()
+            .filter(|key| {
+                login
+                    .passkeys
+                    .iter()
+                    .any(|reference| key.matches(id, reference))
+            })
+            .cloned()
+            .collect())
+    }
+
+    #[cfg(any(feature = "personal-sync", feature = "browser"))]
+    pub(crate) fn add_passkey_keys(&mut self, id: &str, keys: Vec<PasskeyKey>) -> bool {
+        if keys.is_empty() {
+            return false;
+        }
+        let stored = self.passkey_keys.entry(id.to_owned()).or_default();
+        let before = stored.len();
+        for key in keys {
+            if !stored.contains(&key) {
+                stored.push(key);
+            }
+        }
+        stored.len() != before
+    }
+
+    pub(crate) fn retain_passkey_keys(
+        id: &str,
+        values: &[Option<PersonalSecret>],
+        keys: &mut Vec<PasskeyKey>,
+    ) {
+        keys.retain(|key| {
+            values.iter().flatten().any(|login| {
+                login
+                    .passkeys
+                    .iter()
+                    .any(|reference| key.matches(id, reference))
+            })
+        });
+    }
+
     pub fn load(&self, id: &str, actor: &[u8]) -> VaultResult<Option<PersonalReplica>> {
         self.replicas
             .get(id)
@@ -33,6 +102,12 @@ impl ReplicaCatalog {
             return Err(VaultError::Protocol(
                 "personal replica catalog is full".into(),
             ));
+        }
+        if let Some(keys) = self.passkey_keys.get_mut(id) {
+            Self::retain_passkey_keys(id, &replica.values()?, keys);
+            if keys.is_empty() {
+                self.passkey_keys.remove(id);
+            }
         }
         self.replicas
             .insert(id.to_owned(), replica.save()?.to_vec());
@@ -51,7 +126,7 @@ impl Drop for ReplicaCatalog {
     }
 }
 impl SecretDocument {
-    pub(super) fn personal_replicas(&self) -> VaultResult<ReplicaCatalog> {
+    pub(in crate::vault) fn personal_replicas(&self) -> VaultResult<ReplicaCatalog> {
         if !self.is_personal() {
             return Err(descriptor_mismatch());
         }
@@ -64,6 +139,11 @@ impl SecretDocument {
                 let catalog: ReplicaCatalog =
                     serde_json::from_slice(&bytes).map_err(|_| descriptor_mismatch())?;
                 if catalog.replicas.len() > 4096
+                    || catalog.passkey_keys.iter().any(|(id, keys)| {
+                        !catalog.replicas.contains_key(id)
+                            || keys.len() > 4096
+                            || keys.iter().any(|key| !key.valid())
+                    })
                     || !catalog
                         .pending
                         .iter()

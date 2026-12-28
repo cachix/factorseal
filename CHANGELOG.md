@@ -37,11 +37,10 @@ All notable changes to FactorSeal will be documented in this file.
   prompt, the browser extension, and the mobile app, and its documentation is
   rendered from the guides in this repository.
 
-- Update Desktop portals to ashpd 0.14 and D-Bus integration to zbus 6.2.
+- Update Desktop portals to ashpd 0.14 and D-Bus integration to zbus 6.9.
 
-- Update Desktop to stable GPUI CE 0.3 and gpui-tray 0.3, adapting text
-  shaping, selection, and window activation to the new APIs. Use the upstream
-  component compatibility PR through a pinned Git dependency.
+- Move Desktop to upstream GPUI 0.3 and gpui-component 1.1 from crates.io.
+  Only the database still pulls in Chrono.
 
 - Add FactorSeal for Android and iOS. The phone app keeps personal
   secrets in a vault protected by the Android Keystore or the Secure

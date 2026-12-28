@@ -13,7 +13,7 @@ use factorseal::{
     CallerIdentity, DocumentKind, GrantAuthorization, GrantAuthorizationTarget, GrantPermission,
     HistoryEntry, MAX_HISTORY_PAGE_SIZE, MAX_LIST_PAGE_SIZE, Permission, PermissionChange,
     PermissionState, SecretSpecAddress, UnlockCredentials, UnlockFactorKind, UnlockGroup,
-    UnlockPolicy, UnsealLeasePolicy, UnsealedVault, Vault, VaultAction, VaultArchive, VaultClient,
+    UnlockPolicy, UnsealLeasePolicy, UnsealedVault, Vault, VaultAction, VaultClient,
     VaultCryptoProfile, VaultEntryMetadata, VaultError, VaultMetadata, VaultRequest,
     VaultResponseBody, VaultResponseErrorCode, VaultService, decrypt_vault_archive,
     encrypt_vault_archive,
@@ -260,8 +260,8 @@ pub(super) fn export_vault(
     let client = native_client(root, socket)?;
     let output = if format.is_native() {
         let passphrase = read_archive_passphrase(passphrase_file, true)?;
-        let archived = factorseal::read_vault_export(&client, |_| true)?;
-        encrypt_vault_archive(&VaultArchive::new(unix_time()?, archived), &passphrase)?
+        let archive = factorseal::read_vault_archive(&client, unix_time()?)?;
+        encrypt_vault_archive(&archive, &passphrase)?
     } else if format == TransferFormat::CxfAge {
         let secrets = read_personal_secrets(&client)?;
         let payload = export_manager(format, &secrets).map_err(transfer_error)?;
@@ -325,6 +325,13 @@ pub(super) fn import_vault(
             prepared.preserved_only(),
             if replace_existing { "replaced" } else { "kept" }
         );
+        let passkeys = prepared.passkey_count();
+        if passkeys > 0 {
+            let noun = if passkeys == 1 { "passkey" } else { "passkeys" };
+            println!(
+                "The vault will check and merge {passkeys} {noun} during restore. Existing passkeys keep their keys."
+            );
+        }
         return Ok(());
     }
     let client = native_client(root, socket)?;

@@ -111,8 +111,28 @@ impl Shortcut {
     }
 }
 
+// Settings are parsed before the first native window exists. In the web
+// preview the browser's host determines the secondary modifier.
+#[cfg(target_family = "wasm")]
+pub(crate) static BROWSER_OS: std::sync::OnceLock<gpui::OperatingSystem> =
+    std::sync::OnceLock::new();
+
+pub(crate) fn host_os() -> gpui::OperatingSystem {
+    #[cfg(target_family = "wasm")]
+    if let Some(os) = BROWSER_OS.get() {
+        return *os;
+    }
+    if cfg!(target_os = "macos") {
+        gpui::OperatingSystem::Mac
+    } else if cfg!(target_os = "windows") {
+        gpui::OperatingSystem::Windows
+    } else {
+        gpui::OperatingSystem::Linux
+    }
+}
+
 pub(crate) fn parse(keys: &str) -> Option<Keystroke> {
-    Keystroke::parse(keys)
+    Keystroke::parse_with_os(keys, host_os())
         .ok()
         .filter(|keystroke| !keystroke.key.is_empty())
 }

@@ -840,7 +840,7 @@ mod tests {
         )));
         system
             .add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!(
-                "../../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf"
+                "../../../../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf"
             ))])
             .unwrap();
         system

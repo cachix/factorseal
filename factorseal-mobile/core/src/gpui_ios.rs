@@ -27,7 +27,8 @@ pub unsafe extern "C" fn factorseal_gpui_run(directory: *const c_char, host: Hos
     };
     let directory = directory.to_owned();
     if HOST.set(host).is_ok() {
-        gpui_platform::application().run(move |cx| ui::launch(cx, directory, Platform::Ios, None));
+        gpui::Application::with_platform(gpui_ios::current_platform(false))
+            .run(move |cx| ui::launch(cx, directory, Platform::Ios, None));
     }
 }
 

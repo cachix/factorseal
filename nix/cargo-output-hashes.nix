@@ -1,18 +1,13 @@
 { lib }:
 
 {
-  "gpui_ce_components-0.2.0" = "sha256-Ru7I/e5f3A6xRFSb9HG+FASTIJJhx4BIzCu4nMrKNNI=";
-  "gpui_ce_components_base-0.2.0" = "sha256-Ru7I/e5f3A6xRFSb9HG+FASTIJJhx4BIzCu4nMrKNNI=";
-  "gpui_ce_components_macros-0.2.0" = "sha256-Ru7I/e5f3A6xRFSb9HG+FASTIJJhx4BIzCu4nMrKNNI=";
-  "gpui_ce_components_assets-0.2.0" = "sha256-Ru7I/e5f3A6xRFSb9HG+FASTIJJhx4BIzCu4nMrKNNI=";
-  "ashpd-0.13.13" = "sha256-UhjCQekSm+sfDXW8yRBGAE8aFGrBkYhF1otCJ9hZp5Y=";
-  "credential-exchange-format-0.4.0" = "sha256-hO6KBtHuPZLlE77UF02Ya8ybXF6DYBd4F3mkWKnfvFY=";
+  "accesskit_atspi_common-0.19.1" = "sha256-aSJOlQSO8lsUNJs0WtcPJDuJIEmUrn6bgZ3zCXoaM54=";
+  "atspi-0.31.0" = "sha256-adUr2bG+rbxGBdQscfIM3XjP9MksZO1NCFlQm0OzWPQ=";
+  "cosmic-text-0.19.0" = "sha256-9btNOMcjiacxO0VRtVZAxjWE0xj+7HVGTUqdoCOhmUQ=";
+  "credential-exchange-format-0.4.1" = "sha256-ORkqIaBIjaohNUp1l7RiSm5/NBtjKVPx6weVr9YpK7g=";
+  "gpui-0.3.0" = "sha256-8RQ7T6VbuH7SbmScfX7UL+iSsMLzz43vfVwSIF7IdSA=";
+  "gpui-tray-0.4.0" = "sha256-ERhDPkzz3jp7HjJ4hKigltAVvZ5gxxI58Bjk3xwG6uQ=";
   "i18n-config-0.4.8" = "sha256-UrKRMN9dKJI21Ij3Tb6eb6hmQoz8SrmeEAOYQWD9LCw=";
-  "i18n-embed-0.16.0" = "sha256-UrKRMN9dKJI21Ij3Tb6eb6hmQoz8SrmeEAOYQWD9LCw=";
-  "i18n-embed-fl-0.10.1" = "sha256-UrKRMN9dKJI21Ij3Tb6eb6hmQoz8SrmeEAOYQWD9LCw=";
-  "i18n-embed-impl-0.8.4" = "sha256-UrKRMN9dKJI21Ij3Tb6eb6hmQoz8SrmeEAOYQWD9LCw=";
-  "automerge-0.11.0" = "sha256-RRo6hDFB4JKGHOkG0aknmOnAc6pHHlw7Qjpe+EZ8juk=";
-  "hexane-1.0.0-alpha.5" = "sha256-RRo6hDFB4JKGHOkG0aknmOnAc6pHHlw7Qjpe+EZ8juk=";
-  "netwatch-0.19.3" = "sha256-ENNj4P7OSxA6no19kRoJK/eBUneLLhkAQgAa0ZhyrEU=";
-  "syntect-5.3.0" = "sha256-mr0P4KYZfDCVSxIaZ/7+iTKjvrx5FvVZK63a+yNE23M=";
+  "netwatch-0.20.3" = "sha256-o+ZZIJg0aratXFK6DC9GZS1w4U9jzlpQhPmR181kWMI=";
+  "turso_ast-0.9.0-pre.10" = "sha256-jAfDdwbDhulxYnUFg+9W13TjEZrVYrSElvHK3K2pP+g=";
 }

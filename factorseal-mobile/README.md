@@ -1,8 +1,8 @@
 # FactorSeal for Android and iOS
 
-The mobile vault uses Rust and GPUI. The editor in `platform/gpui`, IBM Plex
-Sans, icons and the vault engine are shared with Desktop. The phone views in
-`core/src/ui` call the vault directly.
+The mobile vault uses Rust and GPUI CE, which runs on Android. Desktop uses the
+original GPUI. They share the vault engine, icons, card artwork and IBM Plex
+Sans. The phone views in `core/src/ui` call the vault directly.
 
 ## Using the vault
 

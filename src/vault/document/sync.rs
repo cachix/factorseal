@@ -18,6 +18,8 @@ const STATE_KEY: &str = "personal-sync-v1";
 pub(crate) struct PreparedPublication {
     pub item_id: String,
     pub heads: ReplicaHeads,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passkeys: Vec<[u8; 32]>,
     pub packet: Vec<u8>,
 }
 #[derive(Default, Serialize, Deserialize)]
@@ -151,7 +153,17 @@ impl SecretDocument {
             .unwrap_or(PersonalReplica::new(id, actor)?);
         let changed = replica.merge(update)?;
         let values = replica.values()?;
-        let outcome = if !changed {
+        catalog.store(id, &mut replica, false)?;
+        // A delayed packet must never restore a key removed by a later edit.
+        let mut keys = update.passkey_keys.clone();
+        super::replicas::ReplicaCatalog::retain_passkey_keys(id, &values, &mut keys);
+        let share_keys = matches!(values.as_slice(), [Some(_)])
+            && catalog
+                .passkey_keys
+                .get(id)
+                .is_some_and(|stored| stored.iter().any(|key| !keys.contains(key)));
+        let new_keys = catalog.add_passkey_keys(id, keys);
+        let outcome = if !changed && !new_keys {
             ReceiveOutcome::Duplicate
         } else if values.len() > 1 {
             ReceiveOutcome::Conflict
@@ -167,10 +179,11 @@ impl SecretDocument {
         // If a remote change incorporates an unpublished local edit, forwarding
         // the incoming packet already carries that history. Otherwise keep the
         // local pending marker: it will publish the merged document's heads.
-        if replica.heads() == incoming.heads() {
+        if share_keys {
+            catalog.pending.insert(id.to_owned());
+        } else if replica.heads() == incoming.heads() {
             catalog.pending.remove(id);
         }
-        catalog.store(id, &mut replica, false)?;
         let mutation = self.mutate(|document| {
             if changed {
                 document.materialize_sync_value(id, &values, context)?;

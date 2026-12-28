@@ -1,0 +1,8 @@
+[package]
+name = "ttf-parser"
+description = "GPUI CE 0.3 depends on ttf-parser without using it"
+version = "0.25.1"
+edition = "2024"
+rust-version = "1.91"
+license = "Apache-2.0"
+publish = false

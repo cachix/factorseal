@@ -3,6 +3,7 @@
   rustPlatform,
   stdenv,
   pkg-config,
+  linux-pam,
 }:
 
 rustPlatform.buildRustPackage {
@@ -28,6 +29,7 @@ rustPlatform.buildRustPackage {
   };
 
   nativeBuildInputs = [ pkg-config ];
+  buildInputs = [ linux-pam ];
 
   cargoBuildFlags = [
     "--no-default-features"
@@ -37,6 +39,11 @@ rustPlatform.buildRustPackage {
     "--bin=factorseal-network"
     "--bin=factorseal-browser"
   ];
+
+  postBuild = ''
+    cargo build --offline --locked --release --target ${stdenv.hostPlatform.rust.rustcTarget} \
+      -p factorseal-sudo --features pam-module,enrollment-service
+  '';
 
   doCheck = false;
   strictDeps = true;
@@ -55,6 +62,10 @@ rustPlatform.buildRustPackage {
         "$out/bin/$helper"
       ${stdenv.cc.targetPrefix}objcopy --compress-debug-sections=zlib "$out/bin/$helper"
     done
+    install -Dm0755 target/${stdenv.hostPlatform.rust.rustcTarget}/release/libfactorseal_sudo.so \
+      "$out/lib/security/pam_factorseal.so"
+    install -Dm0755 target/${stdenv.hostPlatform.rust.rustcTarget}/release/factorseal-sudo-enrollment \
+      "$out/libexec/factorseal-sudo-enrollment"
     install -Dm0755 ${../packaging/linux/factorseal-start} \
       "$out/bin/factorseal-start"
     substitute ${../packaging/linux/factorseal.service.in} \

@@ -6,8 +6,8 @@ import {webcrypto} from 'node:crypto';
 const core=await readFile(new URL('./core.js',import.meta.url),'utf8');
 const background=await readFile(new URL('./background.js',import.meta.url),'utf8');
 const event=()=>({listeners:[],addListener(fn){this.listeners.push(fn);}});
-async function harness({navigate=false,chrome=false,pairReason="done",nativeError,paired=false,forgotten=0,focused=true,owned=true,untouched=true,origins=['https://*/*'],dataCollection=['technicalAndInteraction'],filled=true}={}) {
-  let stored=paired?{paired:true}:{},polls=0,signatures=0,connects=0,saving=false,deadPort=false;
+async function harness({navigate=false,chrome=false,pairReason="done",nativeError,paired=false,forgotten=0,focused=true,owned=true,untouched=true,origins=['https://*/*'],dataCollection=['technicalAndInteraction'],filled=true,passkeyOutcome='passkey'}={}) {
+  let stored=paired?{paired:true}:{},polls=0,signatures=0,connects=0,saving=false,deadPort=false,passkey=false;
   const fills=[],commands=[],registrations=[],injections=[],notices=[];
   const tab={id:1,windowId:1,active:true,url:'https://example.com/login'};
   const runtime={id:'factorseal-test',getURL:p=>`extension://factorseal/${p}`,onMessage:event(),onInstalled:event(),connectNative(){
@@ -30,13 +30,23 @@ async function harness({navigate=false,chrome=false,pairReason="done",nativeErro
           else if(command.action.type==='pair')response={type:'finished',reason:pairReason};
           else if(command.action.type==='revoke')response={type:'finished',reason:'done'};
           else if(command.action.type==='detect'){response={type:'state',state:'awaiting_unseal'};}
+          else if(command.action.type==='passkey'){passkey=true;response={type:'state',state:'awaiting_approval'};}
           else if(command.action.type==='save'){
             saving=true;response={type:'state',state:'awaiting_approval'};
             if(navigate){tab.url='https://example.com/account';for(const fn of api.tabs.onUpdated.listeners)fn(tab.id,{url:tab.url,status:'loading'});}
           }
           else if(command.action.type==='poll') {
             polls++;
-            if(saving)response={type:'finished',reason:'done'};
+            if(passkey && passkeyOutcome!=='passkey')response={type:'finished',reason:passkeyOutcome};
+            else if(passkey && !commands.some(c=>c.action.type==='confirm')) {
+              if(navigate)tab.url='https://evil.test/';
+              response={type:'context',nonce:'c'.repeat(64)};
+            }
+            else if(passkey)response={type:'passkey',credential:{
+              type:'get',id:'A'.repeat(43),client_data_json:'AQ',authenticator_data:Buffer.alloc(37).toString('base64url'),
+              signature:'Ag',user_handle:'Aw',
+            }};
+            else if(saving)response={type:'finished',reason:'done'};
             else if(polls===1)response={type:'state',state:'matching'};
             else if(polls===2)response={type:'state',state:'awaiting_approval'};
             else if(polls===3){if(navigate)tab.url='https://evil.test/';response={type:'context',nonce:'c'.repeat(64)};}
@@ -51,8 +61,8 @@ async function harness({navigate=false,chrome=false,pairReason="done",nativeErro
   }};
   const api={runtime,storage:{local:{get:async keys=>Object.fromEntries([keys].flat().map(key=>[key,stored[key]])),set:async values=>Object.assign(stored,values),setAccessLevel:async()=>{}}},
     permissions:{getAll:async()=>({origins,data_collection:dataCollection}),onAdded:event(),onRemoved:event()},
-    scripting:{getRegisteredContentScripts:async()=>registrations,registerContentScripts:async scripts=>registrations.push(...scripts),executeScript:async options=>injections.push(options),updateContentScripts:async scripts=>Object.assign(registrations[0],scripts[0]),unregisterContentScripts:async()=>{registrations.length=0;}},
-    tabs:{query:async()=>[tab],get:async id=>id===tab.id?tab:{...tab,id},sendMessage:async(_tab,m)=>{if(m.type==='pressed')return {valid:owned && untouched};if(['check','owns'].includes(m.type))return {valid:owned,document:m.document};if(m.type==='find')return {document:tab.form===false?null:'doc'};if(m.type==='save-current')return {document:'doc',username:'alice',password:'secret'};if(['notice','close-notice','site-changed'].includes(m.type)){notices.push(m);return {};}fills.push(m);return {filled};},onRemoved:event(),onActivated:event(),onUpdated:event()},
+    scripting:{getRegisteredContentScripts:async()=>registrations,registerContentScripts:async scripts=>registrations.push(...scripts),executeScript:async options=>injections.push(options),updateContentScripts:async scripts=>scripts.forEach(script=>Object.assign(registrations.find(current=>current.id===script.id),script)),unregisterContentScripts:async()=>{registrations.length=0;}},
+    tabs:{query:async()=>[tab],get:async id=>id===tab.id?tab:{...tab,id},sendMessage:async(_tab,m,options)=>{if(m.type==='passkey-check')return {valid:owned && options.frameId===0 && options.documentId==='passkey-document'};if(m.type==='pressed')return {valid:owned && untouched};if(['check','owns'].includes(m.type))return {valid:owned,document:m.document};if(m.type==='find')return {document:tab.form===false?null:'doc'};if(m.type==='save-current')return {document:'doc',username:'alice',password:'secret'};if(['notice','close-notice','site-changed'].includes(m.type)){notices.push(m);return {};}fills.push(m);return {filled};},onRemoved:event(),onActivated:event(),onUpdated:event()},
     windows:{get:async()=>({focused}),onFocusChanged:event()}};
   let now=Date.now();
   const saveTimers=new Map();
@@ -81,9 +91,54 @@ async function harness({navigate=false,chrome=false,pairReason="done",nativeErro
       const change=removed.length?api.permissions.onRemoved:api.permissions.onAdded;
       for(const listener of change.listeners)listener({origins:removed});
     },
+    setPasskeyOutcome(value){passkeyOutcome=value;},
     setNativeError(value){nativeError=value;},killPort(){deadPort=true;},get connects(){return connects;},get signatures(){return signatures;},get stored(){return stored;}};
 }
 async function until(condition){for(let i=0;i<300;i++){if(condition())return;await new Promise(r=>setTimeout(r,10));}throw new Error('timed out');}
+test('Chromium signs passkey requests for the active document and returns the assertion after confirmation',async()=>{
+  const h=await harness({chrome:true,paired:true});
+  await until(()=>h.registrations.length===3);
+  assert.equal(h.registrations.find(script=>script.id==='factorseal-passkey-main').world,'MAIN');
+  const request={rp_id:'example.com',challenge:'A'.repeat(43),ceremony:{type:'get',allow:null}};
+  const sender={...h.sender,origin:'https://example.com',documentId:'passkey-document',documentLifecycle:'active'};
+  const message={type:'passkey-request',id:'a'.repeat(36),request};
+  for(const invalid of [{...sender,frameId:2},{...sender,origin:'https://another.test'},{...sender,documentId:'old-document'}]){
+    assert.equal((await h.message(message,invalid)).type,'denied');
+  }
+  const result=await h.message(message,sender);
+  assert.equal(result.type,'passkey');
+  assert.equal(result.credential.type,'get');
+  const begin=h.commands.find(command=>command.action.type==='passkey');
+  const confirm=h.commands.find(command=>command.action.type==='confirm');
+  assert.equal(begin.action.origin,'https://example.com');
+  assert.equal(begin.action.document,'passkey-document');
+  assert.equal(confirm.session,begin.session);
+  assert.ok(confirm.sequence>begin.sequence);
+});
+test('passkey denial and navigation fail closed, and explicit fallback returns control to the browser',async()=>{
+  const message={type:'passkey-request',id:'a'.repeat(36),request:{rp_id:'example.com',challenge:'A'.repeat(43),ceremony:{type:'get',allow:null}}};
+  for(const [options, expected] of [[{navigate:true},'denied'],[{passkeyOutcome:'denied'},'denied'],[{passkeyOutcome:'use_native'},'native']]){
+    const h=await harness({chrome:true,paired:true,...options});
+    const sender={...h.sender,origin:'https://example.com',documentId:'passkey-document',documentLifecycle:'active'};
+    assert.equal((await h.message(message,sender)).type,expected);
+    assert.equal(h.commands.some(command=>command.action.type==='confirm'),false);
+  }
+});
+test('a lost Desktop connection denies the pending passkey and reconnects only for a new request',async()=>{
+  const h=await harness({chrome:true,paired:true,passkeyOutcome:'desktop_unavailable'});
+  const sender={...h.sender,origin:'https://example.com',documentId:'passkey-document',documentLifecycle:'active'};
+  const request={rp_id:'example.com',challenge:'A'.repeat(43),ceremony:{type:'get',allow:null}};
+  const message={type:'passkey-request',id:'a'.repeat(36),request};
+  assert.equal((await h.message(message,sender)).type,'denied');
+  assert.equal(h.connects,1);
+  assert.equal(h.commands.filter(c=>c.action.type==='passkey').length,1);
+  assert.equal(h.commands.some(c=>c.action.type==='confirm'),false);
+  h.setPasskeyOutcome('passkey');
+  const next={...message,id:'b'.repeat(36),request:{...request,challenge:'B'.repeat(42)+'A'}};
+  assert.equal((await h.message(next,sender)).type,'passkey');
+  assert.equal(h.connects,2);
+  assert.equal(h.commands.filter(c=>c.action.type==='passkey').length,2);
+});
 test('submitted save survives navigation and never persists credentials in extension storage',async()=>{
   const h=await harness({paired:true,navigate:true});
   assert.equal((await h.message({type:'save',document:'doc',username:'alice',password:'秘密'},h.sender)).accepted,true);

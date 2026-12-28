@@ -212,6 +212,7 @@ fn change_label(change: &ImportChange) -> &str {
         ImportChange::Favorite => "Favorite",
         ImportChange::Archived => "Archived",
         ImportChange::Source => "Source data",
+        ImportChange::Passkeys => "Passkeys",
         ImportChange::Field(label) => label,
         ImportChange::OtherFields => "Other fields",
     }

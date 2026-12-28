@@ -173,6 +173,32 @@ pub(super) fn comparisons(
         return Ok(rows);
     };
     metadata_changes(&mut rows, revealed, &old, &new)?;
+    let additions: Vec<_> = new
+        .passkeys
+        .iter()
+        .filter(|key| !old.passkeys.contains(key))
+        .map(|key| key.rp_id.as_str())
+        .collect();
+    if !additions.is_empty() {
+        let incoming = format!(
+            "Add {} {} for {}",
+            additions.len(),
+            if additions.len() == 1 {
+                "passkey"
+            } else {
+                "passkeys"
+            },
+            additions.join(", ")
+        );
+        text_row(
+            &mut rows,
+            revealed,
+            ImportChange::Passkeys,
+            Some("Keep existing passkeys"),
+            Some(&incoming),
+            false,
+        )?;
+    }
     field_changes(&mut rows, revealed, &old, &new)?;
     text_change(
         &mut rows,

@@ -1,10 +1,8 @@
 //! Automerge owns personal-item causality and conflict resolution. Each item is
 //! an atomic register: password fields must not be silently mixed across edits.
 use super::PersonalSecret;
-use crate::vault::{VaultError, VaultResult};
-use automerge::{
-    ActorId, AutoCommit, Change, ROOT, ReadDoc, ScalarValue, transaction::Transactable,
-};
+use crate::vault::{VaultError, VaultResult, with_device_actor};
+use automerge::{AutoCommit, Change, ROOT, ReadDoc, ScalarValue, transaction::Transactable};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize as _, Zeroizing};
 
@@ -21,6 +19,10 @@ pub struct PersonalUpdate {
     item_id: String,
     #[serde(with = "changes_encoding")]
     changes: Vec<Vec<u8>>,
+    // Added only at publication time. Replica saves contain changes alone.
+    #[cfg(feature = "personal-sync")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) passkey_keys: Vec<super::passkey::PasskeyKey>,
 }
 impl Drop for PersonalUpdate {
     fn drop(&mut self) {
@@ -35,7 +37,12 @@ impl std::fmt::Debug for PersonalUpdate {
 }
 impl PersonalUpdate {
     pub fn new(item_id: String, changes: Vec<Vec<u8>>) -> VaultResult<Self> {
-        let update = Self { item_id, changes };
+        let update = Self {
+            item_id,
+            changes,
+            #[cfg(feature = "personal-sync")]
+            passkey_keys: Vec::new(),
+        };
         update.validate()?;
         Ok(update)
     }
@@ -47,7 +54,29 @@ impl PersonalUpdate {
         PersonalReplica::from_update(self, b"packet-reader")
     }
     pub(crate) fn validate(&self) -> VaultResult<()> {
-        self.replica().map(|_| ())
+        let replica = self.replica()?;
+        #[cfg(feature = "personal-sync")]
+        if !self.passkey_keys.is_empty() {
+            let values = replica.values()?;
+            let [Some(login)] = values.as_slice() else {
+                return Err(invalid());
+            };
+            let mut ids = std::collections::BTreeSet::new();
+            if self.passkey_keys.len() > login.passkeys.len()
+                || !self.passkey_keys.iter().all(|key| {
+                    key.valid()
+                        && ids.insert((&key.rp_id, key.credential_id))
+                        && login
+                            .passkeys
+                            .iter()
+                            .any(|reference| key.matches(&self.item_id, reference))
+                })
+            {
+                return Err(invalid());
+            }
+        }
+        drop(replica);
+        Ok(())
     }
 }
 
@@ -67,7 +96,7 @@ impl PersonalReplica {
         }
         Ok(Self {
             id: id.to_owned(),
-            document: AutoCommit::new().with_actor(ActorId::from(actor)),
+            document: with_device_actor(AutoCommit::new(), actor)?,
         })
     }
     pub(crate) fn load(id: &str, bytes: &[u8], actor: &[u8]) -> VaultResult<Self> {
@@ -120,11 +149,11 @@ impl PersonalReplica {
         for (head, deps) in resolutions {
             let before = replica
                 .document
-                .get_all_at(ROOT, VALUE, &deps)
+                .get_all_at(ROOT, VALUE, deps)
                 .map_err(|_| invalid())?;
             let after = replica
                 .document
-                .get_all_at(ROOT, VALUE, &[head])
+                .get_all_at(ROOT, VALUE, [head])
                 .map_err(|_| invalid())?;
             if before.len() < 2
                 || after.len() != 1
@@ -153,6 +182,8 @@ impl PersonalReplica {
         }
         Ok(PersonalUpdate {
             item_id: self.id.clone(),
+            #[cfg(feature = "personal-sync")]
+            passkey_keys: Vec::new(),
             changes: changes.iter().map(|c| c.raw_bytes().to_vec()).collect(),
         })
     }

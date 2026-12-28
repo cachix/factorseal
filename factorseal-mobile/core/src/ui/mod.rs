@@ -38,10 +38,8 @@ mod item;
 mod motion;
 mod predictive;
 #[allow(dead_code)]
-#[path = "../../../../platform/gpui/secret_input.rs"]
 mod secret_input;
 mod transfer;
-#[path = "../../../../platform/gpui/unlock_animation.rs"]
 mod unlock_animation;
 use unlock_animation::UnsealMotion;
 

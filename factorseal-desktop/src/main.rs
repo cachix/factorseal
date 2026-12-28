@@ -18,23 +18,6 @@ mod motion;
 mod navigation_icon;
 mod platform;
 mod runtime;
-mod input_style {
-    pub(super) use crate::appearance::TypeScale;
-    pub(super) use crate::controls::text_field;
-    pub(super) use crate::theming::input_background;
-    use gpui::{Div, SharedString, Stateful, prelude::*};
-    use gpui_component::tooltip::Tooltip;
-    pub(super) use gpui_component::{ActiveTheme, input::InputEvent};
-
-    pub(super) const INPUT_HEIGHT: gpui::Rems = gpui::rems(2.);
-    pub(super) const WRAPPED_INPUT_HEIGHT: gpui::Rems = gpui::rems(2.);
-    pub(super) const INPUT_PADDING: gpui::Rems = gpui::rems(0.25);
-
-    pub(super) fn truncation_tip(row: Stateful<Div>, text: SharedString) -> Stateful<Div> {
-        row.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
-    }
-}
-#[path = "../../platform/gpui/secret_input.rs"]
 mod secret_input;
 mod settings;
 mod settings_view;
@@ -43,7 +26,6 @@ mod settings_view;
 mod site;
 mod theming;
 mod timing;
-#[path = "../../platform/gpui/unlock_animation.rs"]
 mod unlock_animation;
 
 use std::borrow::Cow;
@@ -55,10 +37,10 @@ use clap::Parser;
 use gpui::{AssetSource, SharedString};
 
 #[cfg(not(target_family = "wasm"))]
-use gpui_component_assets::Assets as ComponentIcons;
+use gpui_kit_assets::Assets as ComponentIcons;
 
 #[cfg(target_family = "wasm")]
-gpui_component_assets::icon_assets!(
+gpui_kit_assets::icon_assets!(
     ComponentIcons,
     [
         ALargeSmall,
@@ -468,6 +450,7 @@ fn main() {
     gpui_platform::single_threaded_web()
         .with_assets(Assets)
         .run(move |cx| {
+            let _ = keymap::BROWSER_OS.set(cx.platform_info().os);
             app::setup(
                 runtime::RuntimeConfig::browser(),
                 matches!(site::demo(), site::Demo::Access | site::Demo::Browser),

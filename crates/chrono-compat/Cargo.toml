@@ -1,0 +1,16 @@
+[package]
+name = "chrono"
+description = "The clock types that GPUI CE 0.3 still takes from chrono"
+version = "0.4.46"
+edition = "2024"
+rust-version = "1.91"
+license = "Apache-2.0"
+publish = false
+
+[features]
+now = []
+serde = []
+wasmbind = []
+
+[dependencies]
+jiff = "0.2.35"

@@ -87,6 +87,12 @@ pub(crate) enum DocumentOperation {
     Delete {
         address: SecretAddress,
     },
+    #[cfg(feature = "browser")]
+    RemovePasskey {
+        address: SecretAddress,
+        rp_id: String,
+        credential_id: [u8; 32],
+    },
 }
 
 /// Who a mutation is for and when it happens, as recorded in history.
@@ -114,7 +120,7 @@ pub(crate) struct SecretDocument {
 
 impl SecretDocument {
     pub(crate) fn new(actor_id: &[u8], kind: DocumentKind, partition: &[u8]) -> VaultResult<Self> {
-        let mut document = AutoCommit::new().with_actor(ActorId::from(actor_id));
+        let mut document = with_device_actor(AutoCommit::new(), actor_id)?;
         document
             .put(ROOT, FORMAT_KEY, kind.as_str())
             .map_err(automerge_error)?;
@@ -152,8 +158,7 @@ impl SecretDocument {
         kind: DocumentKind,
         expected_partition: Option<&[u8]>,
     ) -> VaultResult<Self> {
-        let mut document = load_snapshot(snapshot)?;
-        document.set_actor(ActorId::from(actor_id));
+        let document = with_device_actor(load_snapshot(snapshot)?, actor_id)?;
         let format = document
             .get(ROOT, FORMAT_KEY)
             .map_err(automerge_error)?
@@ -289,7 +294,7 @@ impl SecretDocument {
         evict_at: Option<u64>,
         context: &MutationContext<'_>,
     ) -> VaultResult<(Vec<u8>, Vec<[u8; 32]>)> {
-        let mut document = AutoCommit::new().with_actor(ActorId::from(actor_id));
+        let mut document = with_device_actor(AutoCommit::new(), actor_id)?;
         document
             .put(ROOT, FORMAT_KEY, kind.as_str())
             .map_err(automerge_error)?;
@@ -454,6 +459,15 @@ impl SecretDocument {
                         changed |=
                             document.delete_uncommitted(address, HistoryOperation::Delete)?;
                     }
+                    #[cfg(feature = "browser")]
+                    DocumentOperation::RemovePasskey {
+                        address,
+                        rp_id,
+                        credential_id,
+                    } => {
+                        document.remove_passkey(address, rp_id, credential_id, context)?;
+                        changed = true;
+                    }
                 }
             }
             if !changed {
@@ -491,6 +505,10 @@ impl SecretDocument {
         context: &MutationContext<'_>,
     ) -> VaultResult<()> {
         self.ensure_personal_unconflicted(address)?;
+        if self.is_personal() {
+            let value = self.merge_personal_edit(address, value)?;
+            return self.put_value_uncommitted(address, &value, evict_at, context, true);
+        }
         self.put_value_uncommitted(address, value, evict_at, context, true)
     }
 
@@ -783,6 +801,15 @@ fn validate_record_key(record: &SecretRecord, storage_key: &str) -> VaultResult<
         ));
     }
     Ok(())
+}
+
+// Personal sync uses stable device actors and rejects changes with an author.
+// ForkOptions::actor would clone the entire document on each snapshot load.
+#[expect(deprecated, reason = "select the existing device actor in place")]
+pub(crate) fn with_device_actor(document: AutoCommit, actor_id: &[u8]) -> VaultResult<AutoCommit> {
+    document
+        .with_actor(ActorId::from(actor_id))
+        .map_err(automerge_error)
 }
 
 fn automerge_error(error: impl std::fmt::Display) -> VaultError {

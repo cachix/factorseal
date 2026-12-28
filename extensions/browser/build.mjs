@@ -21,8 +21,9 @@ const assets={
 
 for(const browser of ['firefox','chromium']){
   const out=resolve(dist,browser);
+  const browserSources=browser==='chromium'?[...sources,'passkey-bridge.js','passkey-main.js']:sources;
   await mkdir(out,{recursive:true});
-  for(const name of sources)await copyFile(resolve(root,name),resolve(out,name));
+  for(const name of browserSources)await copyFile(resolve(root,name),resolve(out,name));
   for(const [name,asset] of Object.entries(assets)){
     await copyFile(resolve(root,'../../assets/logo',asset),resolve(out,name));
   }
@@ -31,7 +32,7 @@ for(const browser of ['firefox','chromium']){
   await writeFile(resolve(out,'manifest.json'),JSON.stringify(manifest,null,2)+'\n');
   if(store){
     const archive=resolve(dist,`factorseal-${browser}-${manifest.version}.zip`);
-    const result=spawnSync('python3',['-m','zipfile','-c',archive,'manifest.json',...sources,...Object.keys(assets)],{
+    const result=spawnSync('python3',['-m','zipfile','-c',archive,'manifest.json',...browserSources,...Object.keys(assets)],{
       cwd:out,
       stdio:'inherit'
     });

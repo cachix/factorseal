@@ -1,0 +1,11 @@
+[package]
+name = "serde_with"
+description = "Compatibility export of the serialization macro used by native-theme 0.5"
+version = "3.22.0"
+edition = "2024"
+rust-version = "1.91"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+serde_with_macros = "3.22.0"

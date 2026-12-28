@@ -1,4 +1,5 @@
 //! Bounded interaction coordinator. Contains no vault keys or persistent passwords.
+use super::passkey::{Ceremony, PasskeyAccount, PasskeyApproval};
 use super::{
     Action, Candidate, OneTimePassword, Request, Response, Signed, VERSION, VaultResult,
     WorkerAction, WorkerReply, invalid, random_id,
@@ -29,6 +30,15 @@ pub struct Prompt {
     pub save_username: Option<String>,
     pub one_time: bool,
     pub code: Option<String>,
+    pub passkey: Option<PasskeyPrompt>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PasskeyPrompt {
+    pub rp_id: String,
+    pub registration_account: Option<String>,
+    pub p384_required: bool,
+    pub accounts: Vec<PasskeyAccount>,
 }
 #[derive(Clone)]
 pub struct Work {
@@ -51,18 +61,34 @@ struct Flow {
     image: Zeroizing<Vec<u8>>,
     image_size: usize,
     scanned: Option<OneTimePassword>,
+    passkey: Option<PasskeyPrompt>,
+    passkey_proof: Option<(PasskeyApproval, Vec<u8>)>,
 }
 impl Flow {
     fn new(signed: Signed, action: Action, generation: u64) -> VaultResult<Self> {
         let site = match &action {
             Action::Detect { origin, .. }
             | Action::Save { origin, .. }
-            | Action::OneTime { origin } => origin.clone(),
+            | Action::OneTime { origin }
+            | Action::Passkey { origin, .. } => origin.clone(),
             Action::Pair => "Pair browser profile".into(),
             Action::Revoke => "Disconnect browser profile".into(),
             _ => return Err(invalid()),
         };
         let one_time = matches!(action, Action::OneTime { .. });
+        let passkey = match &action {
+            Action::Passkey { request, .. } => Some(PasskeyPrompt {
+                rp_id: request.rp_id.clone(),
+                registration_account: match &request.ceremony {
+                    Ceremony::Create { account, .. } => Some(account.clone()),
+                    Ceremony::Get { .. } => None,
+                },
+                p384_required: request.registration_algorithm(false).is_none()
+                    && request.registration_algorithm(true).is_some(),
+                accounts: vec![],
+            }),
+            _ => None,
+        };
         Ok(Self {
             signed,
             site,
@@ -86,6 +112,8 @@ impl Flow {
             image: Zeroizing::new(Vec::new()),
             image_size: 0,
             scanned: None,
+            passkey,
+            passkey_proof: None,
         })
     }
     fn add_image(&mut self, size: usize, data: &[u8]) -> VaultResult<()> {
@@ -102,6 +130,28 @@ impl Flow {
             self.phase = "decoding".into();
         }
         Ok(())
+    }
+
+    fn confirm(&mut self, nonce: String, confirmation: Signed) -> VaultResult<WorkerAction> {
+        if self.phase != "awaiting_context" || self.ticket != nonce {
+            return Err(invalid());
+        }
+        let action = if let Some((approval, proof)) = self.passkey_proof.take() {
+            WorkerAction::FinishPasskey {
+                approval,
+                proof,
+                confirmation,
+            }
+        } else {
+            let candidate = self.selected.take().ok_or_else(invalid)?;
+            WorkerAction::Release {
+                ticket: nonce,
+                candidate,
+                confirmation,
+            }
+        };
+        self.phase = "releasing".into();
+        Ok(action)
     }
 }
 struct Session {
@@ -223,20 +273,15 @@ impl Hub {
                 }
             }
             Action::Confirm { nonce } => {
-                let f = session.flow.as_mut().ok_or_else(invalid)?;
-                if f.phase != "awaiting_context" || f.ticket != nonce || !self.unsealed {
+                if !self.unsealed {
                     return Err(invalid());
                 }
-                let candidate = f.selected.clone().ok_or_else(invalid)?;
-                f.phase = "releasing".into();
+                let f = session.flow.as_mut().ok_or_else(invalid)?;
+                let action = f.confirm(nonce, message)?;
                 self.work.push(Work {
                     session: command.session,
                     generation: f.generation,
-                    action: WorkerAction::Release {
-                        ticket: nonce,
-                        candidate,
-                        confirmation: message,
-                    },
+                    action,
                 });
                 Ok(Response::state("releasing"))
             }
@@ -274,8 +319,10 @@ impl Hub {
                     || f.context_deadline
                         .is_some_and(|deadline| Instant::now() >= deadline)
             });
-            let fill_expired = matches!(session.result, Some(Response::Fill { .. }))
-                && session.touched.elapsed() > Duration::from_secs(8);
+            let fill_expired = matches!(
+                session.result,
+                Some(Response::Fill { .. } | Response::Passkey { .. })
+            ) && session.touched.elapsed() > Duration::from_secs(8);
             if flow_expired || fill_expired {
                 session.flow = None;
                 session.result = Some(Response::finished("expired"));
@@ -305,7 +352,12 @@ impl Hub {
                 && f.phase == "awaiting_unseal"
             {
                 match f.signed.verify().map(|c| c.action) {
-                    Ok(Action::Detect { .. } | Action::Save { .. } | Action::OneTime { .. }) => {
+                    Ok(
+                        Action::Detect { .. }
+                        | Action::Save { .. }
+                        | Action::OneTime { .. }
+                        | Action::Passkey { .. },
+                    ) => {
                         f.phase = "matching".into();
                         self.work.push(Work {
                             session: id.clone(),
@@ -333,6 +385,7 @@ impl Hub {
                 save_username: f.save_username.clone(),
                 one_time: f.one_time,
                 code: f.scanned.as_ref().and_then(OneTimePassword::label),
+                passkey: f.passkey.clone(),
             })
         })
     }
@@ -370,6 +423,89 @@ impl Hub {
         if let Some(s) = self.sessions.get_mut(id) {
             s.flow = None;
             s.result = Some(Response::finished("denied"));
+        }
+    }
+
+    pub fn use_native_passkey(&mut self, id: &str, generation: u64) -> bool {
+        self.expire();
+        if let Some(session) = self.sessions.get_mut(id)
+            && session.flow.as_ref().is_some_and(|flow| {
+                flow.generation == generation
+                    && flow.passkey.is_some()
+                    && matches!(
+                        flow.phase.as_str(),
+                        "awaiting_unseal" | "matching" | "awaiting_approval"
+                    )
+            })
+        {
+            session.flow = None;
+            session.result = Some(Response::finished("use_native"));
+            return true;
+        }
+        false
+    }
+
+    pub fn begin_passkey_verification(
+        &mut self,
+        id: &str,
+        generation: u64,
+        index: Option<usize>,
+        allow_p384: bool,
+    ) -> Option<PasskeyApproval> {
+        self.expire();
+        let flow = self.sessions.get_mut(id)?.flow.as_mut()?;
+        if !self.unsealed || flow.generation != generation || flow.phase != "awaiting_approval" {
+            return None;
+        }
+        let passkey = flow.passkey.as_ref()?;
+        let credential_id = if passkey.registration_account.is_some() {
+            if index.is_some() || passkey.p384_required != allow_p384 {
+                return None;
+            }
+            None
+        } else {
+            if allow_p384 {
+                return None;
+            }
+            Some(passkey.accounts.get(index?)?.credential_id)
+        };
+        flow.phase = "verifying_passkey".into();
+        Some(PasskeyApproval {
+            ticket: flow.ticket.clone(),
+            credential_id,
+            allow_p384,
+        })
+    }
+
+    pub fn complete_passkey_verification(
+        &mut self,
+        id: &str,
+        generation: u64,
+        approval: PasskeyApproval,
+        proof: Option<Vec<u8>>,
+    ) {
+        self.expire();
+        let Some(flow) = self
+            .sessions
+            .get_mut(id)
+            .and_then(|session| session.flow.as_mut())
+            .filter(|flow| {
+                flow.generation == generation
+                    && flow.phase == "verifying_passkey"
+                    && flow.ticket == approval.ticket
+            })
+        else {
+            return;
+        };
+        if !self.unsealed {
+            return;
+        }
+        if let Some(proof) = proof {
+            flow.passkey_proof = Some((approval, proof));
+            flow.phase = "awaiting_context".into();
+            flow.context_deadline = Some(Instant::now() + Duration::from_secs(5));
+        } else {
+            flow.phase = "awaiting_approval".into();
         }
     }
     pub fn approve(&mut self, id: &str, generation: u64, index: Option<usize>) {
@@ -449,10 +585,21 @@ impl Hub {
         std::mem::take(&mut self.work)
             .into_iter()
             .filter(|work| {
-                self.sessions
-                    .get(&work.session)
-                    .and_then(|s| s.flow.as_ref())
-                    .is_some_and(|f| f.generation == work.generation)
+                let Some(flow) = self
+                    .sessions
+                    .get_mut(&work.session)
+                    .and_then(|s| s.flow.as_mut())
+                    .filter(|f| f.generation == work.generation)
+                else {
+                    return false;
+                };
+                if matches!(work.action, WorkerAction::FinishPasskey { .. }) {
+                    // The signed page confirmation must be fresh at dispatch.
+                    // Expiring it during a vault write can discard a committed
+                    // registration. The extension rechecks the page on delivery.
+                    flow.context_deadline = None;
+                }
+                true
             })
             .collect()
     }
@@ -469,6 +616,27 @@ impl Hub {
             return;
         }
         match result {
+            Ok(WorkerReply::PasskeyReview { ticket, accounts }) => {
+                if let Some(passkey) = f.passkey.as_mut() {
+                    passkey.accounts = accounts;
+                    f.ticket = ticket;
+                    f.phase = "awaiting_approval".into();
+                }
+            }
+            Ok(WorkerReply::Passkey { credential }) => {
+                s.flow = None;
+                s.result = Some(Response::Passkey { credential });
+            }
+            Ok(WorkerReply::UseNative | WorkerReply::PasskeyExcluded) => {
+                s.flow = None;
+                s.result = Some(Response::finished(
+                    if matches!(result, Ok(WorkerReply::PasskeyExcluded)) {
+                        "passkey_excluded"
+                    } else {
+                        "use_native"
+                    },
+                ));
+            }
             Ok(WorkerReply::Candidates { ticket, candidates })
                 if !candidates.is_empty() || f.save_username.is_some() || f.one_time =>
             {
@@ -502,6 +670,7 @@ impl Hub {
                 s.result = Some(Response::finished("done"));
             }
             Err(failure) => {
+                let passkey = f.passkey.is_some();
                 s.flow = None;
                 // A login changed since it was offered is not a pairing
                 // problem: the profile stays paired and can try again.
@@ -509,6 +678,7 @@ impl Hub {
                     (WorkerAction::Save { .. } | WorkerAction::SaveOneTime { .. }, _) => {
                         "save_failed"
                     }
+                    _ if passkey => "passkey_failed",
                     (_, WorkerFailure::Changed) => "changed",
                     (_, WorkerFailure::Rejected) => "vault_rejected",
                 }));
@@ -618,6 +788,117 @@ mod tests {
             message: signed(s, n, a),
         })
     }
+    fn pending_p384_approval() -> (Hub, String, u64, PasskeyApproval) {
+        use super::super::passkey::PasskeyRequest;
+
+        let mut hub = Hub::default();
+        let session = session(&mut hub);
+        hub.paired
+            .insert(hex::encode(key().verifying_key().as_bytes()));
+        hub.snapshot(true);
+        send(
+            &mut hub,
+            &session,
+            1,
+            Action::Passkey {
+                origin: "https://login.example.com:8443".into(),
+                document: "document".into(),
+                request: PasskeyRequest {
+                    rp_id: "example.com".into(),
+                    challenge: "A".repeat(43),
+                    ceremony: Ceremony::Create {
+                        user_handle: "AQ".into(),
+                        account: "alice".into(),
+                        algorithms: vec![-7, -51, -35],
+                        exclude: vec![],
+                    },
+                },
+            },
+        );
+        let lookup = hub.take_work().pop().unwrap();
+        let ticket = "a".repeat(64);
+        hub.complete(
+            &lookup,
+            Ok(WorkerReply::PasskeyReview {
+                ticket: ticket.clone(),
+                accounts: vec![],
+            }),
+        );
+        let prompt = hub.prompt().unwrap();
+        assert_eq!(prompt.site, "https://login.example.com:8443");
+        assert_eq!(prompt.passkey.unwrap().rp_id, "example.com");
+        let generation = prompt.generation;
+        hub.approve(&session, generation, None);
+        assert!(
+            hub.begin_passkey_verification(&session, generation, None, false)
+                .is_none()
+        );
+        let approval = hub
+            .begin_passkey_verification(&session, generation, None, true)
+            .unwrap();
+        assert_eq!(approval.ticket, ticket);
+        assert!(hub.take_work().is_empty());
+        (hub, session, generation, approval)
+    }
+
+    #[test]
+    fn p384_approval_cannot_complete_after_browser_cancellation() {
+        let (mut hub, session, generation, approval) = pending_p384_approval();
+        let ticket = approval.ticket.clone();
+        send(&mut hub, &session, 2, Action::Cancel);
+        hub.complete_passkey_verification(&session, generation, approval, Some(vec![1]));
+        assert!(
+            matches!(send(&mut hub, &session, 3, Action::Confirm { nonce: ticket }),Response::Finished { reason } if reason == "unauthorized")
+        );
+        assert!(hub.take_work().is_empty());
+        assert!(hub.prompt().is_none());
+    }
+
+    #[test]
+    fn passkey_context_must_still_be_fresh_at_dispatch() {
+        let (mut hub, session, generation, approval) = pending_p384_approval();
+        let nonce = approval.ticket.clone();
+        hub.complete_passkey_verification(&session, generation, approval, Some(vec![1]));
+        send(&mut hub, &session, 2, Action::Confirm { nonce });
+        let flow = hub
+            .sessions
+            .get_mut(&session)
+            .unwrap()
+            .flow
+            .as_mut()
+            .unwrap();
+        assert!(flow.context_deadline.is_some());
+        flow.context_deadline = Some(Instant::now());
+        assert!(hub.take_work().is_empty());
+        assert!(matches!(
+            send(&mut hub, &session, 3, Action::Poll),
+            Response::Finished { reason } if reason == "expired"
+        ));
+    }
+
+    #[test]
+    fn dispatched_passkey_survives_context_timeout_but_not_cancellation() {
+        for cancel in [false, true] {
+            let (mut hub, session, generation, approval) = pending_p384_approval();
+            let nonce = approval.ticket.clone();
+            hub.complete_passkey_verification(&session, generation, approval, Some(vec![1]));
+            send(&mut hub, &session, 2, Action::Confirm { nonce });
+            let work = hub.take_work().pop().unwrap();
+            assert!(matches!(work.action, WorkerAction::FinishPasskey { .. }));
+            let flow = hub.sessions[&session].flow.as_ref().unwrap();
+            assert!(flow.context_deadline.is_none());
+            if cancel {
+                send(&mut hub, &session, 3, Action::Cancel);
+            }
+            hub.complete(&work, Ok(WorkerReply::PasskeyExcluded));
+            let expected = if cancel { "idle" } else { "passkey_excluded" };
+            assert!(matches!(
+                send(&mut hub, &session, 4, Action::Poll),
+                Response::Finished { reason } if reason == expected
+            ));
+        }
+    }
+
     #[test]
     fn a_login_changed_before_release_is_not_a_pairing_failure() {
         for (failure, reason) in [

@@ -268,7 +268,7 @@ impl DesktopView {
                             view.selected_vault_item,
                             Some(VaultSelection::Activity | VaultSelection::Entry(_))
                         );
-                    if watching && cx.global::<DesktopWindow>().visible {
+                    if watching && cx.global::<DesktopWindow>().handle.is_some() {
                         view.refresh_access_log(cx);
                     }
                     watching
