@@ -17,6 +17,7 @@ pub struct Host {
     save_file: extern "C" fn(*const u8, usize, *const u8, usize) -> bool,
     cancel_requests: extern "C" fn(),
     biometric_available: extern "C" fn() -> bool,
+    hold_feedback: extern "C" fn(),
 }
 
 static HOST: OnceLock<Host> = OnceLock::new();
@@ -76,6 +77,12 @@ pub(crate) fn clear_clipboard() {
 pub(crate) fn cancel_requests() {
     if let Some(host) = HOST.get() {
         (host.cancel_requests)();
+    }
+}
+
+pub(crate) fn hold_feedback() {
+    if let Some(host) = HOST.get() {
+        (host.hold_feedback)();
     }
 }
 

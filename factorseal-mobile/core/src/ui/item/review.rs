@@ -251,47 +251,42 @@ impl Mobile {
                 );
             }
         }
-        body.child(
-            self.button(
-                "confirm-item",
-                action,
-                |this, _, cx| {
-                    let Page::Item(page) = &this.page else { return };
-                    match &page.confirm {
-                        Some(Confirmation::Conflict { .. }) => this.save_item(Save::Copy, cx),
-                        Some(Confirmation::Change { .. }) => this.save_item(Save::Confirmed, cx),
-                        Some(Confirmation::Delete) => {
-                            this.finish_dismiss(cx);
-                            this.delete_item(cx);
-                        }
-                        Some(Confirmation::Discard) => {
-                            this.finish_dismiss(cx);
-                            this.leave_item(cx);
-                        }
-                        None => {}
-                    }
-                },
-                cx,
-            )
-            .map(|b| {
-                if matches!(confirm, Confirmation::Conflict { .. })
-                    || matches!(confirm, Confirmation::Change { removed, replaced, .. } if removed.is_empty() && replaced.is_empty()) {
-                    b.bg(self.colors.fg).text_color(self.colors.bg)
-                } else {
-                    b.text_color(self.colors.red)
+        let answer = |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            let Page::Item(page) = &this.page else { return };
+            match &page.confirm {
+                Some(Confirmation::Conflict { .. }) => this.save_item(Save::Copy, cx),
+                Some(Confirmation::Change { .. }) => this.save_item(Save::Confirmed, cx),
+                Some(Confirmation::Delete) => {
+                    this.finish_dismiss(cx);
+                    this.delete_item(cx);
                 }
-            })
-            .rounded_xl(),
-        )
-        .child(
-            self.button(
-                "keep-item",
-                cancel,
-                |this, _, cx| this.dismiss_sheet(cx),
-                cx,
-            )
-            .bg(self.colors.bg),
-        )
+                Some(Confirmation::Discard) => {
+                    this.finish_dismiss(cx);
+                    this.leave_item(cx);
+                }
+                None => {}
+            }
+        };
+        let harmless = match confirm {
+            Confirmation::Conflict { .. } => true,
+            Confirmation::Change {
+                removed, replaced, ..
+            } => removed.is_empty() && replaced.is_empty(),
+            _ => false,
+        };
+        let id = "confirm-item";
+        body.child(if harmless {
+            self.primary(id, action, answer, cx)
+        } else {
+            self.button(id, action, answer, cx)
+                .text_color(self.colors.red)
+        })
+        .child(self.quiet(
+            "keep-item",
+            cancel,
+            |this, _, cx| this.dismiss_sheet(cx),
+            cx,
+        ))
     }
 }
 

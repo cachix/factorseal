@@ -77,7 +77,7 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
     private native boolean lockedFrameReady();
     private native boolean navigateBack();
     private native boolean hasBackTarget();
-    private native boolean backStarted(boolean right);
+    private native boolean backStarted();
     private native void backProgressed(float progress);
     private native void backCancelled();
     private native boolean backCommitted();
@@ -177,7 +177,7 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
                 backCallback = new OnBackAnimationCallback() {
                     @Override public void onBackStarted(BackEvent event) {
                         endBackGesture();
-                        backGesture = surface != null && !isFinishing() && backStarted(event.getSwipeEdge() == BackEvent.EDGE_RIGHT);
+                        backGesture = surface != null && !isFinishing() && backStarted();
                     }
 
                     @Override public void onBackProgressed(BackEvent event) {
@@ -503,6 +503,11 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
             }
         });
         return true;
+    }
+    public void holdFeedback() {
+        runOnUiThread(() -> {
+            if (surface != null) surface.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+        });
     }
     public String pasteText() { return SensitiveClipboard.paste(this); }
     public void forgetPaste() { SensitiveClipboard.forget(this); }

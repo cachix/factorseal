@@ -150,7 +150,7 @@ impl Mobile {
         label: &str,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        self.button(
+        self.quiet(
             row.key("type"),
             label.to_owned(),
             move |this, window, cx| {
@@ -163,7 +163,6 @@ impl Mobile {
         )
         .flex_1()
         .min_w_0()
-        .bg(self.colors.bg)
         .px_0()
         .justify_start()
         .gap_1()
@@ -347,6 +346,7 @@ impl Mobile {
                     .flex_col()
                     .gap_3()
                     .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
                     .min_h_0()
                     .child(header)
                     .child(name)
@@ -374,7 +374,7 @@ impl Mobile {
         choice: Choice,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        self.button(
+        self.quiet(
             id,
             label.to_owned(),
             move |this, _, cx| this.choose_field(&choice, cx),
@@ -383,7 +383,6 @@ impl Mobile {
         .flex_row_reverse()
         .justify_start()
         .gap_3()
-        .bg(self.colors.bg)
         .child(
             svg()
                 .data(glyph)
@@ -440,6 +439,7 @@ impl Mobile {
                 "field-list"
             })
             .overflow_y_scroll()
+            .restrict_scroll_to_axis()
             .min_h_0()
             .flex()
             .flex_col()
@@ -478,6 +478,7 @@ impl Mobile {
                     div()
                         .id("custom-fields")
                         .overflow_y_scroll()
+                        .restrict_scroll_to_axis()
                         .min_h_0()
                         .pb_3()
                         .child(self.custom_types(None, cx)),

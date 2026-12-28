@@ -664,12 +664,10 @@ impl Render for SecretInputState {
             )
         } else {
             input.h(INPUT_HEIGHT).child(
-                div()
-                    .size_full()
-                    .px_3()
-                    .py(INPUT_PADDING)
-                    .overflow_hidden()
-                    .child(
+                // Clip inside the padding, so a long value keeps its distance from
+                // the edge and from what is next to it.
+                div().size_full().px_3().py(INPUT_PADDING).child(
+                    div().size_full().overflow_x_hidden().child(
                         canvas(
                             move |bounds, window, _| {
                                 let style = window.text_style();
@@ -759,6 +757,7 @@ impl Render for SecretInputState {
                         .w_full()
                         .h_full(),
                     ),
+                ),
             )
         };
         let tooltip = (self.truncated && !self.masked)

@@ -442,11 +442,7 @@ impl Mobile {
                         .bg(self.colors.panel)
                         .when(
                             !self.preferences.reduced_motion && !cx.reduce_motion(),
-                            |r| {
-                                r.relative()
-                                    .child(self.contact_with_edges(cx, 0.75, 0.75))
-                                    .transitions(|t| t.bg(Duration::from_millis(125)))
-                            },
+                            |r| r.relative().child(self.contact_with_edges(cx, 0.75, 0.75)),
                         )
                         .active(move |s| s.bg(line))
                         .child(self.item_tile(Kind::Login).bg(self.colors.bg))
@@ -645,15 +641,12 @@ impl Mobile {
                         .font_weight(FontWeight::SEMIBOLD)
                         .say(title),
                 )
-                .child(
-                    self.button(
-                        "cancel-autofill",
-                        "Cancel",
-                        |this, _, _| this.finish_form(None, None),
-                        cx,
-                    )
-                    .bg(gpui::transparent_black()),
-                ),
+                .child(self.quiet(
+                    "cancel-autofill",
+                    "Cancel",
+                    |this, _, _| this.finish_form(None, None),
+                    cx,
+                )),
         )
     }
 

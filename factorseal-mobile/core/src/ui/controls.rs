@@ -167,6 +167,8 @@ impl Mobile {
     ) -> Stateful<Div> {
         let color = self.colors.fg;
         let active = self.colors.panel;
+        let id = id.into();
+        let scale = 1. - 0.12 * self.motion.squeeze(&id);
         div()
             .id(id)
             .role(Role::Button)
@@ -183,9 +185,18 @@ impl Mobile {
             )
             .when(
                 !self.preferences.reduced_motion && !cx.reduce_motion(),
-                |r| r.relative().child(self.contact(cx)),
+                |r| {
+                    let radii = gpui::Corners::all(0.75);
+                    r.relative().child(self.contact_on(cx, radii, Face::Flat))
+                },
             )
-            .child(svg().data(icon).size(px(21.)).text_color(color))
+            .child(
+                svg()
+                    .data(icon)
+                    .size(px(21.))
+                    .with_transformation(gpui::Transformation::scale(gpui::size(scale, scale)))
+                    .text_color(color),
+            )
             .when(icon == EYE, |d| d.relative().child(Self::tap_only(cx)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 if !this.busy && this.epoch == EPOCH.load(Ordering::Acquire) {
@@ -233,7 +244,12 @@ impl Mobile {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let active = selected == Some(true);
-        self.button_surface(label, label, gpui::Corners::all(0.75), action, cx)
+        let base = if active {
+            self.colors.fg
+        } else {
+            self.colors.panel
+        };
+        self.button_on(label, label, BUTTON_RADII, Face::Solid(base), action, cx)
             .flex_1()
             .min_w_0()
             .min_h(px(56.))
@@ -248,7 +264,7 @@ impl Mobile {
                     Toggled::False
                 })
             })
-            .when(active, |b| b.bg(self.colors.fg).text_color(self.colors.bg))
+            .when(active, |b| b.text_color(self.colors.bg))
             .child(
                 svg()
                     .data(if active { CHECK } else { glyph })
@@ -321,8 +337,28 @@ impl Mobile {
         select: impl Fn(&mut Self, usize, &mut Window, &mut Context<Self>) + Copy + 'static,
         cx: &mut Context<Self>,
     ) -> Div {
+        let still = self.preferences.reduced_motion || cx.reduce_motion();
+        let choosing = self.motion.choosing(id);
+        let shown = choosing.map_or(selected, |choosing| choosing.index);
+        let held = |index: usize| self.motion.pressed(&(id, index).into());
         let fraction = 1. / f32::from(u16::try_from(N).unwrap_or(1));
-        let offset = fraction * f32::from(u16::try_from(selected).unwrap_or_default());
+        let offset = fraction * f32::from(u16::try_from(shown).unwrap_or_default());
+        let give = if choosing.is_some() || held(shown) {
+            2.
+        } else {
+            0.
+        };
+        let thumb = div()
+            .id("thumb")
+            .absolute()
+            .inset(px(give))
+            .rounded_lg()
+            .bg(self.colors.bg)
+            .shadow_sm()
+            .when(!still, |thumb| {
+                let snap = || gpui::Motion::spring(motion::SNAP);
+                thumb.transitions(move |t| t.top(snap()).bottom(snap()).left(snap()).right(snap()))
+            });
         let mut row = div().relative().flex().w_full().child(
             div()
                 .id(id)
@@ -331,29 +367,21 @@ impl Mobile {
                 .bottom_0()
                 .left(gpui::relative(offset))
                 .w(gpui::relative(fraction))
-                .rounded_lg()
-                .bg(self.colors.bg)
-                .shadow_sm()
-                .when(
-                    !self.preferences.reduced_motion && !cx.reduce_motion(),
-                    |indicator| {
-                        indicator.transitions(|t| {
-                            t.left(
-                                gpui::Motion::new(Duration::from_millis(240))
-                                    .with_easing(gpui::ease_out_quint()),
-                            )
-                        })
-                    },
-                ),
+                .when(!still, |place| {
+                    place.transitions(|t| t.left(gpui::Motion::spring(motion::GLIDE)))
+                })
+                .child(thumb),
         );
         for (index, label) in labels.into_iter().enumerate() {
-            let active = index == selected;
+            let active = index == shown;
             row = row.child(
-                self.button(
+                self.button_on(
                     (id, index),
                     label,
+                    gpui::Corners::all(0.5),
+                    Face::Custom,
                     move |this, window, cx| {
-                        if !active {
+                        if index != selected {
                             select(this, index, window, cx);
                         }
                     },
@@ -367,13 +395,20 @@ impl Mobile {
                 } else {
                     self.colors.muted
                 })
-                .aria_toggled(if active {
+                .when(!still, |label| {
+                    label
+                        .opacity(if !active && held(index) { 0.5 } else { 1. })
+                        .transitions(|t| t.text_color(motion::quick()).opacity(motion::quick()))
+                })
+                .aria_toggled(if index == selected {
                     Toggled::True
                 } else {
                     Toggled::False
-                }),
+                })
+                .child(label),
             );
         }
+        let row = row.child(Self::choose_by_sliding(id, N, selected, select, cx));
         div()
             .flex_none()
             .p_1()

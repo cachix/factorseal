@@ -236,22 +236,6 @@ impl ItemPage {
         }
     }
 
-    fn primary_copy(&self) -> Option<(Row, &'static str, &'static str)> {
-        Some(match self.item.kind {
-            Kind::Login => {
-                let (row, _, _) = template_field(&self.item, "password")
-                    .filter(|(_, _, f)| f.filled && f.concealed && f.kind != FieldType::Totp)?;
-                (row, "Copy password", "Password copied")
-            }
-            Kind::Card => (
-                self.card_number_row()?,
-                "Copy card number",
-                "Card number copied",
-            ),
-            _ => return None,
-        })
-    }
-
     fn card_number_row(&self) -> Option<Row> {
         if self.item.kind != Kind::Card {
             return None;
@@ -1149,24 +1133,17 @@ impl Mobile {
     fn copy_field(&mut self, row: Row, text: &str) {
         let Page::Item(page) = &self.page else { return };
         let field = &page.item.sections[row.0].fields[row.1];
-        // The fixed copy button has its own success state. Never expose a
-        // custom label or the copied value in a notification.
-        let feedback = if page
-            .primary_copy()
-            .is_some_and(|(primary, _, _)| primary == row)
-        {
-            None
-        } else {
-            Some(match field.kind {
-                FieldType::Totp => "One-time password copied",
-                FieldType::CardNumber => "Card number copied",
-                FieldType::Url => "Website copied",
-                _ if field.id == "username" => "Username copied",
-                _ if field.id == "code" && page.item.kind == Kind::Card => "Security code copied",
-                _ => "Copied",
-            })
+        // Never expose a custom label or the copied value in a notification.
+        let feedback = match field.kind {
+            FieldType::Totp => "One-time password copied",
+            FieldType::CardNumber => "Card number copied",
+            FieldType::Url => "Website copied",
+            _ if field.id == "username" => "Username copied",
+            _ if field.id == "password" => "Password copied",
+            _ if field.id == "code" && page.item.kind == Kind::Card => "Security code copied",
+            _ => "Copied",
         };
-        if self.copy(text, feedback)
+        if self.copy(text, Some(feedback))
             && let Page::Item(page) = &mut self.page
         {
             page.shown = None;
@@ -1459,7 +1436,7 @@ impl Mobile {
                     controls::BACK,
                     |this, window, cx| {
                         window.blur(cx);
-                        this.item_back(cx);
+                        this.handle(Event::Back, window, cx);
                     },
                     cx,
                 ))
@@ -1592,70 +1569,47 @@ impl Mobile {
         actions
     }
     pub(super) fn item_footer(&self, page: &ItemPage, cx: &mut Context<Self>) -> Option<Div> {
-        let footer = div().flex_none().px_4().pb_4().pt_3();
-        if page.editing {
-            return Some(
-                footer
-                    .flex()
-                    .gap_3()
-                    .border_t_1()
-                    .border_color(self.colors.line)
-                    .child(
-                        self.button(
-                            "cancel-editor",
-                            "Cancel",
-                            |this, window, cx| {
-                                window.blur(cx);
-                                this.item_back(cx);
-                            },
-                            cx,
-                        )
-                        .flex_1()
-                        .min_h(px(52.))
-                        .rounded_xl(),
-                    )
-                    .child(
-                        self.primary(
-                            "save-item",
-                            if self.saving { "Saving…" } else { "Save" },
-                            |this, window, cx| {
-                                window.blur(cx);
-                                this.save_item(Save::Explicit, cx);
-                            },
-                            cx,
-                        )
-                        .when(self.saving, |b| b.opacity(0.65))
-                        .flex_1()
-                        .min_h(px(52.))
-                        .rounded_xl(),
-                    ),
-            );
+        if !page.editing {
+            return None;
         }
-        let (row, label, copied_label) = page.primary_copy()?;
-        let copied = page.copied.is_some_and(|(r, _)| r == row);
-        let action = self
-            .primary(
-                "copy-primary",
-                if copied { copied_label } else { label },
-                move |this, _, cx| this.use_field(row, true, cx),
-                cx,
-            )
-            .flex_row_reverse()
-            .rounded_xl()
-            .gap_2()
-            .min_h(px(54.))
-            .w_full()
-            .child(
-                svg()
-                    .data(if copied {
-                        controls::CHECK
-                    } else {
-                        controls::COPY
-                    })
-                    .size(px(20.))
-                    .text_color(self.colors.bg),
-            );
-        Some(footer.child(action))
+        Some(
+            div()
+                .flex_none()
+                .px_4()
+                .pb_4()
+                .pt_3()
+                .flex()
+                .gap_3()
+                .border_t_1()
+                .border_color(self.colors.line)
+                .child(
+                    self.button(
+                        "cancel-editor",
+                        "Cancel",
+                        |this, window, cx| {
+                            window.blur(cx);
+                            this.item_back(cx);
+                        },
+                        cx,
+                    )
+                    .flex_1()
+                    .min_h(px(52.)),
+                )
+                .child(
+                    self.primary(
+                        "save-item",
+                        if self.saving { "Saving…" } else { "Save" },
+                        |this, window, cx| {
+                            window.blur(cx);
+                            this.save_item(Save::Explicit, cx);
+                        },
+                        cx,
+                    )
+                    .when(self.saving, |b| b.opacity(0.65))
+                    .flex_1()
+                    .min_h(px(52.)),
+                ),
+        )
     }
 
     fn field_label(&self, field: &Field, label: &str) -> Div {
@@ -2321,7 +2275,7 @@ impl Mobile {
     }
 
     fn add_field_button(&self, editing: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        self.button(
+        self.quiet(
             "add-field",
             "Add field",
             move |this, window, cx| {
@@ -2335,7 +2289,6 @@ impl Mobile {
         )
         .flex_row_reverse()
         .gap_2()
-        .bg(gpui::transparent_black())
         .justify_start()
         .px_1()
         .child(
@@ -2367,6 +2320,7 @@ impl Mobile {
             .id("item-menu")
             .max_h(gpui::relative(0.95))
             .overflow_y_scroll()
+            .restrict_scroll_to_axis()
             .flex()
             .flex_col()
             .w_full()

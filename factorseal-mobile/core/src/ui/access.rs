@@ -712,13 +712,12 @@ impl Mobile {
 
     pub(super) fn setup_back(&self, cx: &mut Context<Self>) -> Div {
         div().flex_none().pt_4().px_6().flex().child(
-            self.button("access-back", "Unlock method", Self::choose_method, cx)
+            self.quiet("access-back", "Unlock method", Self::choose_method, cx)
                 .aria_label("Change unlock method")
                 .flex_row_reverse()
                 .gap_2()
                 .px_0()
                 .self_start()
-                .bg(gpui::transparent_black())
                 .child(
                     svg()
                         .data(controls::BACK)
@@ -902,7 +901,6 @@ impl Mobile {
                     },
                     cx,
                 )
-                .rounded_xl()
                 .min_h(px(52.))
                 .gap_2()
                 .flex_row_reverse()
@@ -933,21 +931,22 @@ impl Mobile {
     }
 
     fn biometric_button(&self, password: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        self.button(
-            "biometric-unlock",
-            if self.busy && !password {
-                "Unlocking…"
-            } else {
-                "Unlock with biometrics"
-            },
-            |this, window, cx| {
-                window.blur(cx);
-                this.unlock(vec![Factor::Biometric], cx);
-            },
-            cx,
-        )
+        let id = "biometric-unlock";
+        let label = if self.busy && !password {
+            "Unlocking…"
+        } else {
+            "Unlock with biometrics"
+        };
+        let action = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            window.blur(cx);
+            this.unlock(vec![Factor::Biometric], cx);
+        };
+        if password {
+            self.button(id, label, action, cx)
+        } else {
+            self.primary(id, label, action, cx)
+        }
         .min_h(px(52.))
-        .rounded_xl()
         .gap_2()
         .flex_row_reverse()
         .child(
@@ -960,9 +959,6 @@ impl Mobile {
                     self.colors.bg
                 }),
         )
-        .when(!password, |b| {
-            b.bg(self.colors.fg).text_color(self.colors.bg)
-        })
     }
 
     pub(super) fn group<const N: usize>(

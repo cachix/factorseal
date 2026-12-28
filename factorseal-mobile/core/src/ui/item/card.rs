@@ -100,16 +100,22 @@ impl Mobile {
         field: Option<(Row, &Section, &Field)>,
         small: bool,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let padding = px(if small { 16. } else { 20. });
+    ) -> Div {
+        let edge = px(if small { 16. } else { 20. });
+        // The copy button beside a saved number has room of its own.
+        let copy = field
+            .filter(|(_, _, field)| !page.editing && field.filled)
+            .map(|(row, _, _)| self.card_copy(page, row, cx));
+        let padding = if copy.is_some() { px(8.) } else { edge };
         let mut line = div()
             .flex()
             .items_center()
-            .w_full()
-            .flex_none()
+            .flex_1()
+            .min_w_0()
             .h(px(56.))
             .gap_2()
-            .px(padding)
+            .pl(edge)
+            .pr(padding)
             .font_family("IBM Plex Mono");
         let mut number = card_number("", false, None);
         let mut toggle = None;
@@ -140,7 +146,7 @@ impl Mobile {
         line = line
             .text_size(px(size))
             .child(div().min_w_0().flex_1().truncate().child(number));
-        if let Some((row, shown, empty)) = toggle {
+        let line = if let Some((row, shown, empty)) = toggle {
             line.id("card-number")
                 .when(self.preferences.reduced_motion || cx.reduce_motion(), |d| {
                     d.active(|s| s.opacity(0.7))
@@ -190,7 +196,37 @@ impl Mobile {
                 .into_any_element()
         } else {
             line.into_any_element()
-        }
+        };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .w_full()
+            .child(line)
+            .children(copy.map(|copy| copy.mr(edge - px(13.))))
+    }
+
+    fn card_copy(&self, page: &ItemPage, row: Row, cx: &mut Context<Self>) -> Stateful<Div> {
+        let copied = page.copied.is_some_and(|(r, _)| r == row);
+        self.button_surface(
+            "copy-card-number",
+            "Copy card number",
+            gpui::Corners::all(0.75),
+            move |this, _, cx| this.copy_card_number(row, cx),
+            cx,
+        )
+        .bg(gpui::transparent_black())
+        .min_w(px(44.))
+        .child(
+            svg()
+                .data(if copied {
+                    controls::CHECK
+                } else {
+                    controls::COPY
+                })
+                .size(px(18.))
+                .text_color(gpui::white()),
+        )
     }
 
     fn card_edge(small: bool) -> Div {

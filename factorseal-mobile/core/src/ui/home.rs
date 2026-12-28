@@ -190,10 +190,6 @@ impl Mobile {
             .px_2()
             .relative()
             .bg(self.colors.bg)
-            .when(
-                !self.preferences.reduced_motion && !cx.reduce_motion(),
-                |row| row.transitions(|t| t.bg(gpui::Motion::new(Duration::from_millis(115)))),
-            )
             .active(move |s| s.bg(panel))
             .when(
                 !self.preferences.reduced_motion && !cx.reduce_motion(),
@@ -318,6 +314,7 @@ impl Mobile {
             .w_full()
             .max_h(gpui::relative(0.85))
             .overflow_y_scroll()
+            .restrict_scroll_to_axis()
             .rounded_t_2xl()
             .bg(self.colors.bg)
             .child(self.grip(cx))
@@ -327,7 +324,7 @@ impl Mobile {
             .child(self.action_header(item, &item.title, true, cx));
         sheet = self.quick_copies(sheet, item, cx);
         sheet = sheet.child(
-            self.button(
+            self.quiet(
                 "quick-favorite",
                 if item.favorite {
                     "Remove from favorites"
@@ -351,7 +348,6 @@ impl Mobile {
             .flex_row_reverse()
             .justify_start()
             .gap_3()
-            .bg(self.colors.bg)
             .child(
                 svg()
                     .data(if item.favorite { STAR } else { controls::STAR })
@@ -360,7 +356,7 @@ impl Mobile {
             ),
         );
         sheet = sheet.child(
-            self.button(
+            self.quiet(
                 "quick-edit",
                 "Edit item",
                 |this, _, cx| {
@@ -378,7 +374,6 @@ impl Mobile {
             .flex_row_reverse()
             .justify_start()
             .gap_3()
-            .bg(self.colors.bg)
             .child(
                 svg()
                     .data(controls::PENCIL)
@@ -399,7 +394,7 @@ impl Mobile {
             let field_id = field.id.clone();
             let code = field.kind == FieldType::Totp;
             sheet = sheet.child(
-                self.button(
+                self.quiet(
                     format!("quick-{section_id}-{field_id}"),
                     label,
                     move |this, _, cx| {
@@ -412,7 +407,6 @@ impl Mobile {
                 .flex_row_reverse()
                 .justify_start()
                 .gap_3()
-                .bg(self.colors.bg)
                 .child(
                     svg()
                         .data(controls::COPY)
@@ -738,21 +732,17 @@ impl Mobile {
             );
         }
         empty
-            .child(
-                self.button("add-first", "More item types", Self::show_picker, cx)
-                    .bg(gpui::transparent_black()),
-            )
+            .child(self.quiet("add-first", "More item types", Self::show_picker, cx))
             .child(self.import_button(cx))
     }
 
     fn import_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        self.button(
+        self.quiet(
             "import-from-app",
             "Import from another app",
             Self::import_from_app,
             cx,
         )
-        .bg(gpui::transparent_black())
     }
 
     pub(super) fn new_sheet(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -766,6 +756,7 @@ impl Mobile {
             .w_full()
             .max_h(gpui::relative(0.90))
             .overflow_y_scroll()
+            .restrict_scroll_to_axis()
             .flex()
             .flex_col()
             .rounded_t_2xl()

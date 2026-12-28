@@ -161,6 +161,10 @@ let callbacks = GPUIHost(
     },
     biometricAvailable: {
         LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+    },
+    holdFeedback: {
+        guard Thread.isMainThread else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     }
 )
 

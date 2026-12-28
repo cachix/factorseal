@@ -15,6 +15,7 @@ use gpui::{
     WindowAppearance, WindowOptions, div, point, prelude::*, px, rgb, size, svg,
 };
 use item::ItemPage;
+use motion::Face;
 use secret_input::SecretInputState;
 use std::{
     collections::{HashMap, HashSet},
@@ -59,6 +60,7 @@ mod native {
         None
     }
     pub fn clear_clipboard() {}
+    pub fn hold_feedback() {}
     pub fn copy(_: &str, _: u64) -> bool {
         false
     }
@@ -531,27 +533,31 @@ impl Mobile {
             }
             Event::Back if self.busy => {}
             Event::Back if self.has_sheet() => self.dismiss_sheet(cx),
-            Event::Back => match self.page {
-                Page::Activity(_) | Page::Settings(_) => self.page = Page::More,
-                Page::Autofill => self.autofill_back(cx),
-                Page::Item(_) => self.item_back(cx),
-                Page::Transfer(_) => self.transfer_back(cx),
-                Page::Access
-                    if self.setup_mode.is_some() || self.unlock_step == UnlockStep::Password =>
-                {
-                    self.choose_method(window, cx);
-                }
-                Page::Starting | Page::Access => {}
-                Page::Pairing { .. } => self.back_to_devices(),
-                Page::Home if self.searching(cx) => {
-                    window.blur(cx);
-                    self.clear_search(window, cx);
-                }
-                Page::Home => lock(),
-                _ => self.return_to_vault(cx),
-            },
+            Event::Back if self.slide_back(cx) => {}
+            Event::Back => self.go_back(window, cx),
         }
         cx.notify();
+    }
+    fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.page {
+            Page::Activity(_) | Page::Settings(_) => self.page = Page::More,
+            Page::Autofill => self.autofill_back(cx),
+            Page::Item(_) => self.item_back(cx),
+            Page::Transfer(_) => self.transfer_back(cx),
+            Page::Access
+                if self.setup_mode.is_some() || self.unlock_step == UnlockStep::Password =>
+            {
+                self.choose_method(window, cx);
+            }
+            Page::Starting | Page::Access => {}
+            Page::Pairing { .. } => self.back_to_devices(),
+            Page::Home if self.searching(cx) => {
+                window.blur(cx);
+                self.clear_search(window, cx);
+            }
+            Page::Home => lock(),
+            _ => self.return_to_vault(cx),
+        }
     }
     fn reset(&mut self, cx: &mut Context<Self>) {
         // Retain only the opaque ID and unsaved edits. The next session must
@@ -1241,7 +1247,24 @@ impl Mobile {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let text = text.into();
-        self.button_surface(id, text.clone(), gpui::Corners::all(0.5), action, cx)
+        let face = Face::Solid(self.colors.panel);
+        self.button_on(id, text.clone(), BUTTON_RADII, face, action, cx)
+            .px_3()
+            .child(text)
+    }
+
+    /// A button without a background, for the less important of two choices and
+    /// for rows of a menu.
+    fn quiet(
+        &self,
+        id: impl Into<ElementId>,
+        text: impl Into<SharedString>,
+        action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let text = text.into();
+        self.button_surface(id, text.clone(), BUTTON_RADII, action, cx)
+            .bg(gpui::transparent_black())
             .px_3()
             .child(text)
     }
@@ -1279,15 +1302,32 @@ impl Mobile {
         action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        self.button_on(id, label, radii, Face::Flat, action, cx)
+    }
+
+    fn button_on(
+        &self,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        radii: gpui::Corners<f32>,
+        face: Face,
+        action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let still = self.preferences.reduced_motion || cx.reduce_motion();
         self.button_base(id, label, radii)
-            .when(
-                self.preferences.reduced_motion || cx.reduce_motion(),
-                |button| button.active(|style| style.opacity(0.78)),
+            .when_some(
+                match face {
+                    Face::Solid(color) if still => Some(color),
+                    Face::Solid(_) => Some(gpui::transparent_black()),
+                    Face::Flat | Face::Custom => None,
+                },
+                Styled::bg,
             )
-            .when(
-                !self.preferences.reduced_motion && !cx.reduce_motion(),
-                |r| r.relative().child(self.contact_with_corners(cx, radii)),
-            )
+            .when(still, |button| button.active(|style| style.opacity(0.78)))
+            .when(!still, |r| {
+                r.relative().child(self.contact_on(cx, radii, face))
+            })
             .on_click(cx.listener(move |this, _, window, cx| {
                 if !this.busy
                     && this.motion.accepts_tap()
@@ -1306,9 +1346,12 @@ impl Mobile {
         action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        self.button(id, text, action, cx)
-            .bg(self.colors.fg)
+        let text = text.into();
+        let face = Face::Solid(self.colors.fg);
+        self.button_on(id, text.clone(), BUTTON_RADII, face, action, cx)
             .text_color(self.colors.bg)
+            .px_3()
+            .child(text)
     }
     fn primary_when(
         &self,
@@ -1322,7 +1365,7 @@ impl Mobile {
             return self.primary(id, label, action, cx);
         }
         // A disabled action must not respond to taps, including press feedback.
-        self.button_base(id, label, gpui::Corners::all(0.5))
+        self.button_base(id, label, BUTTON_RADII)
             .px_3()
             .text_color(self.colors.muted)
             .aria_disabled(true)
@@ -1491,6 +1534,14 @@ impl Mobile {
                 .say(title),
         )
     }
+    /// The tabs have room of their own. An item page ends at the Undo bar.
+    fn undo_margin(&self) -> gpui::Pixels {
+        px(if matches!(self.page, Page::Home) {
+            8.
+        } else {
+            16.
+        })
+    }
     fn undo(&self, cx: &mut Context<Self>) -> Option<Div> {
         let (undo, _) = self.undo?;
         let label = match (undo, &self.page) {
@@ -1501,9 +1552,13 @@ impl Mobile {
         };
         let bar = div()
             .flex()
+            .h(px(48.))
+            .mx_4()
+            .mb(self.undo_margin())
             .px_4()
             .items_center()
             .justify_between()
+            .rounded_xl()
             .bg(self.colors.panel)
             .say(label)
             .child(self.button(
@@ -1545,12 +1600,14 @@ impl Mobile {
             .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).say(title))
     }
     fn tab_icon(&self, index: usize, icon: &'static [u8], fill: f32) -> Div {
+        let scale = 1. - 0.1 * self.motion.squeeze(&("tab", index).into());
         let layer = |data: &'static [u8], ink, alpha| {
             svg()
                 .absolute()
                 .inset_0()
                 .data(data)
                 .size_full()
+                .with_transformation(gpui::Transformation::scale(gpui::size(scale, scale)))
                 .text_color(ink)
                 .opacity(alpha)
         };
@@ -1613,7 +1670,10 @@ impl Mobile {
                     .text_xs()
                     .when(
                         !self.preferences.reduced_motion && !cx.reduce_motion(),
-                        |r| r.relative().child(self.contact(cx)),
+                        |r| {
+                            let radii = gpui::Corners::all(0.75);
+                            r.relative().child(self.contact_on(cx, radii, Face::Flat))
+                        },
                     )
                     .gap_1()
                     .child(self.tab_icon(index, icon, if active { 1. - slide.abs() } else { 0. }))
@@ -1817,6 +1877,7 @@ impl Mobile {
             .w_full()
             .max_h(gpui::relative(0.9))
             .overflow_y_scroll()
+            .restrict_scroll_to_axis()
             .bg(self.colors.bg)
             .rounded_t_2xl()
             .px_4()
@@ -1833,10 +1894,7 @@ impl Mobile {
                 self.button("discard", discard, move |this, _, cx| confirm(this, cx), cx)
                     .text_color(self.colors.red),
             )
-            .child(
-                self.button("keep", keep, |this, _, cx| this.dismiss_sheet(cx), cx)
-                    .bg(self.colors.bg),
-            );
+            .child(self.quiet("keep", keep, |this, _, cx| this.dismiss_sheet(cx), cx));
         self.sheet(sheet, cx)
     }
 
@@ -1911,10 +1969,12 @@ impl Mobile {
                     .pb(insets.bottom)
                     .px(insets.left.max(insets.right)),
             );
-        } else if vault && let Some((text, _)) = &self.notice {
+        } else if vault && let Some((text, away)) = self.toast(window, cx) {
             let offset = if matches!(self.page, Page::Home | Page::More | Page::Devices(_)) {
                 82.
-            } else if matches!(self.page, Page::Item(_) | Page::Transfer(_)) {
+            } else if matches!(&self.page, Page::Item(page) if page.editing)
+                || matches!(self.page, Page::Transfer(_))
+            {
                 90.
             } else {
                 16.
@@ -1932,7 +1992,12 @@ impl Mobile {
                     .aria_live(Live::Polite)
                     .aria_label(text.clone())
                     .absolute()
-                    .bottom(insets.bottom + px(offset))
+                    .when(
+                        self.notice.is_none(),
+                        StatefulInteractiveElement::aria_hidden,
+                    )
+                    .bottom(insets.bottom + px(offset - 20. * away))
+                    .opacity(1. - away)
                     .left_4()
                     .right_4()
                     .rounded_xl()
@@ -1942,12 +2007,20 @@ impl Mobile {
                     .text_sm()
                     .bg(self.colors.fg)
                     .text_color(self.colors.bg)
-                    .child(text.clone()),
+                    .child(text),
             );
         }
         screen
     }
 }
+
+// In rems, like every radius that touch feedback has to follow.
+const BUTTON_RADII: gpui::Corners<f32> = gpui::Corners {
+    top_left: 0.75,
+    top_right: 0.75,
+    bottom_left: 0.75,
+    bottom_right: 0.75,
+};
 
 impl Render for Mobile {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1991,12 +2064,12 @@ impl Render for Mobile {
             .page_content(window, cx)
             .relative()
             .top(px(edge))
-            .left(px(if self.motion.tab_change {
+            .left(px(if self.motion.in_place {
                 0.
             } else {
                 26. * slide
             }))
-            .opacity(1. - (if self.motion.tab_change { 0.68 } else { 0.36 }) * slide.abs());
+            .opacity(1. - (if self.motion.in_place { 0.5 } else { 0.36 }) * slide.abs());
         self.viewport_height = self.available_height(window);
         screen = screen.child(
             div()
@@ -2006,6 +2079,7 @@ impl Render for Mobile {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .restrict_scroll_to_axis()
                 .px_4()
                 .pb_4()
                 .pt(match self.page {
@@ -2020,11 +2094,17 @@ impl Render for Mobile {
             Page::Transfer(page) => self.transfer_action(page, cx),
             _ => None,
         };
-        if let Some(undo) = self.undo(cx) {
-            screen = screen.child(layer(
-                "undo-bar",
-                undo.flex_none().mx_4().mb_2().rounded_xl(),
-            ));
+        let undo = self.undo(cx);
+        let space = self.undo_space(undo.is_some(), window, cx);
+        if space > 0. {
+            screen = screen.child(
+                layer("undo-bar", div())
+                    .flex_none()
+                    .h((px(48.) + self.undo_margin()) * space)
+                    .overflow_hidden()
+                    .opacity(space)
+                    .children(undo),
+            );
         }
         if let Some(action) = footer {
             screen = screen.child(layer("footer", action.opacity(1. - slide.abs())));

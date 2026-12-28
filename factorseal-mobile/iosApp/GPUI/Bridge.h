@@ -14,6 +14,7 @@ typedef struct {
                               const uint8_t *_Nonnull data, size_t length);
     void (*_Nonnull cancelRequests)(void);
     bool (*_Nonnull biometricAvailable)(void);
+    void (*_Nonnull holdFeedback)(void);
 } GPUIHost;
 
 void factorseal_gpui_run(const char *_Nonnull directory, const char *_Nonnull deviceName, GPUIHost host);

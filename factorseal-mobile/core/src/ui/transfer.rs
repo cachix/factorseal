@@ -716,6 +716,7 @@ impl Mobile {
             .w_full()
             .max_h(gpui::relative(0.9))
             .overflow_y_scroll()
+            .restrict_scroll_to_axis()
             .bg(self.colors.bg)
             .rounded_t_2xl()
             .px_4()
@@ -865,7 +866,6 @@ impl Mobile {
                     cx,
                 )
                 .aria_label(format!("File format, {name}"))
-                .rounded_xl()
                 .py_3()
                 .gap_3()
                 .child(

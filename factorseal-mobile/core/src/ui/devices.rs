@@ -398,15 +398,12 @@ impl Mobile {
                 .as_ref()
                 .is_some_and(|review| verified(review) && review.approved_here)
             {
-                body = body.child(
-                    self.button(
-                        "cancel-pairing",
-                        "Cancel pairing",
-                        |this, _, cx| this.device_action(Request::SyncCancel, cx),
-                        cx,
-                    )
-                    .bg(self.colors.bg),
-                );
+                body = body.child(self.quiet(
+                    "cancel-pairing",
+                    "Cancel pairing",
+                    |this, _, cx| this.device_action(Request::SyncCancel, cx),
+                    cx,
+                ));
             }
         }
         body
@@ -597,6 +594,7 @@ impl Mobile {
             .flex_col()
             .max_h(self.available_height(window))
             .overflow_y_scroll()
+            .restrict_scroll_to_axis()
             .w_full()
             .rounded_t_2xl()
             .bg(self.colors.bg)

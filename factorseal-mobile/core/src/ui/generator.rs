@@ -510,45 +510,38 @@ impl Mobile {
             .and_then(|p| p.copied)
             .is_some_and(|t| t.elapsed() < Duration::from_secs(2));
         let noun = noun(self.generator.style);
-        let copy = self
-            .button(
-                ("copy-generated", target as usize),
-                if copied {
-                    "Copied".to_owned()
-                } else if target == Target::Settings {
-                    format!("Copy {noun}")
+        let id = ("copy-generated", target as usize);
+        let label = if copied {
+            "Copied".to_owned()
+        } else if target == Target::Settings {
+            format!("Copy {noun}")
+        } else {
+            "Copy".to_owned()
+        };
+        let action = move |this: &mut Self, _: &mut Window, _: &mut Context<Self>| {
+            this.copy_generated(target);
+        };
+        let copy = match target {
+            Target::Settings => self.primary(id, label, action, cx),
+            Target::Field => self.button(id, label, action, cx),
+        };
+        let copy = copy.flex_row_reverse().gap_2().min_h(px(52.)).child(
+            svg()
+                .data(if copied {
+                    controls::CHECK
                 } else {
-                    "Copy".to_owned()
-                },
-                move |this, _, _| this.copy_generated(target),
-                cx,
-            )
-            .flex_row_reverse()
-            .gap_2()
-            .rounded_xl()
-            .min_h(px(52.))
-            .child(
-                svg()
-                    .data(if copied {
-                        controls::CHECK
-                    } else {
-                        controls::COPY
-                    })
-                    .size(px(19.))
-                    .text_color(if target == Target::Settings {
-                        self.colors.bg
-                    } else {
-                        self.colors.fg
-                    }),
-            );
+                    controls::COPY
+                })
+                .size(px(19.))
+                .text_color(if target == Target::Settings {
+                    self.colors.bg
+                } else {
+                    self.colors.fg
+                }),
+        );
         let row = div().flex().gap_2().when(!ready, |row| row.opacity(0.4));
         match target {
-            Target::Settings => row.child(
-                copy.flex_1()
-                    .bg(self.colors.fg)
-                    .text_color(self.colors.bg)
-                    .aria_disabled(!ready),
-            ),
+            Target::Settings => row.child(copy.flex_1().aria_disabled(!ready)),
             Target::Field => row.child(copy.px_4().aria_disabled(!ready)).child(
                 self.primary(
                     "use-generated",
@@ -561,7 +554,6 @@ impl Mobile {
                     cx,
                 )
                 .flex_1()
-                .rounded_xl()
                 .min_h(px(52.))
                 .aria_disabled(!ready),
             ),

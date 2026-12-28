@@ -183,13 +183,12 @@ pub extern "system" fn Java_com_cachix_factorseal_android_GpuiActivity_imeInset(
 pub extern "system" fn Java_com_cachix_factorseal_android_GpuiActivity_backStarted(
     _env: EnvUnowned<'_>,
     _activity: JObject<'_>,
-    right: bool,
 ) -> bool {
     // At the root the gesture leaves the app. GPUI draws nothing for it.
     if !ui::can_go_back() {
         return false;
     }
-    ui::back_gesture(ui::BackGesture::Start { right });
+    ui::back_gesture(ui::BackGesture::Start);
     true
 }
 
@@ -453,6 +452,10 @@ pub(crate) fn device_name() -> Option<String> {
 // GPUI's own Android clipboard stays inside the process.
 pub(crate) fn paste(_: &gpui::App) -> Option<String> {
     text(jni_str!(jni = jni22, "pasteText"))
+}
+
+pub(crate) fn hold_feedback() {
+    action(jni_str!(jni = jni22, "holdFeedback"));
 }
 
 pub(crate) fn forget_paste(_: &gpui::App) {

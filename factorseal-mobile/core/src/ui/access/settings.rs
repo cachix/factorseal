@@ -133,6 +133,7 @@ impl Mobile {
             .w_full()
             .max_h(gpui::relative(0.9))
             .overflow_y_scroll()
+            .restrict_scroll_to_axis()
             .bg(self.colors.bg)
             .rounded_t_2xl()
             .px_4()
@@ -165,7 +166,7 @@ impl Mobile {
             }
             let selected = current == value;
             sheet = sheet.child(
-                self.button(
+                self.quiet(
                     ("seal-time", value),
                     duration_label(value),
                     move |this, _, cx| {
@@ -184,9 +185,8 @@ impl Mobile {
                 } else {
                     Toggled::False
                 })
-                .when(!selected, |b| b.bg(self.colors.bg))
                 .when(selected, |b| {
-                    b.child(
+                    b.bg(self.colors.panel).child(
                         svg()
                             .data(controls::CHECK)
                             .size(px(20.))
@@ -279,16 +279,26 @@ impl Mobile {
         action: impl Fn(&mut Self) + 'static,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        // The thumb stretches towards the other side while it is held.
+        let stretch = if self.motion.pressed(&title.into()) {
+            5.
+        } else {
+            0.
+        };
         let thumb = div()
             .id(format!("switch-{title}"))
             .relative()
-            .left(px(if enabled { 16. } else { 0. }))
-            .size(px(20.))
+            .left(px(if enabled { 16. - stretch } else { 0. }))
+            .w(px(20. + stretch))
+            .h(px(20.))
             .rounded_full()
             .bg(self.colors.bg)
             .when(
                 !self.preferences.reduced_motion && !cx.reduce_motion(),
-                |v| v.transitions(|t| t.left(Duration::from_millis(180))),
+                |v| {
+                    let snap = || gpui::Motion::spring(motion::SNAP);
+                    v.transitions(|t| t.left(snap()).w(snap()))
+                },
             );
         let track = div()
             .id(format!("track-{title}"))
@@ -306,7 +316,7 @@ impl Mobile {
             })
             .when(
                 !self.preferences.reduced_motion && !cx.reduce_motion(),
-                |v| v.transitions(|t| t.bg(Duration::from_millis(160))),
+                |v| v.transitions(|t| t.bg(motion::quick())),
             )
             .child(thumb);
         self.preference(
@@ -414,10 +424,6 @@ impl Mobile {
             .gap_3()
             .min_h(px(56.))
             .bg(self.colors.panel)
-            .when(
-                !self.preferences.reduced_motion && !cx.reduce_motion(),
-                |row| row.transitions(|t| t.bg(Duration::from_millis(125))),
-            )
             .active(move |style| style.bg(line))
             .child(
                 svg()
