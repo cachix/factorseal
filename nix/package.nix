@@ -4,6 +4,7 @@
   stdenv,
   pkg-config,
   linux-pam,
+  aws-lc,
 }:
 
 rustPlatform.buildRustPackage {
@@ -29,7 +30,10 @@ rustPlatform.buildRustPackage {
   };
 
   nativeBuildInputs = [ pkg-config ];
-  buildInputs = [ linux-pam ];
+  buildInputs = [
+    linux-pam
+    aws-lc
+  ];
 
   cargoBuildFlags = [
     "--no-default-features"
