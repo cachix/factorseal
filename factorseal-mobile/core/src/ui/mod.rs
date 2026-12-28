@@ -309,7 +309,6 @@ struct Mobile {
     list: home::List,
     quick: Option<Item>,
     menu: Option<Menu>,
-    home_offset: usize,
     unfiltered: Option<ScrollHandle>,
     setup_mode: Option<usize>,
     vault_rating: Rating,
@@ -399,7 +398,6 @@ pub(crate) fn launch(
                 list: home::List::Loading,
                 quick: None,
                 menu: None,
-                home_offset: 0,
                 unfiltered: None,
                 setup_mode: None,
                 vault_rating: Rating::default(),
@@ -1334,10 +1332,13 @@ impl Mobile {
         self.menu = None;
         self.page = Page::Home;
         self.unfiltered = None;
-        self.home_offset = 0;
         self.refresh_list(cx);
     }
     fn refresh_list(&mut self, cx: &mut Context<Self>) {
+        // After a large import the first list takes a moment. Do not call it empty.
+        if self.items.is_empty() && !self.busy {
+            self.list = home::List::Loading;
+        }
         self.request(Request::Items, cx, |this, response, _, cx| {
             if let Response::Items { items } = response {
                 this.items = items;

@@ -1,5 +1,6 @@
 use super::*;
-const BATCH: usize = 40;
+use std::ops::Range;
+const ROW: gpui::Rems = gpui::rems(4.);
 const KINDS: [Kind; 10] = [
     Kind::Login,
     Kind::Card,
@@ -57,23 +58,30 @@ fn matches(item: &Summary, terms: &[&str]) -> bool {
         .all(|term| fields.iter().any(|value| value.contains(term)))
 }
 
-#[derive(Default)]
 struct Results<'a> {
-    all: usize,
-    favorites: usize,
-    visible: Vec<&'a Summary>,
+    favorites: Vec<&'a Summary>,
+    others: Vec<&'a Summary>,
 }
 
-fn results<'a>(items: &'a [Summary], terms: &[&str], limit: usize) -> Results<'a> {
-    let mut found = Results::default();
-    for item in items.iter().filter(|item| matches(item, terms)) {
-        found.all += 1;
-        found.favorites += usize::from(item.favorite);
-        if found.visible.len() < limit {
-            found.visible.push(item);
-        }
-    }
-    found
+fn results<'a>(items: &'a [Summary], terms: &[&str]) -> Results<'a> {
+    let (favorites, others) = items
+        .iter()
+        .filter(|item| matches(item, terms))
+        .partition(|item| item.favorite);
+    Results { favorites, others }
+}
+
+/// The rows to build for a list of `count` rows, all `row` pixels high. Rows
+/// outside the screen become empty space, so a large vault scrolls smoothly.
+/// The controls above the list move it down by a few rows at most.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn rows_on_screen(scrolled: f32, height: f32, row: f32, count: usize) -> Range<usize> {
+    const ABOVE: usize = 10;
+    const BELOW: usize = 4;
+    let rows = |pixels: f32| (pixels.max(0.) / row) as usize;
+    let fits = rows(height) + 1;
+    let first = rows(scrolled).min(count.saturating_sub(fits));
+    first.saturating_sub(ABOVE)..(first + fits + BELOW).min(count)
 }
 
 fn detail<'a>(item: &'a Summary, terms: &[&str]) -> &'a str {
@@ -175,7 +183,7 @@ impl Mobile {
             .flex()
             .items_center()
             .gap_3()
-            .min_h(px(64.))
+            .h_full()
             .min_w_0()
             .flex_1()
             .rounded_lg()
@@ -236,8 +244,14 @@ impl Mobile {
                 cx,
             )
             .w(px(64.))
-            .h(px(64.));
-        div().flex().w_full().items_center().child(open).child(more)
+            .h_full();
+        div()
+            .flex()
+            .flex_none()
+            .w_full()
+            .h(ROW)
+            .child(open)
+            .child(more)
     }
 
     pub(super) fn show_quick_actions(&mut self, id: String, cx: &mut Context<Self>) {
@@ -273,14 +287,14 @@ impl Mobile {
                         div()
                             .text_lg()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(breakable(&activity::visible_text(title))),
+                            .say(breakable(&activity::visible_text(title))),
                     )
                     .when_some(action_hint(item), |d, hint| {
                         d.child(
                             div()
                                 .text_sm()
                                 .text_color(self.colors.muted)
-                                .child(breakable(&activity::visible_text(&hint))),
+                                .say(breakable(&activity::visible_text(&hint))),
                         )
                     }),
             )
@@ -458,13 +472,14 @@ impl Mobile {
 
     pub(super) fn home_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let search = self.input("search", "", "Search secrets", false, window, cx);
-        self.vault_list(search, &self.value("search", cx), window, cx)
+        self.vault_list(search, &self.value("search", cx), &self.scroll, window, cx)
     }
 
     pub(super) fn vault_preview(
         &self,
         window: &Window,
         clear: bool,
+        scroll: &ScrollHandle,
         cx: &mut Context<Self>,
     ) -> Div {
         let query = if clear {
@@ -481,13 +496,14 @@ impl Mobile {
             } else {
                 query.clone()
             });
-        self.vault_list(search.into_any_element(), &query, window, cx)
+        self.vault_list(search.into_any_element(), &query, scroll, window, cx)
     }
 
     fn vault_list(
         &self,
         search: AnyElement,
         query: &str,
+        scroll: &ScrollHandle,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -502,22 +518,22 @@ impl Mobile {
         }
         let search = self.vault_actions(search, &query, window, cx);
         let terms: Vec<_> = query.split_whitespace().collect();
-        let limit = self.home_offset + BATCH;
-        let Results {
-            all,
-            favorites,
-            visible,
-        } = results(&self.items, &terms, limit);
+        let Results { favorites, others } = results(&self.items, &terms);
+        let count = favorites.len() + others.len();
+        let row = ROW.to_pixels(window.rem_size());
+        let shown = rows_on_screen(
+            -f32::from(scroll.offset().y),
+            f32::from(window.viewport_size().height),
+            f32::from(row),
+            count,
+        );
+        let split = favorites.len();
         let mut list = div().flex().flex_col().w_full();
-        for pinned in [true, false] {
-            let mut group = visible
-                .iter()
-                .filter(|item| item.favorite == pinned)
-                .peekable();
-            if group.peek().is_none() {
+        for (pinned, start, group) in [(true, 0, favorites), (false, split, others)] {
+            if group.is_empty() {
                 continue;
             }
-            if favorites > 0 {
+            if split > 0 {
                 if !pinned {
                     list = list.child(div().mx_2().mt_2().h(px(1.)).bg(self.colors.line));
                 }
@@ -540,33 +556,28 @@ impl Mobile {
                                     .text_color(self.colors.muted),
                             )
                         })
-                        .child(if pinned { "Favorites" } else { "Other items" }),
+                        .say(if pinned { "Favorites" } else { "Other items" }),
                 );
             }
-            list = list.children(group.map(|item| self.vault_row(item, &terms, cx)));
+            let from = shown.start.clamp(start, start + group.len()) - start;
+            let to = shown.end.clamp(start, start + group.len()) - start;
+            let space = |rows: usize| div().flex_none().h(row * rows);
+            list = list
+                .child(space(from))
+                .children(
+                    group[from..to]
+                        .iter()
+                        .map(|item| self.vault_row(item, &terms, cx)),
+                )
+                .child(space(group.len() - to));
         }
-        let count = all;
-        let mut screen = div().flex().flex_col().gap_2().w_full().child(search);
+        let screen = div().flex().flex_col().gap_2().w_full().child(search);
         #[cfg(target_os = "android")]
-        if terms.is_empty() {
-            screen = screen.children(self.autofill_offer(cx));
-        }
+        let screen = screen.children(terms.is_empty().then(|| self.autofill_offer(cx)).flatten());
         if count == 0 {
             return screen.child(self.empty_results(!terms.is_empty(), cx));
         }
-        screen = screen.child(list);
-        if count > limit {
-            screen = screen.child(self.button(
-                "show-more",
-                format!("Show {} more", (count - limit).min(BATCH)),
-                |this, _, cx| {
-                    this.home_offset += BATCH;
-                    cx.notify();
-                },
-                cx,
-            ));
-        }
-        screen
+        screen.child(list)
     }
 
     fn vault_actions(
@@ -659,13 +670,13 @@ impl Mobile {
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Could not load your items"),
+                    .say("Could not load your items"),
             )
             .child(
                 div()
                     .text_center()
                     .text_color(self.colors.muted)
-                    .child(breakable(reason)),
+                    .say(breakable(reason)),
             )
             .child(self.button(
                 "retry-list",
@@ -682,7 +693,7 @@ impl Mobile {
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("No matching items"),
+                        .say("No matching items"),
                 )
                 .child(self.button("reset-filter", "Clear search", Self::clear_search, cx));
         }
@@ -692,7 +703,7 @@ impl Mobile {
                 .px_1()
                 .text_xl()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("Add an item"),
+                .say("Add an item"),
         );
         for kind in [Kind::Login, Kind::Card, Kind::SecureNote] {
             empty = empty.child(
@@ -769,7 +780,7 @@ impl Mobile {
                     .flex_none()
                     .items_center()
                     .justify_between()
-                    .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(
+                    .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).say(
                         if current.is_some() {
                             "Change item type"
                         } else {
@@ -812,7 +823,7 @@ impl Mobile {
 
 #[cfg(test)]
 mod tests {
-    use super::{KINDS, Kind, Summary, detail, glyph, label, results};
+    use super::{KINDS, Kind, Summary, detail, glyph, label, results, rows_on_screen};
 
     #[test]
     fn shortcuts_never_guess_between_two_credentials_or_use_a_field_label_as_an_action() {
@@ -867,16 +878,22 @@ mod tests {
         favorite.id = "2".to_owned();
         let items = [summary(), favorite];
         let terms = ["особ", "name", "login", "accounts"];
-        let found = results(&items, &terms, 10);
-        assert_eq!(found.all, 2);
-        assert_eq!(found.favorites, 1);
-        assert_eq!(found.visible.len(), 2);
-        assert_eq!(found.visible[1].id, "2");
-        assert!(results(&items, &["missing"], 10).visible.is_empty());
-        let first = results(&items, &[], 1);
-        assert_eq!(first.all, 2);
-        assert_eq!(first.visible.len(), 1);
-        assert_eq!(first.visible[0].id, "1");
+        let found = results(&items, &terms);
+        assert_eq!(found.favorites[0].id, "2");
+        assert_eq!(found.others[0].id, "1");
+        let missing = results(&items, &["missing"]);
+        assert!(missing.favorites.is_empty() && missing.others.is_empty());
+    }
+
+    #[test]
+    fn only_rows_near_the_screen_are_built() {
+        let rows = |scrolled, count| rows_on_screen(scrolled, 800., 64., count);
+        assert_eq!(rows(0., 5), 0..5);
+        assert_eq!(rows(0., 500), 0..17);
+        assert_eq!(rows(6400., 500), 90..117);
+        // A list that shrank under an old position still shows its end.
+        assert_eq!(rows(32_000., 20), 0..20);
+        assert_eq!(rows(-40., 0), 0..0);
     }
 
     #[test]

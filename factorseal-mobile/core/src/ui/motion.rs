@@ -767,9 +767,12 @@ impl Mobile {
                 let Some(scroll) = &self.unfiltered else {
                     return screen;
                 };
-                (self.vault_preview(window, true, cx), scroll)
+                (self.vault_preview(window, true, scroll, cx), scroll)
             }
-            _ => (self.vault_preview(window, false, cx), &self.tab_scroll[0]),
+            _ => {
+                let scroll = &self.tab_scroll[0];
+                (self.vault_preview(window, false, scroll, cx), scroll)
+            }
         };
         let tabs = swipe.parent != Parent::Activity;
         let width = window.viewport_size().width;

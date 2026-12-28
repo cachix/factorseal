@@ -712,12 +712,10 @@ impl Mobile {
         let scroll = page.list_scroll.take();
         let unfiltered = self.unfiltered.take();
         let search = self.inputs.remove("search");
-        let offset = self.home_offset;
         self.home(cx);
         if let Some(scroll) = scroll {
             self.page_id = std::mem::discriminant(&self.page);
             self.scroll = scroll;
-            self.home_offset = offset;
             self.unfiltered = unfiltered;
             if let Some(search) = search {
                 self.inputs.insert("search".into(), search);

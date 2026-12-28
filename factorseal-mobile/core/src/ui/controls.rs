@@ -263,11 +263,13 @@ impl Mobile {
             .child(div().min_w_0().flex_1().text_sm().child(label))
     }
 
-    pub(super) fn check_option(
+    /// A box with room for more than a short label beside it.
+    pub(super) fn check_row(
         &self,
-        id: &'static str,
-        label: &'static str,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
         checked: bool,
+        content: impl IntoElement,
         toggle: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -297,7 +299,18 @@ impl Mobile {
             .gap_3()
             .justify_start()
             .child(check)
-            .child(div().min_w_0().flex_1().child(label))
+            .child(div().min_w_0().flex_1().child(content))
+    }
+
+    pub(super) fn check_option(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        checked: bool,
+        toggle: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        self.check_row(id, label, checked, label, toggle, cx)
     }
 
     pub(super) fn segments<const N: usize>(

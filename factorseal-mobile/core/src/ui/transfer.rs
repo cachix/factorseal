@@ -15,7 +15,7 @@ const FORMAT_OPTIONS: [(Format, &str); 5] = [
     (Format::KeePassCsv, "KeePass CSV"),
     (Format::OnePasswordPux, "1Password 1PUX"),
 ];
-const PAGE_SIZE: usize = 20;
+const PAGE_SIZE: usize = 50;
 
 fn format_icon(format: Format) -> &'static [u8] {
     match format {
@@ -100,8 +100,9 @@ pub(super) struct Transfer {
     plaintext: bool,
     pending: Option<Pick>,
     review: Option<Review>,
-
     summary: Option<ImportSummary>,
+    // What a long request is doing, shown while the app is busy with it.
+    working: Option<&'static str>,
 }
 
 impl Transfer {
@@ -169,8 +170,8 @@ impl Transfer {
             plaintext: false,
             pending: None,
             review: None,
-
             summary: None,
+            working: None,
         }
     }
 
@@ -401,6 +402,7 @@ impl Mobile {
         };
         self.menu = None;
         if let Some(review) = page.review.take() {
+            page.working = None;
             self.clear_page_inputs();
             self.scroll = ScrollHandle::new();
             self.request(
@@ -439,6 +441,11 @@ impl Mobile {
             native::pick_file();
         } else {
             let format = page.format;
+            page.working = Some(if page.is_backup() {
+                "Saving backup…"
+            } else {
+                "Exporting…"
+            });
             page.plaintext = false;
             page.validation = None;
             self.request(
@@ -488,6 +495,7 @@ impl Mobile {
                 let file = Secret(Zeroizing::new(BASE64.encode(&data)));
                 drop(data);
                 let format = page.format;
+                page.working = Some("Reading file…");
                 self.request(
                     Request::Import { format, file, key },
                     cx,
@@ -553,6 +561,11 @@ impl Mobile {
         let Some(review) = page.review.take() else {
             return;
         };
+        page.working = Some(if page.is_backup() {
+            "Restoring…"
+        } else {
+            "Importing…"
+        });
         self.clear_page_inputs();
         self.scroll = ScrollHandle::new();
         let request = Request::ImportCommit {
@@ -595,7 +608,10 @@ impl Mobile {
             ("Kept existing", summary.kept_existing),
             ("Skipped", summary.skipped),
             ("Preserved for export only", summary.preserved_only),
-        ] {
+        ]
+        .into_iter()
+        .filter(|(label, count)| *count > 0 || *label == "Added")
+        {
             counts = counts.child(
                 div()
                     .flex()
@@ -603,35 +619,37 @@ impl Mobile {
                     .justify_between()
                     .gap_2()
                     .py_2()
-                    .child(div().flex_1().child(label))
+                    .child(div().flex_1().say(label))
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(count.to_string()),
+                            .say(count.to_string()),
                     ),
             );
         }
-        let body =
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .pb_2()
-                        .child(self.symbol_tile(controls::CHECK))
-                        .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(
-                            if backup {
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .pb_2()
+                    .child(self.symbol_tile(controls::CHECK))
+                    .child(
+                        div()
+                            .text_xl()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .say(if backup {
                                 "Restore complete"
                             } else {
                                 "Import complete"
-                            },
-                        )),
-                )
-                .child(counts.mb_2());
+                            }),
+                    ),
+            )
+            .child(counts.mb_2());
         body.child(self.primary("done", "View vault", |this, _, cx| this.home(cx), cx))
             .child(self.button(
                 "another",
@@ -713,7 +731,7 @@ impl Mobile {
                         div()
                             .text_xl()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("File format"),
+                            .say("File format"),
                     )
                     .child(self.icon_button(
                         "close-formats",
@@ -806,7 +824,7 @@ impl Mobile {
             cx,
         ));
         if backup {
-            body = body.child(div().text_sm().text_color(self.colors.muted).child(if import {
+            body = body.child(div().text_sm().text_color(self.colors.muted).say(if import {
                 "Choose an encrypted backup to review before restoring."
             } else {
                 "Choose a separate passphrase for your backup. Device keys and permissions stay on this device."
@@ -876,7 +894,7 @@ impl Mobile {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Encryption"))
+            .child(div().font_weight(FontWeight::SEMIBOLD).say("Encryption"))
             .child(self.segments(
                 "protection",
                 ["Passphrase", "Key file"],
@@ -892,7 +910,7 @@ impl Mobile {
                 },
                 cx,
             ))
-            .child(muted().child(match (page.use_key, page.import) {
+            .child(muted().say(match (page.use_key, page.import) {
                 (false, false) => "Keep this passphrase to open the file.",
                 (false, true) => "Enter the passphrase used to encrypt this file.",
                 (true, false) => "Choose the recipient’s public post-quantum age key.",
@@ -919,7 +937,7 @@ impl Mobile {
                 cx,
             ));
             if let Some(selected) = &page.key {
-                body = body.child(muted().child(breakable(&selected.label)));
+                body = body.child(muted().say(breakable(&selected.label)));
             }
         }
         body
@@ -937,12 +955,7 @@ impl Mobile {
             .flex()
             .flex_col()
             .gap_1()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(label),
-            )
+            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).say(label))
             .child(
                 self.input_group(key, window, cx)
                     .child(div().flex_1().min_w_0().child(input))
@@ -1009,7 +1022,7 @@ impl Mobile {
                 .child(
                     div()
                         .text_color(self.colors.red)
-                        .child("Anyone with this file can read your secrets."),
+                        .say("Anyone with this file can read your secrets."),
                 )
                 .child(self.check_option(
                     "allow-plaintext",
@@ -1030,6 +1043,16 @@ impl Mobile {
     pub(super) fn transfer_action(&self, page: &Transfer, cx: &mut Context<Self>) -> Option<Div> {
         if page.summary.is_some() {
             return None;
+        }
+        if let Some(working) = page.working.filter(|_| self.busy && page.review.is_none()) {
+            let progress = self.primary_when(false, "transfer-working", working, |_, _, _| {}, cx);
+            return Some(
+                div()
+                    .flex_none()
+                    .px_4()
+                    .py_3()
+                    .child(progress.rounded_xl().w_full().min_h(px(54.))),
+            );
         }
         if let Some(review) = &page.review {
             let (added, replaced) = review.counts();
@@ -1083,7 +1106,7 @@ impl Mobile {
                             .text_sm()
                             .text_color(self.colors.red)
                             .pb_2()
-                            .child(message),
+                            .say(message),
                     )
                 })
                 .child(
@@ -1120,11 +1143,11 @@ impl Mobile {
         };
         let mut body = div().flex().flex_col().gap_3();
         if review.items.is_empty() {
-            return body.child("No items in this file.");
+            return body.say("No items in this file.");
         }
         let query = self.value("import-query", cx).trim().to_lowercase();
         let (added, replaced) = review.counts();
-        body = body.child(div().text_sm().text_color(self.colors.muted).child(format!(
+        body = body.child(div().text_sm().text_color(self.colors.muted).say(format!(
             "{added} to add, {replaced} to replace across all results"
         )));
         let mut found = false;
@@ -1143,7 +1166,7 @@ impl Mobile {
             let mut header = div().flex().items_center().justify_between().gap_2().child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!("{title} ({n})")),
+                    .say(format!("{title} ({n})")),
             );
             if group != Group::Current {
                 let select = indices
@@ -1167,9 +1190,13 @@ impl Mobile {
                 ));
             }
             body = body.child(header);
-            for &item in indices.iter().take(shown) {
-                body = body.child(self.review_row(review, item, cx));
-            }
+            let rows = indices.iter().take(shown);
+            body = body.child(
+                div().flex().flex_col().children(
+                    rows.map(|&item| self.review_row(review, item, cx))
+                        .collect::<Vec<_>>(),
+                ),
+            );
             if shown < n {
                 body = body.child(self.button(
                     ("more", group as usize),
@@ -1185,7 +1212,7 @@ impl Mobile {
             }
         }
         if !found {
-            body = body.child("No matching items.");
+            body = body.say("No matching items.");
         }
         body
     }
@@ -1194,85 +1221,98 @@ impl Mobile {
         let item = &review.items[i];
         let group = Group::of(item);
         let selected = review.choices[i] != ImportChoice::Skip;
-        let muted = || div().text_sm().text_color(self.colors.muted);
-        let mut row = div()
+        let names = |labels: Vec<&str>| labels.join(", ");
+        let changed = (group == Group::Changed).then(|| {
+            format!(
+                "Changed {}",
+                names(item.changes.iter().map(change_label).collect())
+            )
+        });
+        let retained = (!item.retained.is_empty()).then(|| {
+            let kept = item.retained.iter().copied().map(retained_label);
+            format!(
+                "Stored for export only, including {}.",
+                names(kept.collect())
+            )
+        });
+        let details: Vec<_> = [&item.username, &item.website, &changed, &retained]
+            .into_iter()
+            .flatten()
+            .collect();
+        let row = div()
             .flex()
             .flex_col()
             .gap_2()
-            .p_3()
-            .rounded_lg()
-            .bg(self.colors.panel)
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(breakable(&item.title)),
-            );
-        for detail in [item.username.as_ref(), item.website.as_ref()]
-            .into_iter()
-            .flatten()
-        {
-            row = row.child(muted().child(breakable(detail)));
-        }
-        if group == Group::Changed {
-            let fields = item
-                .changes
-                .iter()
-                .map(change_label)
-                .collect::<Vec<_>>()
-                .join(", ");
-            row = row.child(muted().child(format!("Changed {fields}")));
-        }
-        if !item.retained.is_empty() {
-            let retained = item
-                .retained
-                .iter()
-                .copied()
-                .map(retained_label)
-                .collect::<Vec<_>>()
-                .join(", ");
-            row =
-                row.child(muted().child(format!("Stored for export only, including {retained}.")));
-        }
+            .py_2()
+            .border_t_1()
+            .border_color(self.colors.line);
         if group == Group::Current {
-            return row;
+            return row
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .say(breakable(&item.title)),
+                )
+                .children(details.into_iter().map(|detail| {
+                    div()
+                        .text_sm()
+                        .text_color(self.colors.muted)
+                        .say(breakable(detail))
+                }));
         }
-        let toggle = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-            if let Some(review) = this.review_mut() {
-                review.select(&[i], !selected);
-                cx.notify();
-            }
-        };
-        let select = if group == Group::Changed {
+        let action = if group == Group::Changed {
             "Replace"
         } else {
             "Add"
         };
-        let mut actions = div().flex().gap_2().flex_wrap().child(if selected {
-            self.primary(("choose", i), format!("{select} ✓"), toggle, cx)
-                .min_w(px(112.))
-        } else {
-            self.button(("choose", i), select, toggle, cx)
-                .bg(self.colors.bg)
-                .min_w(px(112.))
-        });
-        let details = review.details.as_ref().filter(|d| d.item == i);
-        if group == Group::Changed && item.changes.iter().any(|c| *c != ImportChange::Source) {
-            actions = actions.child(self.button(
-                ("compare", i),
-                if details.is_some() {
-                    "Close"
-                } else {
-                    "Compare"
-                },
-                move |this, _, cx| this.compare(i, None, cx),
-                cx,
-            ));
-        }
-        row = row.child(actions);
-        if let Some(details) = details {
-            row = row.child(self.comparison_panel(details, cx));
-        }
-        row
+        let label = details
+            .iter()
+            .fold(format!("{action} {}", item.title), |label, detail| {
+                format!("{label}, {detail}")
+            });
+        let content = div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(breakable(&item.title)),
+            )
+            .children(details.into_iter().map(|detail| {
+                div()
+                    .text_sm()
+                    .text_color(self.colors.muted)
+                    .child(breakable(detail))
+            }));
+        let open = review.details.as_ref().filter(|d| d.item == i);
+        let comparable =
+            group == Group::Changed && item.changes.iter().any(|c| *c != ImportChange::Source);
+        row.child(self.check_row(
+            ("choose", i),
+            label,
+            selected,
+            content,
+            move |this, _, cx| {
+                if let Some(review) = this.review_mut() {
+                    review.select(&[i], !selected);
+                    cx.notify();
+                }
+            },
+            cx,
+        ))
+        .when(comparable, |row| {
+            let label = if open.is_some() { "Close" } else { "Compare" };
+            row.child(
+                self.button(
+                    ("compare", i),
+                    label,
+                    move |this, _, cx| this.compare(i, None, cx),
+                    cx,
+                )
+                .aria_label(format!("{label} {}", item.title)),
+            )
+        })
+        .children(open.map(|details| self.comparison_panel(details, cx)))
     }
 
     fn comparison_panel(&self, details: &Details, cx: &mut Context<Self>) -> Div {
@@ -1281,14 +1321,14 @@ impl Mobile {
         let mut row = div().flex().flex_col().gap_2();
         for (index, pair) in details.comparisons.iter().enumerate() {
             if let Some(section) = &pair.section {
-                row = row.child(muted().child(breakable(section)));
+                row = row.child(muted().say(breakable(section)));
             }
             row = row
-                .child(breakable(change_label(&pair.change)))
-                .child(muted().child("Saved"))
-                .child(breakable(&comparison_text(&pair.current)))
-                .child(muted().child("Incoming"))
-                .child(breakable(&comparison_text(&pair.incoming)));
+                .say(breakable(change_label(&pair.change)))
+                .child(muted().say("Saved"))
+                .say(breakable(&comparison_text(&pair.current)))
+                .child(muted().say("Incoming"))
+                .say(breakable(&comparison_text(&pair.incoming)));
             if [&pair.current, &pair.incoming]
                 .iter()
                 .any(|v| v.concealed && v.filled)
