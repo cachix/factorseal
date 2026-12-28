@@ -390,14 +390,16 @@ impl PersonalSecret {
 
     #[must_use]
     pub fn is_login_for(&self, origin: &str) -> bool {
-        self.is_fillable_login()
-            && self
-                .sections
-                .iter()
-                .flat_map(|section| &section.fields)
-                .filter(|field| field.field_type == PersonalFieldType::Url)
-                .filter_map(PersonalField::text)
-                .any(|value| website::origin(value).as_deref() == Some(origin))
+        self.is_fillable_login() && self.has_website_origin(origin)
+    }
+
+    pub(crate) fn has_website_origin(&self, origin: &str) -> bool {
+        self.sections
+            .iter()
+            .flat_map(|section| &section.fields)
+            .filter(|field| field.field_type == PersonalFieldType::Url)
+            .filter_map(PersonalField::text)
+            .any(|value| website::origin(value).as_deref() == Some(origin))
     }
 
     #[must_use]

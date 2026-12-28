@@ -22,7 +22,8 @@ to fill. Check the site in Desktop and choose **Fill once**. FactorSeal
 doesn't submit the form.
 
 - **Sign in.** If the site asks for a username, password or verification
-  code in separate steps, request each one when it appears.
+  code in separate steps, request each one when it appears. You can fill a
+  verification code from a login that has no saved password.
 - **Create an account.** Enter your email or username first. On supported
   sign-up forms, open the generator from the new password field. Choose
   **Save and fill** to create a login or **Fill only** to leave it unsaved.
@@ -42,6 +43,8 @@ replacing a password.
 
 - Only visible inputs in supported HTTPS forms, not embedded frames or
   private windows. If a field button doesn't fit, use the extension menu.
+- If a form asks for several login or card fields together, keep all of
+  them in view so FactorSeal can check them before filling.
 - Logins and codes require a saved HTTPS address with the same host and port.
   Check the destination before sharing a card or contact details.
 - The page can read filled values even before you submit.
