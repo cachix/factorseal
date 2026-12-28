@@ -3078,6 +3078,7 @@ dependencies = [
  "jiff 0.2.35",
  "jni 0.21.1",
  "jni 0.22.4",
+ "log",
  "ndk",
  "ndk-context",
  "qrcode",

@@ -229,9 +229,9 @@ impl Mobile {
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(breakable(&activity::visible_text(name))),
+                            .say(breakable(&activity::visible_text(name))),
                     )
-                    .child(div().text_sm().text_color(self.colors.muted).child(caption)),
+                    .child(div().text_sm().text_color(self.colors.muted).say(caption)),
             )
     }
 
@@ -241,7 +241,7 @@ impl Mobile {
             return body.child(
                 div()
                     .text_color(self.colors.red)
-                    .child("Could not verify these devices. Cancel pairing and try again."),
+                    .say("Could not verify these devices. Cancel pairing and try again."),
             );
         }
         body = body.children(review.devices.iter().map(|device| self.device_row(device)));
@@ -300,7 +300,7 @@ impl Mobile {
                 cx,
             ))
         } else {
-            body.child("Waiting for the other device to approve.")
+            body.say("Waiting for the other device to approve.")
         }
     }
 
@@ -314,7 +314,7 @@ impl Mobile {
                     div()
                         .text_lg()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("Pairing code expired"),
+                        .say("Pairing code expired"),
                 )
                 .child(self.primary(
                     "invite",
@@ -323,9 +323,12 @@ impl Mobile {
                     cx,
                 ));
         }
-        body.child("Open Devices in FactorSeal on your other device and scan this code.")
+        body.say("Open Devices in FactorSeal on your other device and scan this code.")
             .child(
                 div()
+                    .id("pairing-code")
+                    .role(Role::Image)
+                    .aria_label("Pairing QR code")
                     .flex()
                     .justify_center()
                     .child(qr(invite.modules.clone())),
@@ -335,7 +338,7 @@ impl Mobile {
                     .text_sm()
                     .text_center()
                     .text_color(self.colors.muted)
-                    .child(format!("Expires in {}:{:02}", left / 60, left % 60)),
+                    .say(format!("Expires in {}:{:02}", left / 60, left % 60)),
             )
             .child(self.button(
                 "copy-invite",
@@ -383,7 +386,7 @@ impl Mobile {
                     .items_center()
                     .gap_3()
                     .child(self.symbol_tile(controls::SYNC))
-                    .child("Connecting to the other device…"),
+                    .say("Connecting to the other device…"),
             )
         } else {
             None
@@ -429,13 +432,15 @@ impl Mobile {
                         .map(|d| self.device_row(d)),
                 );
             if view.conflicts > 0 {
-                body = body.child(div().text_color(self.colors.red).child(
-                    if view.conflicts == 1 {
-                        "1 item has conflicting versions.".to_owned()
-                    } else {
-                        format!("{} items have conflicting versions.", view.conflicts)
-                    },
-                ));
+                body = body.child(
+                    div()
+                        .text_color(self.colors.red)
+                        .say(if view.conflicts == 1 {
+                            "1 item has conflicting versions.".to_owned()
+                        } else {
+                            format!("{} items have conflicting versions.", view.conflicts)
+                        }),
+                );
             }
             body = body.child(
                 div()
@@ -452,9 +457,9 @@ impl Mobile {
                             .child(
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(last_exchange(unix_now(), view.last_exchange)),
+                                    .say(last_exchange(unix_now(), view.last_exchange)),
                             )
-                            .child(div().text_sm().text_color(self.colors.muted).child(format!(
+                            .child(div().text_sm().text_color(self.colors.muted).say(format!(
                                 "{} reachable, {} pending",
                                 view.reachable, view.pending
                             ))),
@@ -506,6 +511,7 @@ impl Mobile {
                 |this, _| this.open_device_input(Input::Name),
                 cx,
             )
+            .aria_label(format!("Device name, {}", self.device_name))
             .py_3()
             .child(
                 div()
@@ -603,12 +609,7 @@ impl Mobile {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(
-                        div()
-                            .text_xl()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
+                    .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).say(title))
                     .child(self.icon_button(
                         "close-device-form",
                         "Close",
@@ -629,7 +630,7 @@ impl Mobile {
                     div()
                         .text_sm()
                         .text_color(self.colors.red)
-                        .child(message.clone()),
+                        .say(message.clone()),
                 )
             })
             .child(

@@ -31,6 +31,8 @@ final class GpuiSurface extends SurfaceView {
         super(context);
         keyboard = context.getSystemService(InputMethodManager.class);
         setFocusableInTouchMode(true);
+        // Using a physical keyboard must not tint the whole app. GPUI marks its own focus.
+        setDefaultFocusHighlightEnabled(false);
         setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         if (android.os.Build.VERSION.SDK_INT >= 30) setImportantForContentCapture(IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
         setSaveEnabled(false);

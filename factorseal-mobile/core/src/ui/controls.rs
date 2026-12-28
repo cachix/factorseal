@@ -1,6 +1,10 @@
 //! Compact glyphs with a full finger-sized target. Artwork never defines the hit area.
 use super::*;
+use gpui::Text;
+use std::{cell::RefCell, collections::HashMap};
 use unicode_segmentation::UnicodeSegmentation;
+
+const SOFT_BREAK: char = '\u{200b}';
 
 // GPUI wraps at word boundaries, but a host, token or username may have none.
 // Give only the rendered label soft breaks. Never change the input, stored
@@ -14,13 +18,13 @@ pub(super) fn breakable(value: &str) -> String {
             count = 0;
         }
         if count == 10 {
-            output.push('\u{200b}');
+            output.push(SOFT_BREAK);
             count = 0;
         }
         output.push_str(cluster);
         count += 1;
         if matches!(cluster, "." | "/" | "@" | "_" | "-" | "?" | "&" | "=") {
-            output.push('\u{200b}');
+            output.push(SOFT_BREAK);
             count = 0;
         } else if cluster.trim().is_empty() {
             count = 0;
@@ -28,6 +32,44 @@ pub(super) fn breakable(value: &str) -> String {
     }
     output
 }
+
+thread_local! {
+    static SPOKEN: RefCell<HashMap<SharedString, u32>> = RefCell::default();
+}
+
+// Accessibility ids must be unique among siblings, but two rows may show the
+// same text. Count repeats within a frame, so an unchanged text keeps its id.
+pub(super) fn begin_frame() {
+    SPOKEN.with_borrow_mut(HashMap::clear);
+}
+
+/// GPUI hides plain text from screen readers. Use this for text outside a
+/// labelled control, and never for a secret that is not shown on screen.
+fn spoken(text: SharedString) -> AnyElement {
+    let repeat = SPOKEN.with_borrow_mut(|seen| {
+        let count = seen.entry(text.clone()).or_default();
+        *count += 1;
+        *count
+    });
+    let id: ElementId = (ElementId::from(text.clone()), repeat.to_string()).into();
+    if !text.contains(SOFT_BREAK) {
+        return Text::new(id, text).into_any_element();
+    }
+    // A soft break inside a word would make a voice stop there.
+    div()
+        .id(id)
+        .role(Role::Label)
+        .aria_value(text.replace(SOFT_BREAK, ""))
+        .child(text)
+        .into_any_element()
+}
+
+pub(super) trait Say: ParentElement + Sized {
+    fn say(self, text: impl Into<SharedString>) -> Self {
+        self.child(spoken(text.into()))
+    }
+}
+impl<E: ParentElement> Say for E {}
 
 macro_rules! stroke {
     ($path:literal) => {

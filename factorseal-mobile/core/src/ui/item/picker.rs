@@ -315,7 +315,7 @@ impl Mobile {
                     .flex_1()
                     .text_xl()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(type_name(kind)),
+                    .say(type_name(kind)),
             )
             .child(self.icon_button(
                 "cancel-field",
@@ -405,7 +405,7 @@ impl Mobile {
             return list
                 .gap_2()
                 .p_3()
-                .child("Anyone viewing this item will see the value without tapping Reveal.")
+                .say("Anyone viewing this item will see the value without tapping Reveal.")
                 .child(self.primary(
                     "confirm-visible",
                     "Make value visible",
@@ -431,7 +431,7 @@ impl Mobile {
                 .pl_3()
                 .pt_3()
                 .pb_1()
-                .child(label)
+                .say(label)
         };
         let mut list = div()
             .id(if page.changing.is_some() {
@@ -546,7 +546,7 @@ impl Mobile {
                     .pb_1()
                     .text_sm()
                     .text_color(self.colors.muted)
-                    .child("Autofill checks websites and custom URLs."),
+                    .say("Autofill checks websites and custom URLs."),
             );
         }
 
@@ -587,7 +587,7 @@ impl Mobile {
             .border_color(self.colors.line)
             .pl_3()
             .py_1()
-            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(
+            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).say(
                 if page.make_visible.is_some() {
                     "Show this value?"
                 } else if page.changing.is_some() {

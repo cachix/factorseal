@@ -18,6 +18,7 @@ import android.provider.Settings;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowInsetsAnimation;
@@ -43,8 +44,14 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
     private View shield;
     private long windowId;
     private long deadline;
+    // Rust asks for these while it draws, so read the system services only on resume.
+    private volatile boolean biometricAvailable;
     private volatile boolean autofillEnabled;
     private volatile boolean autofillOffered;
+    // The page colour and theme the app last drew. They outlive a recreated activity.
+    private static Integer page;
+    private static boolean pageDark;
+    private boolean darkBars;
     private boolean enteringForeground = true;
     // GPUI is drawing a predictive back gesture that still needs its cancel or commit.
     private boolean backGesture;
@@ -101,7 +108,7 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
         shield = new View(this);
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
-        shield.setBackgroundColor(getColor(dark ? R.color.ink : R.color.paper));
+        paint(page == null ? getColor(dark ? R.color.ink : R.color.paper) : page, page == null ? dark : pageDark);
         shield.setClickable(true);
         shield.setVisibility(View.GONE);
         FrameLayout frame = new FrameLayout(this);
@@ -109,8 +116,6 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
         frame.addView(shield);
         if (Build.VERSION.SDK_INT >= 30) {
             if (Build.VERSION.SDK_INT < 35) getWindow().setDecorFitsSystemWindows(false);
-            int bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             // Keep the secure GPU surface at its full size. Only GPUI content
             // moves with the keyboard, including interactive dismissal.
             getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
@@ -134,10 +139,15 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
                 }
 
                 @Override public WindowInsets onApplyWindowInsets(View view, WindowInsets insets) {
-                    WindowInsetsController controller = view.getWindowInsetsController();
-                    if (controller != null) controller.setSystemBarsAppearance(dark ? 0 : bars, bars);
+                    // The controller exists only once the window is attached.
+                    colorBars();
                     Insets bounds = insets.getInsets(system);
-                    view.setPadding(bounds.left, bounds.top, bounds.right, bounds.bottom);
+                    // GPUI gives screen readers positions inside its surface and attaches
+                    // to the content view, so inset that view and keep the two aligned.
+                    View content = findViewById(android.R.id.content);
+                    ViewGroup.MarginLayoutParams edges = (ViewGroup.MarginLayoutParams) content.getLayoutParams();
+                    edges.setMargins(bounds.left, bounds.top, bounds.right, bounds.bottom);
+                    content.setLayoutParams(edges);
                     surface.keyboardVisible(insets.isVisible(ime));
                     target = insets;
                     if (running == 0) update(insets);
@@ -229,6 +239,7 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
             return;
         }
         Biometrics.attach(this);
+        biometricAvailable = Biometrics.available(this);
         android.view.autofill.AutofillManager manager =
                 getSystemService(android.view.autofill.AutofillManager.class);
         autofillEnabled = manager != null && manager.hasEnabledAutofillServices();
@@ -283,6 +294,32 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
     }
 
     // Wallpaper and contrast can change while FactorSeal is in the background.
+    /** Rust calls this from its own thread when the page colour changes. */
+    public void pageColor(int color, boolean dark) {
+        runOnUiThread(() -> {
+            page = color;
+            pageDark = dark;
+            paint(color, dark);
+        });
+    }
+
+    // GPUI does not draw behind the system bars, so the window continues the page there.
+    private void paint(int color, boolean dark) {
+        darkBars = dark;
+        shield.setBackgroundColor(color);
+        if (Build.VERSION.SDK_INT < 30) return;
+        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(color));
+        colorBars();
+    }
+
+    private void colorBars() {
+        if (Build.VERSION.SDK_INT < 30) return;
+        WindowInsetsController controller = getWindow().getDecorView().getWindowInsetsController();
+        int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        if (controller != null) controller.setSystemBarsAppearance(darkBars ? 0 : light, light);
+    }
+
     private void sendSystemColors() {
         if (Build.VERSION.SDK_INT < 31) {
             systemColors(null, 0f);
@@ -475,7 +512,7 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
         return name == null || name.isBlank() ? Build.MODEL : name;
     }
 
-    public boolean biometricAvailable() { return Biometrics.available(this); }
+    public boolean biometricAvailable() { return biometricAvailable; }
 
     public boolean autofillEnabled() { return autofillEnabled; }
 

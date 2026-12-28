@@ -88,6 +88,13 @@ impl ItemPage {
         keys.next()
     }
 
+    /// The name a screen reader gives an input that has no visible hint.
+    pub(in crate::ui) fn input_name(&self, key: &str) -> Option<String> {
+        rows(&self.item)
+            .find(|(row, _, field)| !field.label.is_empty() && row.key("value") == key)
+            .map(|(_, _, field)| field.label.clone())
+    }
+
     #[cfg(any(test, target_os = "android"))]
     pub(in crate::ui) fn numeric_input(&self, key: &str) -> bool {
         let Some(Creation::Card([number, expiry, code, _])) = Creation::layout(self) else {

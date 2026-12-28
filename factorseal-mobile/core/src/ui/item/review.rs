@@ -200,7 +200,7 @@ impl Mobile {
             div()
                 .py_2()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(breakable(&question)),
+                .say(breakable(&question)),
         );
         if matches!(confirm, Confirmation::Delete) && !page.item.passkeys.is_empty() {
             body = body.child(self.caption("You cannot undo this.").pb_2());
@@ -227,14 +227,14 @@ impl Mobile {
         } = confirm
         {
             for address in links {
-                body = body.child(div().pb_1().child(breakable(address)));
+                body = body.child(div().pb_1().say(breakable(address)));
             }
             if !links.is_empty() || (!removed.is_empty() && !replaced.is_empty()) {
                 for (verb, fields) in [("Remove", removed), ("Replace", replaced)] {
                     if fields.is_empty() {
                         continue;
                     }
-                    body = body.child(div().pb_1().child(breakable(&format!(
+                    body = body.child(div().pb_1().say(breakable(&format!(
                         "{verb}: {}",
                         page.changed_fields(fields)
                     ))));

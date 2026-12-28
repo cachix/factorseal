@@ -133,7 +133,7 @@ impl Mobile {
                         div()
                             .text_xl()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(timer.title()),
+                            .say(timer.title()),
                     )
                     .child(self.icon_button(
                         "close-timer",
@@ -192,10 +192,7 @@ impl Mobile {
     }
 
     pub(in crate::ui) fn caption(&self, label: impl Into<SharedString>) -> Div {
-        div()
-            .text_sm()
-            .text_color(self.colors.muted)
-            .child(label.into())
+        div().text_sm().text_color(self.colors.muted).say(label)
     }
 
     fn security(&self, mut page: Div, cx: &mut Context<Self>) -> Div {

@@ -111,12 +111,12 @@ impl Mobile {
                         div()
                             .text_xl()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("No activity yet"),
+                            .say("No activity yet"),
                     )
                     .child(
                         div()
                             .text_color(self.colors.muted)
-                            .child("Vault access requests will appear here."),
+                            .say("Vault access requests will appear here."),
                     ),
             );
         }
@@ -195,12 +195,12 @@ impl Mobile {
                     div()
                         .min_w_0()
                         .flex_1()
-                        .child(div().truncate().child(requester(&group.access)))
+                        .child(div().truncate().say(requester(&group.access)))
                         .child(
                             div()
                                 .text_sm()
                                 .text_color(self.outcome_color(group))
-                                .child(group.outcome()),
+                                .say(group.outcome()),
                         ),
                 )
                 .child(
@@ -208,7 +208,7 @@ impl Mobile {
                         .flex_none()
                         .text_sm()
                         .text_color(self.colors.muted)
-                        .child(format!("{}, {}", group.day, group.time())),
+                        .say(format!("{}, {}", group.day, group.time())),
                 )
         };
         log.groups.iter().take(count).map(row).collect()
@@ -239,20 +239,20 @@ impl Mobile {
                 div()
                     .text_sm()
                     .text_color(self.colors.muted)
-                    .child(match entry.requester {
+                    .say(match entry.requester {
                         Requester::Website => "Website",
                         Requester::Browser => "Browser",
                         Requester::App => "App",
                         Requester::Program => "Program",
                     }),
             )
-            .child(div().child(breakable(&visible_text(&entry.name))))
+            .child(div().say(breakable(&visible_text(&entry.name))))
             .child(
                 div()
                     .pt_1()
                     .text_sm()
                     .text_color(self.colors.muted)
-                    .child("Local time"),
+                    .say("Local time"),
             );
         for (time, count) in &group.reads {
             let label = if *count == 1 {
@@ -266,8 +266,8 @@ impl Mobile {
                     .justify_between()
                     .text_sm()
                     .text_color(self.colors.muted)
-                    .child(time.clone())
-                    .child(label),
+                    .say(time.clone())
+                    .say(label),
             );
         }
         if let Some(item) = item {

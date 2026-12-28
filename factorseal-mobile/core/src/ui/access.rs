@@ -455,7 +455,7 @@ impl Mobile {
                         div()
                             .text_lg()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("FactorSeal"),
+                            .say("FactorSeal"),
                     ),
             )
             .child(
@@ -469,12 +469,12 @@ impl Mobile {
                         div()
                             .text_3xl()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Set up your vault"),
+                            .say("Set up your vault"),
                     )
                     .child(
                         div()
                             .text_color(self.colors.muted)
-                            .child("How do you want to unlock it?"),
+                            .say("How do you want to unlock it?"),
                     ),
             )
             .child(
@@ -489,7 +489,7 @@ impl Mobile {
                         .text_sm()
                         .text_color(self.colors.muted)
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("Other ways to unlock"),
+                        .say("Other ways to unlock"),
                 )
             })
             .child(others)
@@ -538,7 +538,7 @@ impl Mobile {
                         div()
                             .text_lg()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("FactorSeal"),
+                            .say("FactorSeal"),
                     ),
             )
             .when(!heading.is_empty(), |column| {
@@ -551,7 +551,7 @@ impl Mobile {
                 )
             })
             .when(!hint.is_empty(), |column| {
-                column.child(div().text_color(self.colors.muted).text_sm().child(hint))
+                column.child(div().text_color(self.colors.muted).text_sm().say(hint))
             })
     }
 
@@ -573,28 +573,29 @@ impl Mobile {
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_3xl()
-                    .child("FactorSeal"),
+                    .say("FactorSeal"),
             )
-            .child(
-                div()
-                    .text_color(self.colors.muted)
-                    .child(if self.unsealed() {
-                        "Vault unlocked"
-                    } else {
-                        "Your vault is sealed."
-                    }),
-            )
+            .child(div().text_color(self.colors.muted).say(if self.unsealed() {
+                "Vault unlocked"
+            } else {
+                "Your vault is sealed."
+            }))
     }
 
-    fn access_feedback(&self) -> Div {
+    fn access_feedback(&self) -> Stateful<Div> {
         let message = self.notice.as_ref().map_or("", |(text, _)| text.as_str());
+        let message = SharedString::from(message.to_owned());
         div()
+            .id("access-message")
+            .role(Role::Status)
+            .aria_live(Live::Polite)
+            .aria_label(message.clone())
             .min_h(px(24.))
             .w_full()
             .text_center()
             .text_sm()
             .text_color(self.colors.red)
-            .child(message.to_owned())
+            .child(message)
     }
 
     pub(super) fn access_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -759,7 +760,7 @@ impl Mobile {
                 .font_weight(FontWeight::SEMIBOLD)
                 .when(compact, gpui::Styled::text_xl)
                 .when(!compact, gpui::Styled::text_3xl)
-                .child(if index == 3 {
+                .say(if index == 3 {
                     "Use biometrics only?"
                 } else {
                     "Create your vault"
@@ -773,10 +774,10 @@ impl Mobile {
                     .gap_1()
                     .pb_2()
                     .when(index != 3, |r| {
-                        r.child(div().font_weight(FontWeight::SEMIBOLD).child(method))
+                        r.child(div().font_weight(FontWeight::SEMIBOLD).say(method))
                     })
                     .when(index == 3 || available >= 470., |r| {
-                        r.child(div().text_color(self.colors.muted).child(hint))
+                        r.child(div().text_color(self.colors.muted).say(hint))
                     }),
             )
         })
@@ -815,7 +816,7 @@ impl Mobile {
                             .text_sm()
                             .text_center()
                             .text_color(self.colors.muted)
-                            .child(hint),
+                            .say(hint),
                     )
                 })
         };
@@ -825,7 +826,7 @@ impl Mobile {
                     .text_sm()
                     .text_center()
                     .text_color(self.colors.muted)
-                    .child(breakable(&form.destination())),
+                    .say(breakable(&form.destination())),
             );
         }
         if !setup && password && biometric && self.unlock_step == UnlockStep::Choose {

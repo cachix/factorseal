@@ -48,6 +48,9 @@ pub extern "system" fn Java_com_cachix_factorseal_android_GpuiActivity_attach(
                 finish_autofill(None, None);
                 return;
             }
+            // GPUI logs at info level by default. Storage and sync then write tens of
+            // thousands of lines about the vault to the system log and slow it down.
+            log::set_max_level(log::LevelFilter::Warn);
             ui::launch(cx, directory.clone(), Platform::Android, request);
         });
         host::on_gpu_outcome(|outcome| {
@@ -396,6 +399,20 @@ pub(crate) fn open_website(text: &str) -> bool {
         )?
         .z()
     })
+}
+
+pub(crate) fn page_color(color: gpui::Hsla, dark: bool) {
+    let color = gpui::hsla_to_rgba(color).into_format::<u8, u8>();
+    let color = i32::from_be_bytes([255, color.red, color.green, color.blue]);
+    with_activity(|env, activity| {
+        env.call_method(
+            activity,
+            jni_str!(jni = jni22, "pageColor"),
+            jni_sig!(jni = jni22, "(IZ)V"),
+            &[JValue::Int(color), JValue::Bool(dark)],
+        )?
+        .v()
+    });
 }
 
 pub(crate) fn biometric_available() -> bool {

@@ -234,7 +234,7 @@ impl Mobile {
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("Fill passwords with FactorSeal"),
+                        .say("Fill passwords with FactorSeal"),
                 )
                 .child(self.caption(CHROME))
                 .child(
@@ -485,6 +485,9 @@ impl Mobile {
             .gap_3()
             .child(
                 div()
+                    .id("fill-login")
+                    .role(Role::Label)
+                    .aria_label(format!("{}, {}", login.title, login.username))
                     .flex()
                     .p_3()
                     .rounded_xl()
@@ -565,12 +568,12 @@ impl Mobile {
                             div()
                                 .pb_2()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(breakable(&activity::visible_text(title))),
+                                .say(breakable(&activity::visible_text(title))),
                         )
                     },
                 )
                 .child(self.caption("Username"))
-                .child(breakable(&activity::visible_text(account)))
+                .say(breakable(&activity::visible_text(account)))
                 .child(self.caption("Password").pt_2())
                 .child("••••••••"),
         );
@@ -582,7 +585,7 @@ impl Mobile {
                 cx,
             )),
             Some(SaveChoice::Update(_)) => panel
-                .child("This will replace the saved password for this login.")
+                .say("This will replace the saved password for this login.")
                 .child(self.primary(
                     "update-login",
                     "Update password",
@@ -597,7 +600,7 @@ impl Mobile {
                         cx,
                     ))
                 }),
-            _ => panel.child("Several linked logins use this username. Open FactorSeal to choose which one to edit."),
+            _ => panel.say("Several linked logins use this username. Open FactorSeal to choose which one to edit."),
         }
     }
 
@@ -640,7 +643,7 @@ impl Mobile {
                         .min_w_0()
                         .text_xl()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
+                        .say(title),
                 )
                 .child(
                     self.button(
@@ -678,18 +681,18 @@ impl Mobile {
                             div()
                                 .text_sm()
                                 .text_color(self.colors.muted)
-                                .child("Requested by"),
+                                .say("Requested by"),
                         )
                         .child(
                             div()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(breakable(&form.destination())),
+                                .say(breakable(&form.destination())),
                         ),
                 ),
         );
         let Some(accounts) = &form.accounts else {
             return if self.busy {
-                panel.child(div().text_color(self.colors.muted).child("Loading logins…"))
+                panel.child(div().text_color(self.colors.muted).say("Loading logins…"))
             } else {
                 panel.child(self.button(
                     "retry-logins",

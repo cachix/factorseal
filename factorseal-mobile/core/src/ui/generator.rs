@@ -236,7 +236,7 @@ impl Mobile {
         }
     }
 
-    fn generator_sample(&self, preview: Option<&Preview>) -> Div {
+    fn generator_sample(&self, preview: Option<&Preview>) -> AnyElement {
         let sample = div()
             .flex()
             .flex_wrap()
@@ -249,14 +249,24 @@ impl Mobile {
                 .items_center()
                 .text_base()
                 .text_color(self.colors.muted)
-                .child("Could not generate. Try again.");
+                .say("Could not generate. Try again.")
+                .into_any_element();
         };
+        // The words or characters are separate elements. Read them as one value.
+        let sample = sample
+            .id("generated")
+            .role(Role::Label)
+            .aria_label(format!("Generated {}", noun(self.generator.style)))
+            .aria_value(password.to_owned());
         if preview.is_some_and(|p| p.options.style == Style::Words) {
-            return sample.gap_x_2().children(
-                password
-                    .split(' ')
-                    .map(|word| div().child(SharedString::from(word.to_owned()))),
-            );
+            return sample
+                .gap_x_2()
+                .children(
+                    password
+                        .split(' ')
+                        .map(|word| div().child(SharedString::from(word.to_owned()))),
+                )
+                .into_any_element();
         }
         // Tint digits and symbols so that 0 and O or 1 and l never read alike.
         sample
@@ -269,6 +279,7 @@ impl Mobile {
                     })
                     .child(SharedString::from(c.to_string()))
             }))
+            .into_any_element()
     }
 
     fn strength_row(&self, target: Target, cx: &mut Context<Self>) -> Div {
@@ -298,7 +309,7 @@ impl Mobile {
                     .flex_1()
                     .text_sm()
                     .text_color(self.colors.muted)
-                    .child(summary),
+                    .say(summary),
             )
             .child(self.icon_button(
                 "generate-another",
@@ -453,11 +464,12 @@ impl Mobile {
             let limit = if up { value >= max } else { value <= min };
             self.icon_button(
                 ("generator-nudge", usize::from(up)),
-                format!(
-                    "{} {}",
-                    if up { "More" } else { "Fewer" },
-                    measure.label().to_lowercase()
-                ),
+                match (measure, up) {
+                    (Measure::Length, false) => "Shorter",
+                    (Measure::Length, true) => "Longer",
+                    (Measure::Words, false) => "Fewer words",
+                    (Measure::Words, true) => "More words",
+                },
                 if up { controls::PLUS } else { controls::MINUS },
                 move |this, _, _| this.set_generator(measure.nudge(this.generator, up)),
                 cx,

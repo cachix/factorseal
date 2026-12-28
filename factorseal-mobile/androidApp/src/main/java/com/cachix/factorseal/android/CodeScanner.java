@@ -24,6 +24,7 @@ import android.util.Size;
 import android.view.Gravity;
 import android.view.Surface;
 import android.view.TextureView;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -52,7 +53,14 @@ final class CodeScanner {
             return;
         }
         current = new Preview();
-        activity.addContentView(current.layer, new ViewGroup.LayoutParams(-1, -1));
+        // Screen readers see only GPUI inside the content view, so put the scanner beside it.
+        ((ViewGroup) activity.getWindow().getDecorView()).addView(current.layer, new ViewGroup.LayoutParams(-1, -1));
+        coverPage(true);
+    }
+
+    private void coverPage(boolean covered) {
+        activity.findViewById(android.R.id.content).setImportantForAccessibility(covered
+                ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
     }
 
     void permission(int request, int[] results) {
@@ -90,6 +98,7 @@ final class CodeScanner {
         Preview() {
             layer.setBackgroundColor(Color.BLACK);
             layer.setClickable(true);
+            layer.setAccessibilityPaneTitle("Scan a code");
             view.setSurfaceTextureListener(this);
             layer.addView(view);
             Button cancel = new Button(activity);
@@ -203,6 +212,7 @@ final class CodeScanner {
             }
             thread.quitSafely();
             if (layer.getParent() instanceof ViewGroup parent) parent.removeView(layer);
+            coverPage(false);
         }
 
         private void transform(int width, int height) {

@@ -12,7 +12,7 @@ publish = false
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [features]
-gpui = ["dep:jiff","dep:android-activity", "dep:gpui", "dep:gpui_ios", "dep:gpui_mobile", "dep:jni22", "dep:ndk", "dep:async-channel", "dep:unicode-segmentation"]
+gpui = ["dep:jiff","dep:android-activity", "dep:gpui", "dep:gpui_ios", "dep:gpui_mobile", "dep:jni22", "dep:log", "dep:ndk", "dep:async-channel", "dep:unicode-segmentation"]
 
 [dependencies]
 jiff = { version = "0.2.35", features = ["js"], optional = true }
@@ -32,6 +32,7 @@ hardwareseal = { version = "0.1.0", path = "../../crates/hardwareseal", features
 jni = "0.21.1"
 android-activity = { version = "0.6", features = ["native-activity"], optional = true }
 gpui_mobile = { package = "gpui_ce_mobile", version = "0.3.0", optional = true }
+log = { version = "0.4", optional = true }
 jni22 = { package = "jni", version = "0.22", optional = true }
 ndk = { version = "0.9", features = ["nativewindow"], optional = true }
 ndk-context = "0.1.1"

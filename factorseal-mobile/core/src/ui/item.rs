@@ -1299,7 +1299,7 @@ impl Mobile {
             } else {
                 self.colors.muted
             })
-            .child(super::generator::strength_label(strength))
+            .say(super::generator::strength_label(strength))
     }
 
     pub(super) fn use_generated(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1432,7 +1432,7 @@ impl Mobile {
                 )
                 .into_any_element()
             } else {
-                div().child("Edit item").into_any_element()
+                div().say("Edit item").into_any_element()
             };
             bar = bar
                 .min_h(px(48.))
@@ -1446,7 +1446,7 @@ impl Mobile {
                             .text_sm()
                             .font_weight(FontWeight::NORMAL)
                             .text_color(self.colors.muted)
-                            .child(format!("Seals in {seconds}s")),
+                            .say(format!("Seals in {seconds}s")),
                     )
                 });
         } else {
@@ -1775,6 +1775,27 @@ impl Mobile {
         }
     }
 
+    // Say only what the screen shows. A concealed value stays hidden until it
+    // is revealed.
+    fn spoken_value(page: &ItemPage, row: Row, date: Option<&str>) -> String {
+        let section = &page.item.sections[row.0];
+        let field = &section.fields[row.1];
+        if field.kind == FieldType::Totp {
+            return page
+                .code(section, field)
+                .map_or_else(|| "not ready".to_owned(), |(code, _, _)| code.to_string());
+        }
+        if let Some(date) = date {
+            return date.to_owned();
+        }
+        match (page.revealed(row), &field.ending) {
+            (Some(value), _) => value.to_string(),
+            (None, Some(ending)) => format!("ending in {ending}"),
+            (None, None) if field.concealed => "hidden".to_owned(),
+            (None, None) => text(field).to_string(),
+        }
+    }
+
     fn saved_field(
         &self,
         page: &ItemPage,
@@ -1791,8 +1812,12 @@ impl Mobile {
         };
         let actions = self.saved_actions(page, row, field, label, cx);
         let contents = self.saved_contents(page, row, date);
+        let spoken = Self::spoken_value(page, row, date);
         // Keep the hold recognizer off the reveal, open and copy buttons.
         let value = div()
+            .id(row.key("value"))
+            .role(Role::Label)
+            .aria_label(format!("{label}, {spoken}"))
             .flex()
             .flex_col()
             .flex_1()
@@ -1904,10 +1929,13 @@ impl Mobile {
                         .flex()
                         .flex_col()
                         .min_w_0()
-                        .child(if removed {
-                            format!("{name} removed")
-                        } else {
-                            name.to_string()
+                        // The input below already carries this name.
+                        .map(|title| {
+                            if removed {
+                                title.say(format!("{name} removed"))
+                            } else {
+                                title.child(name.to_string())
+                            }
                         })
                         .when_some(self.password_rating(row), gpui::ParentElement::child),
                 )
@@ -2101,9 +2129,9 @@ impl Mobile {
                                         gpui::Styled::text_3xl,
                                     )
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(breakable(&item.title)),
+                                    .say(breakable(&item.title)),
                             )
-                            .child(div().text_sm().text_color(self.colors.muted).child(kind)),
+                            .child(div().text_sm().text_color(self.colors.muted).say(kind)),
                     )
                     .child(self.icon_button(
                         "favorite-item",
@@ -2198,7 +2226,7 @@ impl Mobile {
                         div()
                             .pt_2()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(section.label.clone()),
+                            .say(section.label.clone()),
                     );
                 }
                 screen = screen.child(group);
@@ -2235,7 +2263,7 @@ impl Mobile {
                 div()
                     .pt_2()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Recent access"),
+                    .say("Recent access"),
             )
             .children(self.recent_rows(log, shown));
         Some(list.when(log.len() > shown, |list| {
@@ -2270,7 +2298,7 @@ impl Mobile {
             div()
                 .pt_2()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(if item.passkeys.len() == 1 {
+                .say(if item.passkeys.len() == 1 {
                     "Passkey"
                 } else {
                     "Passkeys"
@@ -2283,12 +2311,12 @@ impl Mobile {
                     .flex_col()
                     .min_w_0()
                     .gap_1()
-                    .child(breakable(&passkey.site))
+                    .say(breakable(&passkey.site))
                     .children(passkey.account.as_deref().map(|account| {
                         div()
                             .text_sm()
                             .text_color(self.colors.muted)
-                            .child(breakable(account))
+                            .say(breakable(account))
                     })),
             );
         }

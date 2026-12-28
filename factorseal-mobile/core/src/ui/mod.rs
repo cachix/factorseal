@@ -6,8 +6,9 @@ use crate::api::{
     ImportItem, ImportValue, Item, Kind, Lease, Request, Response, Scan, Secret, Section, Status,
     Summary, SyncView, TransferKey, VaultState,
 };
-use controls::breakable;
+use controls::{Say as _, breakable};
 use gpui::Focusable as _;
+use gpui::accesskit::{Action, ActionData, Live};
 use gpui::{
     AnyElement, App, Bounds, Div, ElementId, Entity, FontWeight, Global, Hsla, MouseButton,
     PaintQuad, Point, Role, ScrollHandle, SharedString, Stateful, Toggled, Window,
@@ -1023,6 +1024,46 @@ impl Mobile {
     ) -> AnyElement {
         self.field(key.into(), initial, placeholder, secret, true, window, cx)
     }
+    fn input_name(&self, key: &str, placeholder: &str) -> SharedString {
+        let field = match &self.page {
+            Page::Item(page) => page.input_name(key),
+            _ => None,
+        };
+        field
+            .or_else(|| (!placeholder.is_empty()).then(|| placeholder.to_owned()))
+            .unwrap_or_else(|| "Name".to_owned())
+            .into()
+    }
+    // The shared editor draws its own text, so describe it to screen readers here.
+    fn describe_input(
+        key: &str,
+        input: &Entity<SecretInputState>,
+        name: SharedString,
+        cx: &App,
+    ) -> Stateful<Div> {
+        let state = input.read(cx);
+        let value = state.value();
+        // A masked value never leaves the editor. Report only its length.
+        let (role, value) = if state.is_masked() {
+            (Role::PasswordInput, "•".repeat(value.chars().count()))
+        } else {
+            (Role::TextInput, value.to_string())
+        };
+        // Screen readers activate a field with either action.
+        let focus = |handle: gpui::FocusHandle| {
+            move |_: Option<&ActionData>, window: &mut Window, cx: &mut App| {
+                window.focus(&handle, cx);
+            }
+        };
+        let handle = state.focus_handle(cx);
+        div()
+            .id(format!("{key}-input-{}", look(state)))
+            .role(role)
+            .aria_label(name)
+            .aria_value(value)
+            .on_a11y_action(Action::Click, focus(handle.clone()))
+            .on_a11y_action(Action::Focus, focus(handle))
+    }
     #[allow(clippy::too_many_arguments)]
     fn field(
         &mut self,
@@ -1045,6 +1086,8 @@ impl Mobile {
             _ => None,
         };
         let first_password = key == "password";
+        let name = self.input_name(&key, placeholder);
+        let id = key.clone();
         let grouped = matches!(&self.page, Page::Item(p) if p.creation_input(&key))
             || matches!(
                 key.as_str(),
@@ -1095,10 +1138,9 @@ impl Mobile {
             || (self.viewport_height > self.available_height(window)
                 && input.read(cx).focus_handle(cx).is_focused(window)
                 && !(matches!(self.page, Page::Access) && self.room_for_access_form(window)));
-        // GPUI reuses a child's last frame when it changes while its parent draws.
-        // A new id redraws the field at once, so a hidden secret never lingers.
-        let look = usize::from(secret) | usize::from(grouped) << 1;
-        let input = div().id(("input", look)).w_full().child(input);
+        let input = Self::describe_input(&id, &input, name, cx)
+            .w_full()
+            .child(input);
         let field = if let Some(error) = validation {
             div()
                 .flex()
@@ -1111,7 +1153,7 @@ impl Mobile {
                         .text_color(self.colors.red)
                         .px_2()
                         .py_1()
-                        .child(error),
+                        .say(error),
                 )
                 .into_any_element()
         } else {
@@ -1313,6 +1355,12 @@ impl Mobile {
     }
 }
 
+// GPUI reuses a child's last frame when it changes while its parent draws.
+// A new id redraws the field at once, so a hidden secret never lingers.
+fn look(input: &SecretInputState) -> usize {
+    usize::from(input.is_masked()) | usize::from(input.is_bare()) << 1
+}
+
 static NESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub(crate) fn can_go_back() -> bool {
     NESTED.load(Ordering::Acquire)
@@ -1343,6 +1391,8 @@ impl Mobile {
         self.colors = system.map_or_else(|| Colors::new(dark), |pair| pair[usize::from(dark)]);
         if cx.try_global::<Colors>().is_none_or(|c| *c != self.colors) {
             cx.set_global(self.colors);
+            #[cfg(target_os = "android")]
+            native::page_color(self.colors.bg, dark);
         }
     }
 
@@ -1383,7 +1433,7 @@ impl Mobile {
                     .flex_1()
                     .text_xl()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("FactorSeal"),
+                    .say("FactorSeal"),
             )
             .child(
                 div()
@@ -1428,7 +1478,7 @@ impl Mobile {
                 .pb_2()
                 .text_3xl()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(title),
+                .say(title),
         )
     }
     fn undo(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -1445,7 +1495,7 @@ impl Mobile {
             .items_center()
             .justify_between()
             .bg(self.colors.panel)
-            .child(label)
+            .say(label)
             .child(self.button(
                 "undo",
                 "Undo",
@@ -1482,12 +1532,7 @@ impl Mobile {
                 },
                 cx,
             ))
-            .child(
-                div()
-                    .text_xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
-            )
+            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).say(title))
     }
     fn tab_icon(&self, index: usize, icon: &'static [u8], fill: f32) -> Div {
         let layer = |data: &'static [u8], ink, alpha| {
@@ -1772,7 +1817,7 @@ impl Mobile {
                 div()
                     .text_xl()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(question.into()),
+                    .say(question),
             )
             .child(
                 self.button("discard", discard, move |this, _, cx| confirm(this, cx), cx)
@@ -1872,6 +1917,10 @@ impl Mobile {
             };
             screen = screen.child(
                 div()
+                    .id("message")
+                    .role(Role::Status)
+                    .aria_live(Live::Polite)
+                    .aria_label(text.clone())
                     .absolute()
                     .bottom(insets.bottom + px(offset))
                     .left_4()
@@ -1895,6 +1944,7 @@ impl Render for Mobile {
         if self.epoch != EPOCH.load(Ordering::Acquire) {
             self.reset(cx);
         }
+        controls::begin_frame();
         self.step_back_gesture(window, cx);
         self.update_colors(window, cx);
         self.restore_tab_scroll(cx);
@@ -1914,8 +1964,14 @@ impl Render for Mobile {
             }
             self.unseal_motion = None;
         }
+        // Screen readers must not reach the page behind an open sheet.
+        let covered = self.has_sheet();
+        let layer = |id: &'static str, part: Div| {
+            part.id(id)
+                .when(covered, StatefulInteractiveElement::aria_hidden)
+        };
         if vault && let Some(header) = self.page_header(&self.page, cx) {
-            screen = screen.child(header);
+            screen = screen.child(layer("header", header));
         } else if matches!(self.page, Page::Access) && self.setup_mode.is_some() {
             screen = screen.child(self.setup_back(cx));
         }
@@ -1935,6 +1991,7 @@ impl Render for Mobile {
         screen = screen.child(
             div()
                 .id("content")
+                .when(covered, StatefulInteractiveElement::aria_hidden)
                 .track_scroll(&self.scroll)
                 .flex_1()
                 .min_h_0()
@@ -1954,13 +2011,16 @@ impl Render for Mobile {
             _ => None,
         };
         if let Some(undo) = self.undo(cx) {
-            screen = screen.child(undo.flex_none().mx_4().mb_2().rounded_xl());
+            screen = screen.child(layer(
+                "undo-bar",
+                undo.flex_none().mx_4().mb_2().rounded_xl(),
+            ));
         }
         if let Some(action) = footer {
-            screen = screen.child(action.opacity(1. - slide.abs()));
+            screen = screen.child(layer("footer", action.opacity(1. - slide.abs())));
         }
         if matches!(self.page, Page::Home | Page::Devices(_) | Page::More) {
-            screen = screen.child(self.navigation(&self.page, slide, cx));
+            screen = screen.child(layer("tabs", self.navigation(&self.page, slide, cx)));
         }
         screen = self.overlays(screen, window, vault, cx);
         screen = self.back_layers(screen, window, cx);
