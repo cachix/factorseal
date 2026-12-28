@@ -16,7 +16,8 @@ gpui = ["dep:jiff","dep:android-activity", "dep:gpui", "dep:gpui_ios", "dep:gpui
 
 [dependencies]
 jiff = { version = "0.2.35", features = ["js"], optional = true }
-gpui = { package = "gpui-ce", version = "0.3.0", optional = true }
+# The default features also bring a decoder for every image format.
+gpui = { package = "gpui-ce", version = "0.3.0", default-features = false, features = ["font-kit"], optional = true }
 async-channel = { version = "2.5", optional = true }
 unicode-segmentation = { version = "1.13", optional = true }
 factorseal = { path = "../..", default-features = false, features = ["vault-store", "key-protection", "personal-sync-iroh", "personal-qr", "personal-tools", "transfer", "vault-client"] }
