@@ -297,8 +297,11 @@ impl VaultService {
                 };
                 let reply = browser.execute(state.store(), action, now, &provenance)?;
                 drop(browser);
-                if let (Some((origin, id)), crate::browser::WorkerReply::Fill { .. }) =
-                    (release, &reply)
+                if let (
+                    Some((origin, id)),
+                    crate::browser::WorkerReply::Fill { .. }
+                    | crate::browser::WorkerReply::Fields { .. },
+                ) = (release, &reply)
                 {
                     state.record_access(
                         AccessRequester::Browser { origin },

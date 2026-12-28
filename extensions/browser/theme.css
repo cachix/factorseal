@@ -1,0 +1,43 @@
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: local("IBM Plex Sans"), url("IBMPlexSans-Regular.ttf");
+  font-weight: 400;
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: local("IBM Plex Sans SemiBold"), url("IBMPlexSans-SemiBold.ttf");
+  font-weight: 600;
+}
+:root {
+  color-scheme: light dark;
+  --paper: #f8f5ee;
+  --surface: #fffefa;
+  --hover: #efede7;
+  --ink: #151515;
+  --quiet: #635f59;
+  --border: #e0dcd3;
+  font: 14px/1.45 "IBM Plex Sans", system-ui, sans-serif;
+  color: var(--ink);
+  font-synthesis: none;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #151515;
+    --surface: #1d1d1c;
+    --hover: #2b2b29;
+    --ink: #faf8f4;
+    --quiet: #bcbab5;
+    --border: #3b3a37;
+  }
+  img { filter: invert(1); }
+}
+* { box-sizing: border-box; }
+body { font: inherit; }
+[hidden] { display: none !important; }
+button, summary { cursor: pointer; color: inherit; font: inherit; }
+button { border: none; background: transparent; border-radius: 7px; }
+button:enabled:hover, summary:hover { background: var(--hover); }
+button:disabled { cursor: default; opacity: .5; }
+button:focus-visible, summary:focus-visible { outline: 2px solid var(--quiet); outline-offset: 1px; }
+.primary { background: var(--ink); color: var(--paper); font-weight: 600; }
+.primary:enabled:hover { background: var(--ink); opacity: .88; }

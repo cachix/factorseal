@@ -87,6 +87,8 @@ function send(action,idleOnly=false,expectedFlow) {
   });
 }
 async function current(flow) {
+  const required=category(flow.fields);
+  if(required && (await missingCategories()).includes(required))return false;
   const tab=await api.tabs.get(flow.tab);
   if (tab.incognito || !tab.active || core.origin(tab.url)!==flow.origin) return false;
   if(flow.kind==='passkey'){
@@ -95,18 +97,18 @@ async function current(flow) {
     const check=await api.tabs.sendMessage(flow.tab,{type:'passkey-check',id:flow.id},{documentId:flow.document,frameId:0}).catch(()=>null);
     return check?.valid===true;
   }
-  const check=await api.tabs.sendMessage(flow.tab,{type:'check',document:flow.document},{frameId:0});
+  const check=await api.tabs.sendMessage(flow.tab,{type:'check',document:flow.document,target:flow.target},{frameId:0});
   return check?.valid===true && check.document===flow.document;
 }
 async function cancel() {
   if (!active) return;
-  active=null;
+  active=null;status='cancelled';
   try {await send({type:'cancel'});} catch {}
 }
 async function run(action,context) {
   const passkey=action.type==='passkey';
   if (active) return passkey?{type:'denied'}:{status:'Another browser request is pending'};
-  const flow={...context,kind:action.type,token:crypto.randomUUID()}; active=flow;
+  const flow={...context,kind:action.type,fields:action.fields}; active=flow;
   status='connecting';statusScope=context?{tab:context.tab,origin:context.origin}:null;
   try {
     const dispatch=command=>send(command,false,passkey?flow:undefined);
@@ -118,6 +120,9 @@ async function run(action,context) {
     while (response && active===flow && Date.now()<deadline) {
       if (response.type==='finished') {
         status=response.reason==='done' && action.type==='save'?'saved':response.reason;
+        if(action.type==='save' && flow.review && ['done','already_saved'].includes(response.reason)){
+          await tell(flow.tab,{type:'reviewed',document:flow.document,review:flow.review});
+        }
         if(response.reason==='done' && action.type==='pair'){
           await api.storage.local.set({paired:true});
           await register().catch(()=>{});
@@ -128,6 +133,12 @@ async function run(action,context) {
           for(const tab of pendingSaves.keys())clearPendingSave(tab);
           await register().catch(()=>{});
           await refreshTabs();
+        }
+        if(response.reason==='no_match' && action.type==='fields'){
+          status=category(action.fields)?'No item has all the requested fields.':action.fields[0]==='one-time-code'?'No verification code for this site.':'no_match';
+        }
+        if(response.reason==='no_match' && flow.tab!=null){
+          await tell(flow.tab,{type:'notice',noMatch:true,document:flow.document});
         }
         if(response.reason==='unauthorized')disconnect();
         if(passkey && response.reason==='use_native' && await current(flow) && active===flow)return {type:'native'};
@@ -141,24 +152,39 @@ async function run(action,context) {
         }
         break;
       }
-      if (response.type==='fill') {
-        if (context && await current(flow) && active===flow) {
-          // Only the original document receives values; it rechecks the form too.
-          const result=await tell(flow.tab,{type:'fill',document:flow.document,username:core.decode(response.username),password:core.decode(response.password)});
-          if(active===flow)status=result?.filled===true?'Filled':'fill_discarded';
+      if (response.type==='fill' || response.type==='fields') {
+        const expected=response.type==='fill' ? action.type==='detect' :
+          action.type==='fields' && (response.saved===undefined || !!action.registration) &&
+          action.fields.length===response.values.length &&
+          response.values.every(([name],i)=>name===action.fields[i]);
+        if (expected && flow.confirmed && await current(flow) && active===flow) {
+          const payload=response.type==='fill'
+            ? {username:core.decode(response.username),password:core.decode(response.password)}
+            : {values:response.values.map(([name,bytes])=>[name,core.decode(bytes)])};
+          if(response.saved!==undefined)payload.saved=response.saved;
+          const result=await tell(flow.tab,{type:response.type,document:flow.document,target:flow.target,...payload});
+          if(active===flow)status=result?.filled===true?'Filled':({
+            partial:'Check the form. Some fields may already be filled.',
+            incompatible:'The value does not fit this field.',
+            account_mismatch:'The selected account differs from the username on the page.'
+          }[result?.result]||'fill_discarded');
         } else if(active===flow){status='fill_discarded';}
+        if(expected && active===flow && response.saved && status!=='Filled'){
+          status='Login saved, but the form could not be filled. Check the fields.';
+        }
         response=null;break;
       }
       if (response.type==='context') {
         const valid=context && await current(flow);
         if(active!==flow)break;
-        if(!valid){await cancel();break;}
+        if(!valid){await cancel();if(!passkey)status='fill_discarded';break;}
+        flow.confirmed=true;
         response=await dispatch({type:'confirm',nonce:response.nonce});
       } else {
         status=passkey?({
           matching:'matching_passkeys', releasing:'releasing_passkey',
         }[response.state]||response.state):response.state;
-        await sleep(350);
+        await sleep(response.state==='releasing'?80:350);
         if (active!==flow) break;
         response=await dispatch({type:'poll'});
       }
@@ -183,12 +209,62 @@ async function start(action,context) {
   void run(action,context);
   await tell(context.tab,{type:'notice'});
 }
-async function fill(tab,site,document,explicit) {
+// Firefox consent for payments and contact data is independent of login access.
+async function missingCategories(){
+  if(typeof api.runtime.getBrowserInfo!=='function')return [];
+  const granted=(await api.permissions.getAll()).data_collection||[];
+  return ['financialAndPaymentInfo','personallyIdentifyingInfo'].filter(category=>!granted.includes(category));
+}
+function category(fields) {
+  if(!fields?.length || ['one-time-code','username','new-password','current-password'].includes(fields[0]))return null;
+  return fields[0].startsWith('cc-')?'financialAndPaymentInfo':'personallyIdentifyingInfo';
+}
+async function fill(tab,site,document,explicit,{fields=[],target,occupied,kind,registration:username,limits}) {
   const {paired,paused,detection}=await settings(site);
   if(tab.incognito || !tab.active || active || !paired || (!explicit && (paused || !detection)))return false;
-  await start({type:'detect',origin:site,document},{tab:tab.id,window:tab.windowId,origin:site,document});
+  if(occupied){
+    status=kind==='generate'?'Clear the new password fields before generating.':
+      kind==='card'?'Clear the card fields before filling another card.':'These fields already have values.';
+    statusScope={tab:tab.id,origin:site};
+    await tell(tab.id,{type:'notice'});
+    return false;
+  }
+  const required=category(fields);
+  if(required && (await missingCategories()).includes(required)){
+    status=required==='financialAndPaymentInfo'?'allow_card':'allow_identity';
+    statusScope={tab:tab.id,origin:site};
+    await tell(tab.id,{type:'notice'});
+    return false;
+  }
+  const action=fields.length?{type:'fields',fields}:{type:'detect'};
+  if(fields.length===1 && fields[0]==='new-password'){
+    if(typeof username==='string' && username)action.registration=username;
+    if(limits)action.limits=limits;
+  }
+  await start({...action,origin:site,document},{tab:tab.id,window:tab.windowId,origin:site,document,target});
   return true;
 }
+async function requestFill(kind,shortcut=false) {
+  const [tab]=await api.tabs.query({active:true,currentWindow:true});
+  if(!tab || tab.incognito || active)return {found:false};
+  const origin=core.origin(tab.url);
+  if(!(await settings(origin)).paired)return {found:false};
+  await api.scripting.executeScript({target:{tabId:tab.id},files:['content.js']});
+  const result=await tell(tab.id,{type:'find',kind,origin});
+  if(!result?.document){
+    status=kind==='generate'?'No new password field found.':'No supported fields found on this page.';
+    if(result?.ambiguous)status='Select a field on the page, then try again.';
+    statusScope={tab:tab.id,origin};
+    if(shortcut)await tell(tab.id,{type:'notice'});
+    return {status,found:false};
+  }
+  const live=await api.tabs.get(tab.id);
+  if(core.origin(live.url)!==origin)return {found:false};
+  return {status:'connecting',found:await fill(live,origin,result.document,true,result)};
+}
+api.commands?.onCommand.addListener(command=>{
+  if(command==='fill')void requestFill('auto',true).catch(()=>{status='Request unavailable';});
+});
 function related(site,origin) {
   const [host,saved]=[site,origin].map(url=>new URL(url).hostname.replace(/^www\./,''));
   return host===saved || host.endsWith(`.${saved}`) || saved.endsWith(`.${host}`);
@@ -237,7 +313,8 @@ function register() {
 }
 function permissionsChanged(){void register().then(refreshTabs).catch(()=>{});}
 api.permissions.onAdded.addListener(permissionsChanged);
-api.permissions.onRemoved.addListener(({origins:removed})=>{
+api.permissions.onRemoved.addListener(({origins:removed,data_collection:categories})=>{
+  if(categories?.includes(category(active?.fields)))void cancel();
   if(removed?.length){
     void cancel();
     void api.permissions.getAll().then(({origins=[]})=>{
@@ -255,7 +332,11 @@ void register().then(async()=>{
 api.tabs.onRemoved.addListener(tab=>{if(active?.tab===tab)void cancel();clearPendingSave(tab);});
 api.tabs.onActivated.addListener(({tabId})=>{if(active?.tab!=null && active.tab!==tabId)void cancel();});
 api.windows.onFocusChanged.addListener(windowId=>{if(windowId>=0 && active?.window!=null && active.window!==windowId)void cancel();});
-api.tabs.onUpdated.addListener((tab,change)=>{if(active?.tab===tab && active.kind!=='save' && (change.status==='loading'||change.url))void cancel();});
+api.tabs.onUpdated.addListener((tab,change)=>{
+  if(change.status!=='loading' && !change.url)return;
+  if(active?.tab===tab && active.kind!=='save')void cancel();
+  if(statusScope?.tab===tab && !active){statusScope=null;status='idle';}
+});
 function saveValues(message) {
   const {username,password}=message||{};
   if(typeof username!=='string' || typeof password!=='string' || !username || !password)return null;
@@ -297,10 +378,14 @@ api.runtime.onMessage.addListener((message,sender,reply)=>{
         const [tab]=await api.tabs.query?.({active:true,currentWindow:true})||[];
         let site;try{if(!tab?.incognito)site=core.origin(tab?.url);}catch{}
         const {paired,detection,paused}=await settings(site);
+        const page=paired && detection && !paused && !active
+          ? await tell(tab.id,{type:'inspect',origin:site}):null;
+        const shortcut=(await api.commands?.getAll?.())?.find(c=>c.name==='fill')?.shortcut;
+        const missing=await missingCategories();
         // Another page's result ("Request denied.") would read as this page's.
         const elsewhere=!active && statusScope && (statusScope.tab!==tab?.id || statusScope.origin!==site) && !connectionFailures.has(status);
         return {status:elsewhere?'idle':status,paired,platform:(await api.runtime.getPlatformInfo?.())?.os,pending:active?.kind||null,profile:(await keys()).public.slice(0,16),
-          detection,site,paused};
+          detection,site,paused,shortcut,missing,kinds:page?.kinds,canSave:page?.canSave,detected:page?.detected};
       }
       if (message.type==='pair') {void run({type:'pair'});return {status:'Approve pairing in Desktop'};}
       if (message.type==='revoke') {void run({type:'revoke'});return {status:'Approve disconnection in Desktop'};}
@@ -314,8 +399,7 @@ api.runtime.onMessage.addListener((message,sender,reply)=>{
         const result=await tell(tab.id,{type:'save-current',origin});
         const values=saveValues(result);
         if(!values || typeof result.document!=='string' || !result.document || result.document.length>128){
-          status='No complete login form found on this page.';statusScope={tab:tab.id,origin};
-          return {status,offered:false};
+          return {status:'Enter a username and password on the page first.',offered:false};
         }
         const live=await api.tabs.get(tab.id);
         if(live.incognito || !live.active || core.origin(live.url)!==origin)return {offered:false};
@@ -323,17 +407,18 @@ api.runtime.onMessage.addListener((message,sender,reply)=>{
           if(active.kind!=='detect' || active.tab!==tab.id || active.document!==result.document)return {offered:false};
           await cancel();
         }
-        await start({type:'save',origin,document:result.document,...values},{tab:tab.id,window:tab.windowId,origin,document:result.document});
+        await start({type:'save',origin,document:result.document,...values},{tab:tab.id,window:tab.windowId,origin,document:result.document,review:result.review});
         return {status,offered:true};
       }
-      if (message.type==='fill') {
-        const [tab]=await api.tabs.query({active:true,currentWindow:true});
-        const origin=core.origin(tab?.url);
-        if(tab.incognito)return {found:false};
-        await api.scripting.executeScript({target:{tabId:tab.id},files:['content.js']});
-        const result=await tell(tab.id,{type:'find'});
-        if(!result?.document){status='No complete login form found on this page.';statusScope={tab:tab.id,origin};return {status,found:false};}
-        return {status:'connecting',found:await fill(tab,origin,result.document,true)};
+      if(message.type==='fill'){
+        if(message.kind && !['login','password','username','card','identity','code','auto'].includes(message.kind))throw new Error('unknown_kind');
+        return requestFill(message.kind);
+      }
+      if(message.type==='generate')return requestFill('generate');
+      if(message.type==='open'){
+        if(active || !(await settings()).paired)return {opened:false};
+        const result=await run({type:'open_desktop'});
+        return {opened:result.status==='done'};
       }
       if (message.type==='pause') {
         const [tab]=await api.tabs.query({active:true,currentWindow:true});
@@ -352,21 +437,32 @@ api.runtime.onMessage.addListener((message,sender,reply)=>{
       const tab=await api.tabs.get(sender.tab.id);
       if(tab.incognito)return {accepted:false};
       const site=core.origin(tab.url);
-      const pressed={'fill-field':'field','notice-save':'notice'}[message.type];
-      if(!(await tell(tab.id,{type:pressed?'pressed':'owns',document:message.document,page:pressed,frame:message.frame}))?.valid)return {accepted:false};
-      if(message.type==='fill-field')return {accepted:await fill(tab,site,message.document)};
-      if(message.type==='notice-status')return {status:statusScope?.tab===tab.id?status:'idle',active:active?.tab===tab.id};
+      const pressed={'fill-field':'field','notice-save':'notice','notice-open':'notice'}[message.type];
+      if(pressed && active)return {accepted:false};
+      const match=await tell(tab.id,{type:pressed?'pressed':'owns',document:message.document,page:pressed,frame:message.frame});
+      if(!match?.valid)return {accepted:false};
+      if(message.type==='fill-field')return {accepted:await fill(tab,site,message.document,false,match)};
+      if(message.type==='notice-open'){
+        if(message.frame!=='no-match' || !tab.active || !(await settings(site)).paired)return {accepted:false};
+        const result=await run({type:'open_desktop'});
+        return {accepted:result.status==='done'};
+      }
+      if(message.type==='notice-status'){
+        const same=statusScope?.tab===tab.id && statusScope?.origin===site;
+        return {status:same?status:'idle',active:same && active?.tab===tab.id,focused:match.focused};
+      }
       if(message.type==='notice-pending'){
         const {paired,paused,detection}=await settings(site);
         return {pending:paired && detection && !paused && !!pendingSave(tab.id,site)};
       }
       if(message.type==='notice-close'){
         if(message.frame==='save')clearPendingSave(tab.id);
-        await tell(tab.id,{type:'close-notice'});
+        await tell(tab.id,{type:'close-notice',frame:message.frame});
         return {accepted:true};
       }
       if(message.type==='notice-save'){
         const {paired,paused,detection}=await settings(site);
+        if(message.frame!=='save')return {accepted:false};
         const save=pendingSave(tab.id,site);
         if(!save || active || !paired || paused || !detection)return {accepted:false};
         clearPendingSave(tab.id);

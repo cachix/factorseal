@@ -8,6 +8,7 @@ import fieldHtml from '../../../../extensions/browser/field.html?raw';
 import fieldJs from '../../../../extensions/browser/field.js?raw';
 import inlineCss from '../../../../extensions/browser/inline.css?raw';
 import labelsJs from '../../../../extensions/browser/labels.js?raw';
+import themeCss from '../../../../extensions/browser/theme.css?raw';
 import popupCss from '../../../../extensions/browser/popup.css?raw';
 import popupHtml from '../../../../extensions/browser/popup.html?raw';
 import popupJs from '../../../../extensions/browser/popup.js?raw';
@@ -17,6 +18,7 @@ const api = '<style>html{overflow:hidden}</style><script>globalThis.browser = pa
 const extension = (html: string, files: Record<string, string>) =>
   Object.entries(files).reduce((page, [name, content]) => page.replace(name, () => content), html);
 const popup = extension(popupHtml, {
+  '<link rel="stylesheet" href="theme.css">': `<style>${themeCss.replaceAll(/@font-face[^}]*}/g, "")}</style>`,
   '<link rel="stylesheet" href="popup.css">': `<style>${popupCss}</style>`,
   'src="mark.svg"': `src="data:image/svg+xml,${encodeURIComponent(mark)}"`,
   '<script src="core.js"></script>': `<script>${coreJs}</script>`,
@@ -24,6 +26,7 @@ const popup = extension(popupHtml, {
   '<script src="popup.js"></script>': `<script>${popupJs}</script>`,
 });
 const field = extension(fieldHtml, {
+  '<link rel="stylesheet" href="theme.css">': `<style>${themeCss.replaceAll(/@font-face[^}]*}/g, "")}</style>`,
   '<link rel="stylesheet" href="inline.css">': `<style>${inlineCss}</style>`,
   'src="mark.svg"': `src="data:image/svg+xml,${encodeURIComponent(mark)}"`,
   '<script src="field.js"></script>': `${api}<script>${fieldJs}</script>`,
@@ -41,7 +44,7 @@ const field = extension(fieldHtml, {
           <span class="browser-label">Username</span>
           <span class="browser-input"><span data-username></span><iframe class="browser-field" title="Fill with FactorSeal" data-field={field}></iframe></span>
           <span class="browser-label">Password</span>
-          <span class="browser-input"><span data-password></span><iframe class="browser-field" title="Fill with FactorSeal" data-field={field}></iframe></span>
+          <span class="browser-input"><span data-password></span></span>
           <span class="browser-submit">Sign in</span>
         </div>
       </div>
@@ -49,7 +52,7 @@ const field = extension(fieldHtml, {
     <iframe class="browser-popup" title="FactorSeal extension" data-popup={popup}></iframe>
   </TerminalFrame>
   <div class="browser-prompt">
-    <LiveFrame title="FactorSeal fill request" demo="browser" minWidth={500} />
+    <LiveFrame title="FactorSeal fill request" demo="browser" minWidth={544} />
   </div>
 </div>
 

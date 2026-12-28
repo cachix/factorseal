@@ -3,6 +3,7 @@ use crate::secret_input::SecretInputState;
 #[cfg(any(target_os = "linux", target_family = "wasm"))]
 mod access;
 mod activity;
+mod approval;
 mod approval_window;
 mod breadcrumb;
 #[cfg_attr(target_family = "wasm", path = "web/browser.rs")]

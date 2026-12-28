@@ -4,6 +4,7 @@ use super::{
     Action, Candidate, OneTimePassword, Request, Response, Signed, VERSION, VaultResult,
     WorkerAction, WorkerReply, invalid, random_id,
 };
+use crate::{WireSecret, personal::fill::Field};
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
@@ -14,8 +15,10 @@ use zeroize::Zeroizing;
 /// Why the vault worker refused a browser action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkerFailure {
-    /// The login changed after the lookup that offered it.
+    /// The item changed or was removed after the lookup that offered it.
     Changed,
+    /// The matching items do not fit the limits of a browser request.
+    TooLarge,
     Rejected,
 }
 
@@ -27,7 +30,10 @@ pub struct Prompt {
     pub key: String,
     pub state: String,
     pub candidates: Vec<Candidate>,
+    pub fields: Vec<Field>,
+    pub browser: Option<&'static str>,
     pub save_username: Option<String>,
+    pub limits: Option<[u16; 2]>,
     pub one_time: bool,
     pub code: Option<String>,
     pub passkey: Option<PasskeyPrompt>,
@@ -52,11 +58,14 @@ struct Flow {
     phase: String,
     candidates: Vec<Candidate>,
     ticket: String,
+    fields: Vec<Field>,
+    generated: Option<(WireSecret, bool)>,
     selected: Option<Candidate>,
     started: Instant,
     context_deadline: Option<Instant>,
     generation: u64,
     save_username: Option<String>,
+    limits: Option<[u16; 2]>,
     one_time: bool,
     image: Zeroizing<Vec<u8>>,
     image_size: usize,
@@ -68,6 +77,7 @@ impl Flow {
     fn new(signed: Signed, action: Action, generation: u64) -> VaultResult<Self> {
         let site = match &action {
             Action::Detect { origin, .. }
+            | Action::Fields { origin, .. }
             | Action::Save { origin, .. }
             | Action::OneTime { origin }
             | Action::Passkey { origin, .. } => origin.clone(),
@@ -100,12 +110,22 @@ impl Flow {
             .into(),
             candidates: vec![],
             ticket: String::new(),
+            fields: match &action {
+                Action::Fields { fields, .. } => fields.clone(),
+                _ => Vec::new(),
+            },
+            generated: None,
             selected: None,
             started: Instant::now(),
             context_deadline: None,
             generation,
+            limits: match &action {
+                Action::Fields { limits, .. } => *limits,
+                _ => None,
+            },
             save_username: match action {
                 Action::Save { username, .. } => Some(username),
+                Action::Fields { registration, .. } => registration,
                 _ => None,
             },
             one_time,
@@ -142,6 +162,14 @@ impl Flow {
                 proof,
                 confirmation,
             }
+        } else if let Some((password, save)) = &self.generated {
+            WorkerAction::ConfirmGeneration {
+                save: save
+                    .then(|| WireSecret::new(password.expose().to_vec()).map(Arc::new))
+                    .transpose()?,
+                ticket: nonce,
+                confirmation,
+            }
         } else {
             let candidate = self.selected.take().ok_or_else(invalid)?;
             WorkerAction::Release {
@@ -153,6 +181,28 @@ impl Flow {
         self.phase = "releasing".into();
         Ok(action)
     }
+
+    fn release_generated(&mut self) -> Response {
+        let Some((password, save)) = self.generated.take() else {
+            return Response::finished("expired");
+        };
+        Response::Fields {
+            saved: (self.save_username.is_some() && self.candidates.is_empty()).then_some(save),
+            values: vec![(Field::NewPassword, password)],
+        }
+    }
+}
+/// A changed item or too many matches is not a pairing problem: the profile
+/// stays paired and can try again.
+fn failure_reason(action: &WorkerAction, failure: WorkerFailure, passkey: bool) -> &'static str {
+    match (action, failure) {
+        (WorkerAction::ConfirmGeneration { save: Some(_), .. }, _) => "generation_save_failed",
+        (WorkerAction::Save { .. } | WorkerAction::SaveOneTime { .. }, _) => "save_failed",
+        _ if passkey => "passkey_failed",
+        (_, WorkerFailure::Changed) => "changed",
+        (_, WorkerFailure::TooLarge) => "too_large",
+        (_, WorkerFailure::Rejected) => "vault_rejected",
+    }
 }
 struct Session {
     key: Option<String>,
@@ -161,6 +211,20 @@ struct Session {
     flow: Option<Flow>,
     result: Option<Response>,
 }
+impl Session {
+    fn poll(&mut self) -> Response {
+        if let Some(result) = self.result.take() {
+            return result;
+        }
+        match &self.flow {
+            Some(f) if f.phase == "awaiting_context" => Response::Context {
+                nonce: f.ticket.clone(),
+            },
+            Some(f) => Response::state(&f.phase),
+            None => Response::finished("idle"),
+        }
+    }
+}
 #[derive(Default)]
 pub struct Hub {
     sessions: HashMap<String, Session>,
@@ -168,6 +232,7 @@ pub struct Hub {
     /// Signed, self-reported display metadata; never an authorization decision.
     pub browsers: HashMap<String, super::discovery::Browser>,
     work: Vec<Work>,
+    open_desktop: bool,
     unsealed: bool,
     generation: u64,
 }
@@ -187,6 +252,10 @@ impl Hub {
     pub fn shared() -> Arc<Mutex<Self>> {
         Arc::new(Mutex::new(Self::default()))
     }
+    pub fn take_open_desktop(&mut self) -> bool {
+        std::mem::take(&mut self.open_desktop)
+    }
+
     pub fn handle(&mut self, request: Request) -> Response {
         self.expire();
         match request {
@@ -246,18 +315,7 @@ impl Hub {
                 session.result = None;
                 Ok(Response::finished("cancelled"))
             }
-            Action::Poll => {
-                if let Some(result) = session.result.take() {
-                    return Ok(result);
-                }
-                Ok(match &session.flow {
-                    Some(f) if f.phase == "awaiting_context" => Response::Context {
-                        nonce: f.ticket.clone(),
-                    },
-                    Some(f) => Response::state(&f.phase),
-                    None => Response::finished("idle"),
-                })
-            }
+            Action::Poll => Ok(session.poll()),
             Action::Image { size, data } => {
                 let f = session
                     .flow
@@ -295,6 +353,10 @@ impl Hub {
                 if self.sessions.values().any(|s| s.flow.is_some()) {
                     return Ok(Response::finished("busy"));
                 }
+                if matches!(action, Action::OpenDesktop) {
+                    self.open_desktop = true;
+                    return Ok(Response::finished("done"));
+                }
                 self.generation += 1;
                 let flow = Flow::new(message, action, self.generation)?;
                 let session = self
@@ -321,7 +383,7 @@ impl Hub {
             });
             let fill_expired = matches!(
                 session.result,
-                Some(Response::Fill { .. } | Response::Passkey { .. })
+                Some(Response::Fill { .. } | Response::Fields { .. } | Response::Passkey { .. })
             ) && session.touched.elapsed() > Duration::from_secs(8);
             if flow_expired || fill_expired {
                 session.flow = None;
@@ -354,6 +416,7 @@ impl Hub {
                 match f.signed.verify().map(|c| c.action) {
                     Ok(
                         Action::Detect { .. }
+                        | Action::Fields { .. }
                         | Action::Save { .. }
                         | Action::OneTime { .. }
                         | Action::Passkey { .. },
@@ -382,7 +445,10 @@ impl Hub {
                 key: f.signed.key.clone(),
                 state: f.phase.clone(),
                 candidates: f.candidates.clone(),
+                fields: f.fields.clone(),
+                browser: self.browsers.get(&f.signed.key).map(|b| b.name()),
                 save_username: f.save_username.clone(),
+                limits: f.limits,
                 one_time: f.one_time,
                 code: f.scanned.as_ref().and_then(OneTimePassword::label),
                 passkey: f.passkey.clone(),
@@ -424,6 +490,33 @@ impl Hub {
             s.flow = None;
             s.result = Some(Response::finished("denied"));
         }
+    }
+    /// Wait for the original document before committing. Only send the preview
+    /// to the worker if Desktop explicitly approved creating a login.
+    pub fn use_generated(&mut self, id: &str, generation: u64, password: &str, save: bool) {
+        self.expire();
+        let Some(f) = self.sessions.get_mut(id).and_then(|s| s.flow.as_mut()) else {
+            return;
+        };
+        if !self.unsealed
+            || f.phase != "awaiting_approval"
+            || f.generation != generation
+            || f.fields != [Field::NewPassword]
+            || (save && (f.save_username.is_none() || !f.candidates.is_empty()))
+            || password.is_empty()
+            || password.len() > 4096
+            || f.limits.is_some_and(|[min, max]| {
+                !(usize::from(min)..=usize::from(max)).contains(&password.encode_utf16().count())
+            })
+        {
+            return;
+        }
+        let Ok(secret) = WireSecret::new(password.as_bytes().to_vec()) else {
+            return;
+        };
+        f.generated = Some((secret, save));
+        f.phase = "awaiting_context".into();
+        f.context_deadline = Some(Instant::now() + Duration::from_secs(5));
     }
 
     pub fn use_native_passkey(&mut self, id: &str, generation: u64) -> bool {
@@ -535,7 +628,10 @@ impl Hub {
                 });
                 f.phase = "saving".into();
             }
-            Action::Detect { .. } => {
+            Action::Detect { .. } | Action::Fields { .. } => {
+                if f.fields == [Field::NewPassword] {
+                    return;
+                }
                 if let Some(candidate) = index.and_then(|i| f.candidates.get(i)).cloned() {
                     f.selected = Some(candidate);
                     f.phase = "awaiting_context".into();
@@ -593,12 +689,11 @@ impl Hub {
                 else {
                     return false;
                 };
-                if matches!(work.action, WorkerAction::FinishPasskey { .. }) {
-                    // The signed page confirmation must be fresh at dispatch.
-                    // Expiring it during a vault write can discard a committed
-                    // registration. The extension rechecks the page on delivery.
-                    flow.context_deadline = None;
-                }
+                // The signed page confirmation must be fresh at dispatch.
+                // Expiring it during a vault write can discard a committed
+                // login or registration. The extension rechecks the page on
+                // delivery.
+                flow.context_deadline = None;
                 true
             })
             .collect()
@@ -615,6 +710,8 @@ impl Hub {
             s.flow = None;
             return;
         }
+        let releasing =
+            f.phase == "releasing" && matches!(work.action, WorkerAction::Release { .. });
         match result {
             Ok(WorkerReply::PasskeyReview { ticket, accounts }) => {
                 if let Some(passkey) = f.passkey.as_mut() {
@@ -627,18 +724,23 @@ impl Hub {
                 s.flow = None;
                 s.result = Some(Response::Passkey { credential });
             }
-            Ok(WorkerReply::UseNative | WorkerReply::PasskeyExcluded) => {
+            Ok(
+                reply @ (WorkerReply::AlreadySaved
+                | WorkerReply::UseNative
+                | WorkerReply::PasskeyExcluded),
+            ) => {
                 s.flow = None;
-                s.result = Some(Response::finished(
-                    if matches!(result, Ok(WorkerReply::PasskeyExcluded)) {
-                        "passkey_excluded"
-                    } else {
-                        "use_native"
-                    },
-                ));
+                s.result = Some(Response::finished(match reply {
+                    WorkerReply::UseNative => "use_native",
+                    WorkerReply::PasskeyExcluded => "passkey_excluded",
+                    _ => "already_saved",
+                }));
             }
             Ok(WorkerReply::Candidates { ticket, candidates })
-                if !candidates.is_empty() || f.save_username.is_some() || f.one_time =>
+                if !candidates.is_empty()
+                    || f.save_username.is_some()
+                    || f.one_time
+                    || f.fields == [Field::NewPassword] =>
             {
                 f.ticket = ticket;
                 f.candidates = candidates;
@@ -648,23 +750,41 @@ impl Hub {
                 s.flow = None;
                 s.result = Some(Response::finished("no_match"));
             }
-            Ok(WorkerReply::Fill { username, password }) => {
+            Ok(WorkerReply::Fields { values }) => {
+                let valid = releasing
+                    && !f.fields.is_empty()
+                    && values.iter().map(|(field, _)| field).eq(&f.fields);
                 s.flow = None;
-                s.result = Some(Response::Fill { username, password });
+                s.result = Some(if valid {
+                    Response::Fields {
+                        values,
+                        saved: None,
+                    }
+                } else {
+                    Response::finished("changed")
+                });
             }
-            Ok(WorkerReply::AlreadySaved) => {
+            Ok(WorkerReply::Fill { username, password }) => {
+                let valid = releasing && f.fields.is_empty();
                 s.flow = None;
-                s.result = Some(Response::finished("already_saved"));
+                s.result = Some(if valid {
+                    Response::Fill { username, password }
+                } else {
+                    Response::finished("changed")
+                });
+            }
+            Ok(WorkerReply::Done)
+                if f.phase == "releasing"
+                    && matches!(work.action, WorkerAction::ConfirmGeneration { .. }) =>
+            {
+                s.result = Some(f.release_generated());
+                s.flow = None;
             }
             Ok(WorkerReply::Done) => {
-                match &work.action {
-                    WorkerAction::Pair { key } => {
-                        self.paired.insert(key.clone());
-                    }
-                    WorkerAction::Revoke { key } => {
-                        self.paired.remove(key);
-                    }
-                    _ => {}
+                if let WorkerAction::Pair { key } = &work.action {
+                    self.paired.insert(key.clone());
+                } else if let WorkerAction::Revoke { key } = &work.action {
+                    self.paired.remove(key);
                 }
                 s.flow = None;
                 s.result = Some(Response::finished("done"));
@@ -672,16 +792,11 @@ impl Hub {
             Err(failure) => {
                 let passkey = f.passkey.is_some();
                 s.flow = None;
-                // A login changed since it was offered is not a pairing
-                // problem: the profile stays paired and can try again.
-                s.result = Some(Response::finished(match (&work.action, failure) {
-                    (WorkerAction::Save { .. } | WorkerAction::SaveOneTime { .. }, _) => {
-                        "save_failed"
-                    }
-                    _ if passkey => "passkey_failed",
-                    (_, WorkerFailure::Changed) => "changed",
-                    (_, WorkerFailure::Rejected) => "vault_rejected",
-                }));
+                s.result = Some(Response::finished(failure_reason(
+                    &work.action,
+                    failure,
+                    passkey,
+                )));
             }
         }
     }
@@ -692,6 +807,140 @@ mod tests {
     use super::*;
     use crate::{WireSecret, browser::Command};
     use ed25519_dalek::{Signer, SigningKey};
+    #[test]
+    fn lookup_cannot_return_credentials_in_place_of_an_approval() {
+        let mut hub = Hub::default();
+        let id = session(&mut hub);
+        hub.paired
+            .insert(hex::encode(key().verifying_key().as_bytes()));
+        hub.snapshot(true);
+        send(
+            &mut hub,
+            &id,
+            1,
+            Action::Fields {
+                origin: "https://example.com".into(),
+                document: "verification".into(),
+                fields: vec![Field::OneTimeCode],
+                registration: None,
+                limits: None,
+            },
+        );
+        let lookup = hub.take_work().pop().unwrap();
+        hub.complete(
+            &lookup,
+            Ok(WorkerReply::Fill {
+                username: WireSecret::new(b"alex".to_vec()).unwrap(),
+                password: WireSecret::new(b"demo".to_vec()).unwrap(),
+            }),
+        );
+        assert!(matches!(send(&mut hub, &id, 2, Action::Poll),
+            Response::Finished {reason} if reason=="changed"));
+    }
+
+    #[test]
+    fn generating_requires_review_live_context_and_worker_confirmation() {
+        for outcome in [None, Some(false), Some(true)] {
+            check_generation(outcome);
+        }
+    }
+    fn check_generation(outcome: Option<bool>) {
+        let mut hub = Hub::default();
+        let id = session(&mut hub);
+        hub.paired
+            .insert(hex::encode(key().verifying_key().as_bytes()));
+        hub.snapshot(true);
+        send(
+            &mut hub,
+            &id,
+            1,
+            Action::Fields {
+                origin: "https://example.com".into(),
+                document: "registration".into(),
+                fields: vec![Field::NewPassword],
+                registration: outcome.map(|_| "alice".into()),
+                limits: Some([8, 10]),
+            },
+        );
+        let lookup = hub.take_work().pop().unwrap();
+        let ticket = "b".repeat(64);
+        hub.complete(
+            &lookup,
+            Ok(WorkerReply::Candidates {
+                ticket: ticket.clone(),
+                candidates: Vec::new(),
+            }),
+        );
+        let prompt = hub.prompt().unwrap();
+        hub.approve(&id, prompt.generation, None);
+        assert_eq!(prompt.limits, Some([8, 10]));
+        hub.use_generated(&id, prompt.generation + 1, "stale-demo", false);
+        hub.use_generated(&id, prompt.generation, "short", false);
+        hub.use_generated(
+            &id,
+            prompt.generation,
+            "longer-than-ten",
+            outcome.unwrap_or(false),
+        );
+        if outcome.is_none() {
+            hub.use_generated(&id, prompt.generation, "no-save!", true);
+        }
+        assert_eq!(hub.prompt().unwrap().state, "awaiting_approval");
+        hub.use_generated(
+            &id,
+            prompt.generation,
+            "demo-only",
+            outcome.unwrap_or(false),
+        );
+        assert!(!format!("{:?}", hub.prompt()).contains("demo-only"));
+        assert!(matches!(
+            send(&mut hub, &id, 2, Action::Poll),
+            Response::Context { .. }
+        ));
+        send(&mut hub, &id, 3, Action::Confirm { nonce: ticket });
+        let work = hub.take_work().pop().unwrap();
+        // The vault may take longer than the page had to answer.
+        let flow = hub.sessions.get(&id).unwrap().flow.as_ref().unwrap();
+        assert!(flow.context_deadline.is_none());
+        let WorkerAction::ConfirmGeneration { save, .. } = &work.action else {
+            panic!("expected generation confirmation");
+        };
+        assert_eq!(save.is_some(), outcome == Some(true));
+        if let Some(password) = save {
+            assert_eq!(password.expose(), b"demo-only");
+        }
+        assert!(matches!(
+            send(&mut hub, &id, 4, Action::Poll),
+            Response::State { .. }
+        ));
+        hub.complete(&work, Ok(WorkerReply::Done));
+        let Response::Fields { values, saved } = send(&mut hub, &id, 5, Action::Poll) else {
+            panic!("missing value")
+        };
+        assert_eq!(saved, outcome);
+        assert_eq!(values.len(), 1);
+        assert_eq!(values[0].0, Field::NewPassword);
+        assert_eq!(values[0].1.expose(), b"demo-only");
+        assert!(matches!(
+            send(&mut hub, &id, 6, Action::Poll),
+            Response::Finished { .. }
+        ));
+    }
+
+    #[test]
+    fn opening_desktop_is_limited_to_paired_profiles_and_does_not_unseal() {
+        let mut hub = Hub::default();
+        let id = session(&mut hub);
+        send(&mut hub, &id, 1, Action::OpenDesktop);
+        assert!(!hub.take_open_desktop());
+        hub.paired
+            .insert(hex::encode(key().verifying_key().as_bytes()));
+        send(&mut hub, &id, 2, Action::OpenDesktop);
+        assert!(hub.take_open_desktop());
+        assert!(!hub.take_open_desktop());
+        assert!(!hub.unsealed);
+        assert!(hub.take_work().is_empty());
+    }
     fn key() -> SigningKey {
         SigningKey::from_bytes(&[7; 32])
     }
@@ -903,6 +1152,7 @@ mod tests {
     fn a_login_changed_before_release_is_not_a_pairing_failure() {
         for (failure, reason) in [
             (WorkerFailure::Changed, "changed"),
+            (WorkerFailure::TooLarge, "too_large"),
             (WorkerFailure::Rejected, "vault_rejected"),
         ] {
             let mut h = Hub::default();

@@ -46,7 +46,9 @@ impl DesktopRuntime {
         use factorseal::browser::{WorkerAction, WorkerReply, passkey::PasskeyCredential};
         let saves_login = matches!(
             action,
-            WorkerAction::Save { .. } | WorkerAction::SaveOneTime { .. }
+            WorkerAction::Save { .. }
+                | WorkerAction::SaveOneTime { .. }
+                | WorkerAction::ConfirmGeneration { save: Some(_), .. }
         );
         let metadata = Vault::inspect(&self.config.root).map_err(|_| WorkerFailure::Rejected)?;
         let request = VaultRequest::new(VaultAction::Browser { action })
@@ -70,6 +72,9 @@ impl DesktopRuntime {
             }
             Err(error) if error.code == factorseal::VaultResponseErrorCode::Conflict => {
                 Err(WorkerFailure::Changed)
+            }
+            Err(error) if error.code == factorseal::VaultResponseErrorCode::InvalidRequest => {
+                Err(WorkerFailure::TooLarge)
             }
             _ => Err(WorkerFailure::Rejected),
         }

@@ -7,7 +7,7 @@ const [labels,field,notice]=await Promise.all(['labels.js','field.js','notice.js
 function inline(source,{search='',states=[],pending=[],saved=true}={}) {
   const sent=[],nodes=new Map();
   const element=id=>{if(!nodes.has(id))nodes.set(id,{id,hidden:true,textContent:''});return nodes.get(id);};
-  const context=vm.createContext({document:{getElementById:element},location:{hash:'#doc',search},setTimeout:fn=>queueMicrotask(fn),
+  const context=vm.createContext({document:{body:{},getElementById:element},location:{hash:'#doc',search},setTimeout:fn=>queueMicrotask(fn),
     browser:{runtime:{sendMessage:async message=>{
       sent.push(message);
       if(message.type==='notice-status')return states.shift();
@@ -51,4 +51,13 @@ test('a filled login closes the status notice right away',async()=>{
   const p=inline(notice,{states:[{status:'Filled',active:false}]});
   await settle();
   assert.deepEqual(p.sent.map(message=>message.type),['notice-status','notice-close']);
+});
+test('a missing match offers a route to Desktop, not a save',async()=>{
+  const p=inline(notice,{search:'?no-match',states:[{status:'no_match'}]});
+  await settle();
+  assert.equal(p.element('status').textContent,'No matching login found.');
+  assert.equal(p.element('save').textContent,'Open Desktop');
+  await p.element('save').onclick();
+  assert.ok(p.sent.some(m=>m.type==='notice-open' && m.frame==='no-match'));
+  assert.ok(!p.sent.some(m=>m.type==='notice-save'));
 });

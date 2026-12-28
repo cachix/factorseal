@@ -27,7 +27,7 @@ export function mountBrowser(root: HTMLElement) {
   if (!frame || !popup || !toggle || !username || !password) {
     return () => {};
   }
-  const state = { paired: true, detection: true, site: true, paused: false, pending: false, status: '', profile: PROFILE };
+  const state = { paired: true, detection: true, site: SITE, demo: true, kinds: ['login'], paused: false, pending: false, status: '', profile: PROFILE };
   let request = '';
   let mounted = true;
 

@@ -25,16 +25,22 @@ exclude = ["fuzz"]
 fuzzing = ["vault-store", "key-protection", "vault-client", "transfer", "personal-sync", "dep:secret-service-protocol", "hardwareseal/fuzzing"]
 default = ["vault", "cli", "hardware", "secretspec-provider", "personal-sync-network", "browser"]
 browser = [
+    "serde/rc",
     "vault",
     "dep:aws-lc-rs",
     "dep:coset",
+    "dep:data-encoding",
+    "dep:directories",
     "dep:ed25519-dalek",
     "dep:passkey-client",
     "dep:passkey-crypto",
     "dep:passkey-types",
+    "dep:percent-encoding",
     "dep:pollster",
     "dep:public-suffix",
     "dep:sec1",
+    "dep:sha1",
+    "dep:tempfile",
 ]
 vault-client = ["dep:interprocess", "dep:nix", "dep:nt-token"]
 vault-store = [

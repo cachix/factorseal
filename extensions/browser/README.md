@@ -1,7 +1,8 @@
 # FactorSeal browser extension
 
-Fills and saves website logins. You approve each one in Desktop. The extension
-never sees your vault.
+Fill logins, verification codes, cards and contact details. You choose the
+item in FactorSeal Desktop. The extension receives only the approved values,
+not a list of your vault items.
 
 Works in Firefox 140+ and Chrome, Chromium and Edge 137+, with Desktop on the
 same computer. Chrome 137+ users can install
@@ -11,22 +12,39 @@ same computer. Chrome 137+ users can install
 
 1. Start Desktop once. It registers itself with your browsers.
 2. Install the extension.
-3. Open it, choose **Pair with Desktop** and approve in Desktop.
+3. Open the extension and choose **Pair with Desktop**. Check that the
+   profile keys match before approving in Desktop.
 
 ## Use
 
-- **Fill this page** fills a login for the current site.
-- **Save login from this page** saves what you typed.
-- **Enable detection on this site** adds field buttons and offers to save
-  after you log in.
+Select a field and press **Alt+L**, or open the extension and choose what
+to fill. Check the site in Desktop and choose **Fill once**. FactorSeal
+doesn't submit the form.
 
-Logins only fill on the exact address they were saved for. The extension never
-submits a form.
+- **Sign in.** If the site asks for a username, password or verification
+  code in separate steps, request each one when it appears.
+- **Create an account.** Enter your email or username first. On supported
+  sign-up forms, open the generator from the new password field. Choose
+  **Save and fill** to create a login or **Fill only** to leave it unsaved.
+- **Check out.** Use **Fill identity** for contact details and **Fill card**
+  for payment. FactorSeal skips contact fields you've filled. Clear the
+  card fields before switching cards.
+
+Choose **Enable on this site** to add field buttons and get save offers
+after signing in. Turn off **Field buttons and save offers** to go back to
+manual fills.
+
+To save a login yourself, choose **Save login** or, under
+**Browser profile**, **Save login from this page**. Desktop asks before
+replacing a password.
 
 ## Limits
 
-- HTTPS pages only, not frames or private windows.
-- The page can read a login once it is filled.
+- Only visible inputs in supported HTTPS forms, not embedded frames or
+  private windows. If a field button doesn't fit, use the extension menu.
+- Logins and codes require a saved HTTPS address with the same host and port.
+  Check the destination before sharing a card or contact details.
+- The page can read filled values even before you submit.
 - The pairing key lives in the browser profile, not in the security chip.
 
 ## Development

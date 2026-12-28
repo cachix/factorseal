@@ -766,7 +766,7 @@ a.platform-support__badge:is(:hover, :focus-visible) {
   width: 24px;
 }
 
-[data-paused] .browser-field {
+:is([data-paused], [data-filled]) .browser-field {
   visibility: hidden;
 }
 
@@ -821,7 +821,7 @@ a.platform-support__badge:is(:hover, :focus-visible) {
 }
 
 .browser-prompt {
-  aspect-ratio: 500 / 640;
+  aspect-ratio: 544 / 360;
   background: var(--fs-canvas);
   border-radius: var(--csk-radius);
   box-shadow: 0 1.5rem 4rem -2rem color-mix(in srgb, var(--fs-ink) 35%, transparent);

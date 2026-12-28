@@ -3351,6 +3351,157 @@ mod browser_integration {
     use super::*;
     use crate::browser::{Action, Command, OneTimePassword, Signed, WorkerAction, WorkerReply};
     use ed25519_dalek::{Signer, SigningKey};
+
+    fn scoped(sequence: u32, fields: &[crate::personal::fill::Field]) -> Signed {
+        signed(
+            sequence,
+            Action::Fields {
+                origin: "https://example.com".into(),
+                document: "doc".into(),
+                fields: fields.to_vec(),
+                registration: None,
+                limits: None,
+            },
+        )
+    }
+
+    #[test]
+    fn split_steps_issue_single_use_field_specific_tickets() {
+        use crate::personal::fill::Field::*;
+        let (_dir, service, manager) = paired_for_one_time();
+        for (index, field, expected) in [
+            (10, Username, "alice"),
+            (20, CurrentPassword, "correct horse"),
+        ] {
+            let (ticket, mut candidates) = review(&service, &manager, &scoped(index, &[field]));
+            let action = WorkerAction::Release {
+                ticket: ticket.clone(),
+                candidate: candidates.remove(0),
+                confirmation: signed(index + 1, Action::Confirm { nonce: ticket }),
+            };
+            let WorkerReply::Fields { values } =
+                request(&service, &manager, action.clone()).unwrap()
+            else {
+                panic!("expected a scoped fill")
+            };
+            assert_eq!(values.len(), 1);
+            assert_eq!(values[0].0, field);
+            assert_eq!(values[0].1.expose(), expected.as_bytes());
+            assert!(request(&service, &manager, action).is_err());
+        }
+        assert_eq!(
+            review(&service, &manager, &scoped(30, &[OneTimeCode])).1,
+            []
+        );
+        for fields in [
+            vec![Username, CurrentPassword],
+            vec![Username, Username],
+            vec![Email, CcNumber],
+            vec![],
+        ] {
+            assert!(scoped(50, &fields).verify().is_err());
+        }
+    }
+
+    #[test]
+    fn a_generation_ticket_cannot_release_an_existing_secret() {
+        use crate::personal::fill::Field::*;
+        let (_dir, service, manager) = paired_for_one_time();
+        let (ticket, mut candidates) = review(&service, &manager, &scoped(10, &[Username]));
+        let wrong = WorkerAction::ConfirmGeneration {
+            save: None,
+            ticket: ticket.clone(),
+            confirmation: signed(11, Action::Confirm { nonce: ticket }),
+        };
+        assert!(request(&service, &manager, wrong).is_err());
+        let (ticket, items) = review(&service, &manager, &scoped(12, &[NewPassword]));
+        assert_eq!(items, []);
+        let action = WorkerAction::Release {
+            ticket: ticket.clone(),
+            candidate: candidates.remove(0),
+            confirmation: signed(13, Action::Confirm { nonce: ticket }),
+        };
+        assert!(request(&service, &manager, action).is_err());
+        let (ticket, _) = review(&service, &manager, &scoped(14, &[NewPassword]));
+        let confirm = WorkerAction::ConfirmGeneration {
+            save: None,
+            ticket: ticket.clone(),
+            confirmation: signed(15, Action::Confirm { nonce: ticket }),
+        };
+        assert!(matches!(
+            request(&service, &manager, confirm.clone()),
+            Ok(WorkerReply::Done)
+        ));
+        assert!(request(&service, &manager, confirm).is_err());
+    }
+
+    fn registration(sequence: u32, username: &str, field: crate::personal::fill::Field) -> Signed {
+        signed(
+            sequence,
+            Action::Fields {
+                origin: "https://example.com".into(),
+                document: "doc".into(),
+                fields: vec![field],
+                registration: Some(username.into()),
+                limits: None,
+            },
+        )
+    }
+
+    #[test]
+    fn generation_can_only_create_the_reviewed_account_once() {
+        use crate::personal::fill::Field::{NewPassword, Username};
+        for bad in ["", "  ", "a\nb", &"a".repeat(513)] {
+            assert!(registration(1, bad, NewPassword).verify().is_err());
+        }
+        assert!(registration(1, "alice", Username).verify().is_err());
+        let (_dir, service, manager) = paired_for_one_time();
+        let lookup = |request| review(&service, &manager, &request);
+        let commit = |seq, ticket: String, save: bool| {
+            request(
+                &service,
+                &manager,
+                WorkerAction::ConfirmGeneration {
+                    ticket: ticket.clone(),
+                    confirmation: signed(seq, Action::Confirm { nonce: ticket }),
+                    save: save
+                        .then(|| std::sync::Arc::new(WireSecret::new(b"demo".to_vec()).unwrap())),
+                },
+            )
+        };
+        let (unnamed, _) = lookup(scoped(10, &[NewPassword]));
+        assert!(commit(11, unnamed, true).is_err());
+        let (existing, items) = lookup(registration(12, "alice", NewPassword));
+        assert_eq!(items.len(), 1);
+        assert!(commit(13, existing, true).is_err());
+        let (fill_only, _) = lookup(registration(14, "bob", NewPassword));
+        assert!(matches!(
+            commit(15, fill_only, false),
+            Ok(WorkerReply::Done)
+        ));
+        let (first, items) = lookup(registration(16, "bob", NewPassword));
+        assert_eq!(items, []);
+        let (late, _) = lookup(registration(17, "bob", NewPassword));
+        assert!(matches!(
+            commit(18, first.clone(), true),
+            Ok(WorkerReply::Done)
+        ));
+        assert!(commit(19, first, true).is_err());
+        assert!(commit(20, late, true).is_err());
+        for (seq, username, password) in [(21, "bob", "demo"), (22, "alice", "correct horse")] {
+            assert!(matches!(
+                request(
+                    &service,
+                    &manager,
+                    WorkerAction::Lookup {
+                        request: submitted(seq, username, password)
+                    }
+                ),
+                Ok(WorkerReply::AlreadySaved)
+            ));
+        }
+    }
+
     fn submitted(sequence: u32, username: &str, password: &str) -> Signed {
         signed(
             sequence,
@@ -3394,7 +3545,7 @@ mod browser_integration {
         .unwrap() else {
             panic!("review");
         };
-        assert!(candidates.is_empty());
+        assert_eq!(candidates, []);
         let save = WorkerAction::Save {
             ticket,
             candidate: None,
@@ -3491,6 +3642,54 @@ mod browser_integration {
         )
         .unwrap();
         assert!(request(&service, &manager, revoked).is_err());
+    }
+    #[test]
+    fn browser_reports_an_item_removed_during_review_as_changed() {
+        let (_dir, service, manager) = setup();
+        let detect = signed(
+            1,
+            Action::Detect {
+                origin: "https://example.com".into(),
+                document: "doc".into(),
+            },
+        );
+        let key = detect.key.clone();
+        request(&service, &manager, WorkerAction::Pair { key }).unwrap();
+        let WorkerReply::Candidates { ticket, candidates } =
+            request(&service, &manager, WorkerAction::Lookup { request: detect }).unwrap()
+        else {
+            panic!("candidate");
+        };
+        service
+            .state
+            .lock_live(Instant::now())
+            .unwrap()
+            .store()
+            .delete(
+                DocumentKind::LocalKeyring,
+                crate::personal::PERSONAL_SECRET_NAMESPACE,
+                &SecretAddress::new(&candidates[0].id, None).unwrap(),
+                &Provenance::caller(&manager, None),
+                100,
+            )
+            .unwrap();
+        let confirmation = signed(
+            2,
+            Action::Confirm {
+                nonce: ticket.clone(),
+            },
+        );
+        let error = request(
+            &service,
+            &manager,
+            WorkerAction::Release {
+                ticket,
+                candidate: candidates[0].clone(),
+                confirmation,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.code, VaultResponseErrorCode::Conflict);
     }
     fn signed(sequence: u32, action: Action) -> Signed {
         let key = SigningKey::from_bytes(&[11; 32]);

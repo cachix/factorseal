@@ -6,7 +6,7 @@ import {webcrypto} from 'node:crypto';
 const core=await readFile(new URL('./core.js',import.meta.url),'utf8');
 const background=await readFile(new URL('./background.js',import.meta.url),'utf8');
 const event=()=>({listeners:[],addListener(fn){this.listeners.push(fn);}});
-async function harness({navigate=false,chrome=false,pairReason="done",nativeError,paired=false,forgotten=0,focused=true,owned=true,untouched=true,origins=['https://*/*'],dataCollection=['technicalAndInteraction'],filled=true,passkeyOutcome='passkey'}={}) {
+async function harness({fields=[],returned,registration,saved,firefox=false,navigate=false,chrome=false,pairReason="done",nativeError,paired=false,forgotten=0,focused=true,owned=true,untouched=true,origins=['https://*/*'],dataCollection=['technicalAndInteraction'],filled=true,passkeyOutcome='passkey'}={}) {
   let stored=paired?{paired:true}:{},polls=0,signatures=0,connects=0,saving=false,deadPort=false,passkey=false;
   const fills=[],commands=[],registrations=[],injections=[],notices=[];
   const tab={id:1,windowId:1,active:true,url:'https://example.com/login'};
@@ -29,7 +29,7 @@ async function harness({navigate=false,chrome=false,pairReason="done",nativeErro
           if(forgotten>0){forgotten--;response={type:'finished',reason:'unauthorized'};}
           else if(command.action.type==='pair')response={type:'finished',reason:pairReason};
           else if(command.action.type==='revoke')response={type:'finished',reason:'done'};
-          else if(command.action.type==='detect'){response={type:'state',state:'awaiting_unseal'};}
+          else if(['detect','fields'].includes(command.action.type)){response={type:'state',state:'awaiting_unseal'};}
           else if(command.action.type==='passkey'){passkey=true;response={type:'state',state:'awaiting_approval'};}
           else if(command.action.type==='save'){
             saving=true;response={type:'state',state:'awaiting_approval'};
@@ -50,6 +50,7 @@ async function harness({navigate=false,chrome=false,pairReason="done",nativeErro
             else if(polls===1)response={type:'state',state:'matching'};
             else if(polls===2)response={type:'state',state:'awaiting_approval'};
             else if(polls===3){if(navigate)tab.url='https://evil.test/';response={type:'context',nonce:'c'.repeat(64)};}
+            else if(fields.length)response={type:'fields',...(saved===undefined?{}:{saved}),values:(returned??fields).map(name=>[name,Buffer.from('demo').toString('base64')])};
             else response={type:'fill',username:Buffer.from('alice').toString('base64'),password:Buffer.from('secret').toString('base64')};
           } else if(command.action.type==='confirm')response={type:'state',state:'releasing'};
           else response={type:'finished',reason:'cancelled'};
@@ -59,10 +60,11 @@ async function harness({navigate=false,chrome=false,pairReason="done",nativeErro
     }};
     return port;
   }};
-  const api={runtime,storage:{local:{get:async keys=>Object.fromEntries([keys].flat().map(key=>[key,stored[key]])),set:async values=>Object.assign(stored,values),setAccessLevel:async()=>{}}},
+  if(firefox)runtime.getBrowserInfo=async()=>({name:'Firefox'});
+  const api={runtime,commands:{onCommand:event()},storage:{local:{get:async keys=>Object.fromEntries([keys].flat().map(key=>[key,stored[key]])),set:async values=>Object.assign(stored,values),setAccessLevel:async()=>{}}},
     permissions:{getAll:async()=>({origins,data_collection:dataCollection}),onAdded:event(),onRemoved:event()},
     scripting:{getRegisteredContentScripts:async()=>registrations,registerContentScripts:async scripts=>registrations.push(...scripts),executeScript:async options=>injections.push(options),updateContentScripts:async scripts=>scripts.forEach(script=>Object.assign(registrations.find(current=>current.id===script.id),script)),unregisterContentScripts:async()=>{registrations.length=0;}},
-    tabs:{query:async()=>[tab],get:async id=>id===tab.id?tab:{...tab,id},sendMessage:async(_tab,m,options)=>{if(m.type==='passkey-check')return {valid:owned && options.frameId===0 && options.documentId==='passkey-document'};if(m.type==='pressed')return {valid:owned && untouched};if(['check','owns'].includes(m.type))return {valid:owned,document:m.document};if(m.type==='find')return {document:tab.form===false?null:'doc'};if(m.type==='save-current')return {document:'doc',username:'alice',password:'secret'};if(['notice','close-notice','site-changed'].includes(m.type)){notices.push(m);return {};}fills.push(m);return {filled};},onRemoved:event(),onActivated:event(),onUpdated:event()},
+    tabs:{query:async()=>[tab],get:async id=>id===tab.id?tab:{...tab,id},sendMessage:async(_tab,m,options)=>{if(m.type==='passkey-check')return {valid:owned && options.frameId===0 && options.documentId==='passkey-document'};if(m.type==='inspect')return null;if(m.type==='pressed')return {valid:owned && untouched,fields,registration,target:'selection'};if(['check','owns'].includes(m.type))return {valid:owned,document:m.document};if(m.type==='find')return {document:tab.form===false?null:'doc',fields,registration,target:'selection'};if(m.type==='save-current')return {document:'doc',username:'alice',password:'secret',review:'request-id'};if(['notice','close-notice','site-changed','reviewed'].includes(m.type)){notices.push(m);return {};}fills.push(m);return {filled};},onRemoved:event(),onActivated:event(),onUpdated:event()},
     windows:{get:async()=>({focused}),onFocusChanged:event()}};
   let now=Date.now();
   const saveTimers=new Map();
@@ -80,7 +82,7 @@ async function harness({navigate=false,chrome=false,pairReason="done",nativeErro
   const sender={id:runtime.id,frameId:0,tab,url:tab.url};
   const field={id:runtime.id,frameId:3,tab,url:'extension://factorseal/field.html?f1#doc'};
   const notice={id:runtime.id,frameId:4,tab,url:'extension://factorseal/notice.html?save#doc'};
-  return {message,sender,field,notice,notices,tab,
+  return {message,sender,field,notice,notices,tab,shortcut:()=>api.commands.onCommand.listeners[0]('fill'),
     pendingCount:()=>vm.runInNewContext('pendingSaves.size',context),
     get saveTimerCount(){return saveTimers.size;},
     advance(ms){now+=ms;for(const [timer,{fn,until}] of saveTimers)if(until<=clock.now()){saveTimers.delete(timer);fn();}},
@@ -425,12 +427,12 @@ test('a request status shows only on the tab and site it was about',async()=>{
   h.tab.url='https://example.com/login';
   assert.equal((await h.message({type:'status'},popup)).status,'saved');
 });
-test('Fill this page reports a page without a login form, on that page only',async()=>{
+test('Fill this page reports a page without supported fields, on that page only',async()=>{
   const h=await harness({paired:true});
   const popup={url:'extension://factorseal/popup.html'};
   h.tab.form=false;
   assert.equal((await h.message({type:'fill'},popup)).found,false);
-  assert.equal((await h.message({type:'status'},popup)).status,'No complete login form found on this page.');
+  assert.equal((await h.message({type:'status'},popup)).status,'No supported fields found on this page.');
   h.tab.id=2;
   assert.equal((await h.message({type:'status'},popup)).status,'idle');
 });
@@ -460,6 +462,13 @@ test('a rejected fill is reported as discarded',async()=>{
   await until(()=>h.fills.length===1);
   const result=await h.message({type:'status'},popupSender);
   assert.equal(result.status,'fill_discarded');
+});
+for(const pairReason of ['too_large','changed'])test('a refused item keeps the profile paired: '+pairReason,async()=>{
+  const h=await harness({paired:true,pairReason});
+  await h.message({type:'pair'},popupSender);
+  await until(()=>h.commands.length>0);
+  await new Promise(r=>setTimeout(r,20));
+  assert.equal(h.stored.paired,true);
 });
 test('Firefox sends browser metadata only with optional data consent',async()=>{
   const h=await harness({dataCollection:[]});
@@ -519,4 +528,75 @@ for(const action of ['dismiss','save','close tab'])test(`pending cleanup is canc
   else await h.message({type:action==='save'?'notice-save':'notice-close',document:'doc',frame:'save'},h.notice);
   assert.equal(h.pendingCount(),0);
   assert.equal(h.saveTimerCount,0);
+});
+for(const fields of [['one-time-code'],['current-password'],['username'],['new-password'],['cc-number','cc-exp'],['name','email']]){
+  test('the shortcut delivers only the reviewed fields: '+fields.join(', '),async()=>{
+    const h=await harness({paired:true,chrome:true,fields});
+    h.shortcut();
+    await until(()=>h.fills.length===1);
+    const request=h.commands.find(c=>c.action.type==='fields').action;
+    assert.deepEqual(request.fields,fields);
+    assert.equal(request.origin,'https://example.com');
+    assert.ok(h.commands.some(c=>c.action.type==='confirm'));
+    const [message]=h.fills;
+    assert.equal(message.target,'selection');
+    assert.equal(message.type,'fields');
+    assert.equal(JSON.stringify(message.values),JSON.stringify(fields.map(name=>[name,'demo'])));
+    assert.equal(message.password,undefined);
+    assert.deepEqual(Object.keys(h.stored).sort(),['paired','pairing']);
+  });
+}
+test('a field response for another purpose never reaches the document',async()=>{
+  const h=await harness({paired:true,fields:['username'],returned:['current-password']});
+  h.shortcut();
+  await until(()=>h.commands.some(c=>c.action.type==='confirm'));
+  await until(()=>h.commands.filter(c=>c.action.type==='poll').length>=4);
+  assert.deepEqual(h.fills,[]);
+});
+test('card and identity permission are separately optional on Firefox',async()=>{
+  for(const fields of [['cc-number'],['email']]){
+    const h=await harness({paired:true,firefox:true,fields});
+    const r=await h.message({type:'fill-field',document:'doc',frame:'f1'},h.field);
+    assert.equal(r.accepted,false);
+    assert.ok(!h.commands.some(c=>c.action.type==='fields'));
+    assert.deepEqual(h.fills,[]);
+  }
+});
+test('the shortcut explains when there is no usable form instead of failing silently',async()=>{
+  const h=await harness({paired:true});
+  h.tab.form=false;
+  h.shortcut();
+  await until(()=>h.notices.some(n=>n.type==='notice'));
+  assert.ok(!h.commands.some(c=>['detect','fields'].includes(c.action.type)));
+  assert.match((await h.message({type:'status'},popupSender)).status,/No supported fields/);
+});
+for(const saved of [true,false])test('registration is decided in Desktop without sending back the generated value: '+saved,async()=>{
+  const h=await harness({paired:true,chrome:true,fields:['new-password'],registration:'alex',saved});
+  h.shortcut();
+  await until(()=>h.fills.length===1);
+  assert.equal(h.commands.find(c=>c.action.type==='fields').action.registration,'alex');
+  assert.equal(h.fills[0].saved,saved);
+  assert.ok(!h.commands.some(c=>c.action.type==='save'));
+  assert.equal(h.pendingCount(),0);
+});
+test('a saved response without a reviewed username never reaches the form',async()=>{
+  const h=await harness({paired:true,fields:['new-password'],saved:true});
+  h.shortcut();
+  await until(()=>h.commands.filter(c=>c.action.type==='poll').length>=4);
+  assert.deepEqual(h.fills,[]);
+  assert.equal((await h.message({type:'status'},popupSender)).status,'fill_discarded');
+});
+test('if the page changes after a save, distinguish a saved login from a failed fill',async()=>{
+  const h=await harness({paired:true,fields:['new-password'],registration:'alex',saved:true,filled:false});
+  h.shortcut();
+  await until(()=>h.fills.length===1);
+  assert.match((await h.message({type:'status'},popupSender)).status,/Login saved, but the form/);
+});
+test('save completion goes to the reviewing form, not the native payload',async()=>{
+  const h=await harness({paired:true});
+  await h.message({type:'save-page'},popupSender);
+  await until(()=>h.notices.some(n=>n.type==='reviewed'));
+  const result=h.notices.find(n=>n.type==='reviewed');
+  assert.deepEqual({...result},{type:'reviewed',document:'doc',review:'request-id'});
+  assert.ok(!JSON.stringify(h.commands).includes('request-id'));
 });

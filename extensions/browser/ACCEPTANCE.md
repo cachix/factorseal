@@ -109,7 +109,7 @@ hardware and peer discovery.
     and results before making a release-support claim.
 12. Submit the login and registration fixtures with new test credentials. Verify
     the page asks "Save this login in FactorSeal?" without opening Desktop, that
-    **Not now** saves nothing, and that **Save** opens Desktop naming the original
+    **Not now** saves nothing, and that **Review in Desktop** opens Desktop naming the original
     origin and username with the password masked, saving only after approval.
     Confirm the new Personal Login appears without reopening Desktop and can
     subsequently be filled. Submitting a login FactorSeal just filled must not ask
@@ -133,7 +133,17 @@ hardware and peer discovery.
     refusing, pausing, or revoking site access stops automatic capture.
 16. Check that page scripts cannot reach the field buttons or notices, and that a
     page embedding field.html or notice.html itself cannot start a request.
-17. On a Chromium test origin with detection enabled, create and use ML-DSA-44
+17. Fill a verification code, a card and an identity from their own forms.
+    Desktop must list exactly the requested fields and return only those. A
+    field that already has a value must be left out of an identity request. Fill
+    a two-line address into a single-line input: the lines must be separated by a
+    comma. On Firefox, card and identity fills must first ask for their own
+    permission.
+18. Generate a password on the registration fixture. **Save and fill** must
+    create the login and fill both password fields, **Fill only** must save
+    nothing, and an existing account must never be updated. Submitting the form
+    afterwards must not ask to save the same login again.
+19. On a Chromium test origin with detection enabled, create and use ML-DSA-44
     and ML-DSA-65 passkeys against a WebAuthn verifier. Check Desktop names the
     expected origin, passkey domain and account and asks for fresh verification
     on each request. Register from `login.example.test` with `example.test` as
@@ -142,15 +152,15 @@ hardware and peer discovery.
     Reseal, reopen, and sign in again. Test discoverable sign-in, allow lists, and
     exclusions. Try a P-384-only site with explicit P-384 consent, then try
     ES256-only and **Use another provider** to exercise native fallback.
-18. During a passkey request, deny, abort, navigate, switch tabs, pause the site,
+20. During a passkey request, deny, abort, navigate, switch tabs, pause the site,
     revoke pairing, and reseal in separate runs. Confirm each stops the request
     without opening another provider. Repeat with conditional mediation and a
     mismatched RP ID to confirm Chromium retains its native behavior.
-19. Export an encrypted native backup from Desktop. Restore it to a disposable
+21. Export an encrypted native backup from Desktop. Restore it to a disposable
     vault, pair the profile there, and sign in to the test website with the
     previously registered credential. Restore again with **Replace existing
     items** selected and confirm the same passkey still works.
-20. On two physical devices with separate vaults and paired Chromium profiles,
+22. On two physical devices with separate vaults and paired Chromium profiles,
     enable site detection and pair the two devices. Register two passkeys on
     the same Website Login on A. Keep the login open on both devices and
     verify that each registration appears automatically with the correct

@@ -3,7 +3,7 @@
   "minimum_chrome_version": "137",
   "name": "FactorSeal",
   "version": "0.1.0",
-  "description": "Save and fill logins with FactorSeal Desktop. Requires a compatible Desktop installation.",
+  "description": "Fill logins, codes, cards and identities with approval from FactorSeal Desktop.",
   "incognito": "not_allowed",
   "permissions": [
     "nativeMessaging",
@@ -28,6 +28,12 @@
       ]
     }
   ],
+  "commands": {
+    "fill": {
+      "suggested_key": { "default": "Alt+L" },
+      "description": "Request a fill from FactorSeal Desktop"
+    }
+  },
   "action": {
     "default_popup": "popup.html",
     "default_icon": {

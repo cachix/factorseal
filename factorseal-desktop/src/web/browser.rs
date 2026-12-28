@@ -9,7 +9,7 @@ mod prompt;
 const PROFILE_KEY: &str = "3f9a1c07b2e4d685a1c9e07f3b2d4c68e5f1a0b9c7d3e2f4a6b8c0d1e3f5a7b9";
 const RELEASE_MS: u128 = 900;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct Candidate {
     title: String,
     username: String,
@@ -33,6 +33,8 @@ struct Prompt {
     key: String,
     state: String,
     candidates: Vec<Candidate>,
+    fields: Vec<factorseal::personal::fill::Field>,
+    browser: Option<&'static str>,
     save_username: Option<String>,
     one_time: bool,
     code: Option<String>,
@@ -90,6 +92,8 @@ impl Hub {
             key: PROFILE_KEY.into(),
             state: "awaiting_approval".into(),
             candidates,
+            fields: Vec::new(),
+            browser: None,
             save_username: None,
             one_time: false,
             code: None,
