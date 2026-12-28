@@ -1147,9 +1147,7 @@ impl Mobile {
         }
         let query = self.value("import-query", cx).trim().to_lowercase();
         let (added, replaced) = review.counts();
-        body = body.child(div().text_sm().text_color(self.colors.muted).say(format!(
-            "{added} to add, {replaced} to replace across all results"
-        )));
+        body = body.child(self.caption(selection_label(added, replaced, !query.is_empty())));
         let mut found = false;
         for (group, title) in [
             (Group::New, "New"),
@@ -1350,13 +1348,40 @@ impl Mobile {
     }
 }
 
+// Rows hidden by the search still count.
+fn selection_label(added: usize, replaced: usize, searching: bool) -> String {
+    let label = match (added, replaced) {
+        (0, 0) => return "Nothing selected".into(),
+        (added, 0) => format!("{added} to add"),
+        (0, replaced) => format!("{replaced} to replace"),
+        (added, replaced) => format!("{added} to add, {replaced} to replace"),
+    };
+    if searching {
+        format!("{label} across all results")
+    } else {
+        label
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         Details, FORMAT_OPTIONS, Format, Group, ImportChange, ImportChoice, ImportComparison,
         ImportItem, ImportValue, Instant, Kind, REVEAL_TIME, Review, SelectedKey, Transfer,
-        TransferKey, Zeroizing, controls, direction_format, format_icon,
+        TransferKey, Zeroizing, controls, direction_format, format_icon, selection_label,
     };
+
+    #[test]
+    fn the_import_summary_names_only_what_will_happen() {
+        for (added, replaced, searching, label) in [
+            (0, 0, true, "Nothing selected"),
+            (7, 0, false, "7 to add"),
+            (0, 1, false, "1 to replace"),
+            (7, 1, true, "7 to add, 1 to replace across all results"),
+        ] {
+            assert_eq!(selection_label(added, replaced, searching), label);
+        }
+    }
 
     #[test]
     fn switching_direction_keeps_the_provider_and_never_exports_pux() {

@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 typedef struct {
-    bool (*_Nonnull copyText)(const uint8_t *_Nonnull text, size_t length);
+    bool (*_Nonnull copyText)(const uint8_t *_Nonnull text, size_t length, uint64_t seconds);
     void (*_Nonnull clearClipboard)(void);
     bool (*_Nonnull openWebsite)(const uint8_t *_Nonnull text, size_t length);
     void (*_Nonnull scan)(void);

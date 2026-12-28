@@ -4,6 +4,7 @@ use super::*;
 pub(in crate::ui) enum Timer {
     Idle,
     Session,
+    Clipboard,
 }
 
 impl Timer {
@@ -11,13 +12,23 @@ impl Timer {
         match self {
             Self::Idle => "After inactivity",
             Self::Session => "Maximum session",
+            Self::Clipboard => "Clear copied values",
         }
     }
 
-    fn seconds(self, lease: Lease) -> u64 {
+    fn hint(self) -> &'static str {
         match self {
-            Self::Idle => lease.idle_seconds,
-            Self::Session => lease.maximum_seconds,
+            Self::Idle => "Seal the vault when you haven’t used it for this long.",
+            Self::Session => "Seal the vault after this much time, even while you’re using it.",
+            Self::Clipboard => "Remove a copied value from the clipboard after this long.",
+        }
+    }
+
+    fn seconds(self, timers: Timers) -> u64 {
+        match self {
+            Self::Idle => timers.lease.idle_seconds,
+            Self::Session => timers.lease.maximum_seconds,
+            Self::Clipboard => timers.clipboard_seconds,
         }
     }
 
@@ -25,20 +36,23 @@ impl Timer {
         match self {
             Self::Idle => [60, 300, 900, 1800, 3600],
             Self::Session => [900, 3600, 14400, 28800, 86400],
+            Self::Clipboard => [10, 20, 30, 60, 120],
         }
     }
 
-    fn valid(self, lease: Lease, value: u64) -> bool {
+    fn valid(self, timers: Timers, value: u64) -> bool {
         match self {
-            Self::Idle => value <= lease.maximum_seconds,
-            Self::Session => value >= lease.idle_seconds,
+            Self::Idle => value <= timers.lease.maximum_seconds,
+            Self::Session => value >= timers.lease.idle_seconds,
+            Self::Clipboard => true,
         }
     }
 
-    fn set(self, lease: &mut Lease, value: u64) {
+    fn set(self, timers: &mut Timers, value: u64) {
         match self {
-            Self::Idle => lease.idle_seconds = value,
-            Self::Session => lease.maximum_seconds = value,
+            Self::Idle => timers.lease.idle_seconds = value,
+            Self::Session => timers.lease.maximum_seconds = value,
+            Self::Clipboard => timers.clipboard_seconds = value,
         }
     }
 }
@@ -76,10 +90,11 @@ fn duration_label(seconds: u64) -> String {
 
 impl Mobile {
     fn timer_row(&self, timer: Timer, cx: &mut Context<Self>) -> Stateful<Div> {
-        let value = duration_label(timer.seconds(self.lease));
+        let value = duration_label(timer.seconds(self.timers));
         let icon = match timer {
             Timer::Idle => controls::CLOCK,
             Timer::Session => controls::LOCK,
+            Timer::Clipboard => controls::COPY,
         };
         self.preference(
             timer.title(),
@@ -88,7 +103,7 @@ impl Mobile {
             cx,
         )
         .aria_label(format!("{}, {value}", timer.title()))
-        .child(div().flex_1().child(timer.title()))
+        .child(div().flex_1().min_w_0().child(timer.title()))
         .child(
             div()
                 .flex_none()
@@ -104,7 +119,7 @@ impl Mobile {
         timer: Timer,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let current = timer.seconds(self.lease);
+        let current = timer.seconds(self.timers);
         let mut choices = timer.choices().to_vec();
         if !choices.contains(&current) {
             choices.push(current);
@@ -143,13 +158,9 @@ impl Mobile {
                         cx,
                     )),
             );
-        let hint = match timer {
-            Timer::Idle => "Seal the vault when you haven’t used it for this long.",
-            Timer::Session => "Seal the vault after this much time, even while you’re using it.",
-        };
-        sheet = sheet.child(self.caption(hint).px_3().pb_3());
+        sheet = sheet.child(self.caption(timer.hint()).px_3().pb_3());
         for value in choices {
-            if !timer.valid(self.lease, value) {
+            if !timer.valid(self.timers, value) {
                 continue;
             }
             let selected = current == value;
@@ -158,8 +169,8 @@ impl Mobile {
                     ("seal-time", value),
                     duration_label(value),
                     move |this, _, cx| {
-                        if timer.valid(this.lease, value) {
-                            timer.set(&mut this.lease, value);
+                        if timer.valid(this.timers, value) {
+                            timer.set(&mut this.timers, value);
                             this.save_settings();
                         }
                         this.dismiss_sheet(cx);
@@ -229,7 +240,8 @@ impl Mobile {
             ))
             .child(self.caption("Timer changes apply on next unlock. Leaving the app or turning off the screen also seals the vault."))
             .child(self.section_title("Clipboard"))
-            .child(self.caption("FactorSeal tries to clear copied values after 30 seconds or when the vault seals."));
+            .child(self.group([self.timer_row(Timer::Clipboard, cx)], cx))
+            .child(self.caption("Sealing the vault yourself or locking the screen clears them at once."));
         if let Some(hardware) = self
             .status
             .as_ref()
@@ -237,7 +249,7 @@ impl Mobile {
         {
             let more = self
                 .preference(
-                    "How FactorSeal protects your vault",
+                    "How protection works",
                     controls::SHIELD,
                     |this, _| {
                         if !native::open_website("https://factorseal.dev/security") {
@@ -246,7 +258,7 @@ impl Mobile {
                     },
                     cx,
                 )
-                .child(div().flex_1().child("How FactorSeal protects your vault"))
+                .child(div().flex_1().min_w_0().child("How protection works"))
                 .child(self.external());
             page = page
                 .child(self.section_title("Device key"))
@@ -398,6 +410,7 @@ impl Mobile {
             .flex()
             .items_center()
             .px_4()
+            .py_2()
             .gap_3()
             .min_h(px(56.))
             .bg(self.colors.panel)
@@ -446,7 +459,7 @@ impl Mobile {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         self.preference(name, icon, action, cx)
-            .child(div().flex_1().child(name))
+            .child(div().flex_1().min_w_0().child(name))
             .child(self.chevron())
     }
 
@@ -494,7 +507,7 @@ impl Mobile {
                     |_, _| native::enable_autofill(),
                     cx,
                 )
-                .child(div().flex_1().child("Set up autofill"))
+                .child(div().flex_1().min_w_0().child("Set up autofill"))
                 .child(self.external());
             self.group([security, appearance, generator, setup], cx)
         };
@@ -592,23 +605,27 @@ mod tests {
 
     #[test]
     fn timer_choices_always_fit_the_other_limit() {
-        let mut lease = Lease {
-            idle_seconds: 1800,
-            maximum_seconds: 3600,
+        let mut timers = Timers {
+            lease: Lease {
+                idle_seconds: 1800,
+                maximum_seconds: 3600,
+            },
+            ..DEFAULT_TIMERS
         };
-        for timer in [Timer::Idle, Timer::Session] {
+        for timer in [Timer::Idle, Timer::Session, Timer::Clipboard] {
             for seconds in timer.choices() {
-                let mut next = lease;
+                let mut next = timers;
                 timer.set(&mut next, seconds);
+                assert_eq!(timer.seconds(next), seconds);
                 assert_eq!(
-                    timer.valid(lease, seconds),
-                    next.idle_seconds <= next.maximum_seconds
+                    timer.valid(timers, seconds),
+                    next.lease.idle_seconds <= next.lease.maximum_seconds
                 );
             }
         }
-        Timer::Session.set(&mut lease, 1800);
-        assert!(!Timer::Idle.valid(lease, 3600));
-        assert!(Timer::Idle.valid(lease, 1800));
+        Timer::Session.set(&mut timers, 1800);
+        assert!(!Timer::Idle.valid(timers, 3600));
+        assert!(Timer::Idle.valid(timers, 1800));
     }
     #[test]
     fn existing_timeouts_keep_their_precision() {

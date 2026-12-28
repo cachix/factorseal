@@ -166,17 +166,24 @@ impl Mobile {
         ) && (1..=max).contains(&idle)
             && max <= 86400
         {
-            self.lease = Lease {
+            self.timers.lease = Lease {
                 idle_seconds: idle,
                 maximum_seconds: max,
             };
+        }
+        if let Some(seconds) = settings["clipboardSeconds"]
+            .as_u64()
+            .filter(|seconds| (10..=120).contains(seconds))
+        {
+            self.timers.clipboard_seconds = seconds;
         }
     }
     pub(super) fn save_settings(&mut self) {
         let mut settings = read_settings(&self.directory);
         settings["deviceName"] = self.device_name.clone().into();
-        settings["idleSeconds"] = self.lease.idle_seconds.into();
-        settings["maximumSeconds"] = self.lease.maximum_seconds.into();
+        settings["idleSeconds"] = self.timers.lease.idle_seconds.into();
+        settings["maximumSeconds"] = self.timers.lease.maximum_seconds.into();
+        settings["clipboardSeconds"] = self.timers.clipboard_seconds.into();
         settings["automaticBiometrics"] = self.preferences.automatic_biometrics.into();
         settings["offerAutofill"] = self.preferences.offer_autofill.into();
         settings["dark"] = self.preferences.dark.into();
@@ -228,7 +235,7 @@ impl Mobile {
             }
             self.last_input = Instant::now();
             self.opened = Instant::now();
-            self.active_lease = self.lease;
+            self.active_lease = self.timers.lease;
             self.last_touch = self.opened;
             if self.autofill.is_some() {
                 self.start_autofill(cx);
@@ -290,7 +297,7 @@ impl Mobile {
             Request::Create {
                 groups,
                 password,
-                lease: self.lease,
+                lease: self.timers.lease,
             },
             cx,
             Self::status_changed,
@@ -306,7 +313,7 @@ impl Mobile {
             Request::Unlock {
                 group,
                 password,
-                lease: self.lease,
+                lease: self.timers.lease,
             },
             cx,
             Self::status_changed,

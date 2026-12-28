@@ -13,15 +13,15 @@ import java.util.UUID;
 
 final class SensitiveClipboard {
     private static final String OWNER = "com.cachix.factorseal.clip";
-    private static final long TTL = 30_000L;
+    private static final long GRACE = 30_000L;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static String pending;
     private static long deadline;
-    private static long copied;
+    private static long blindUntil;
 
     private SensitiveClipboard() {}
 
-    static synchronized boolean copy(Context context, String text) {
+    static synchronized boolean copy(Context context, String text, long lifetime) {
         String token = UUID.randomUUID().toString();
         ClipData clip = ClipData.newPlainText(context.getPackageName(), text);
         PersistableBundle extras = new PersistableBundle();
@@ -35,9 +35,9 @@ final class SensitiveClipboard {
             return false;
         }
         pending = token;
-        copied = SystemClock.elapsedRealtime();
-        deadline = copied + TTL;
-        MAIN.postDelayed(() -> expire(context), TTL);
+        deadline = SystemClock.elapsedRealtime() + lifetime;
+        blindUntil = deadline + GRACE;
+        MAIN.postDelayed(() -> expire(context), lifetime);
         return true;
     }
 
@@ -74,7 +74,7 @@ final class SensitiveClipboard {
             ClipboardManager clipboard = context.getSystemService(ClipboardManager.class);
             ClipDescription description = clipboard.getPrimaryClipDescription();
             if (description == null) {
-                if (SystemClock.elapsedRealtime() - copied < 2 * TTL) clipboard.clearPrimaryClip();
+                if (SystemClock.elapsedRealtime() < blindUntil) clipboard.clearPrimaryClip();
                 return;
             }
             PersistableBundle extras = description.getExtras();

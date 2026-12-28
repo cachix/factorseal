@@ -495,8 +495,8 @@ public class GpuiActivity extends Activity implements SurfaceHolder.Callback {
     }
 
     public void clearCopiedSecret() { SensitiveClipboard.clearOnSeal(getApplicationContext()); }
-    public boolean copySecret(String text) {
-        if (!SensitiveClipboard.copy(getApplicationContext(), text)) return false;
+    public boolean copySecret(String text, long seconds) {
+        if (!SensitiveClipboard.copy(getApplicationContext(), text, seconds * 1000)) return false;
         runOnUiThread(() -> {
             if (surface != null && surface.hasWindowFocus()) {
                 surface.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);

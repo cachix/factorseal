@@ -54,7 +54,7 @@ final class Host: NSObject {
     }
 
     // A copied password must survive the switch to the app it is meant for.
-    // The pasteboard drops it after 30 seconds.
+    // The pasteboard drops it when its time is up.
     @objc private func background(_ notification: Notification) {
         coverUntilLocked(notification)
         factorseal_gpui_background()
@@ -121,12 +121,12 @@ final class Host: NSObject {
 }
 
 let callbacks = GPUIHost(
-    copyText: { bytes, count in
+    copyText: { bytes, count, seconds in
         guard Thread.isMainThread else { return false }
         let text = String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
         UIPasteboard.general.setItems(
             [[UTType.utf8PlainText.identifier: text]],
-            options: [.localOnly: true, .expirationDate: Date(timeIntervalSinceNow: 30)]
+            options: [.localOnly: true, .expirationDate: Date(timeIntervalSinceNow: TimeInterval(seconds))]
         )
         Host.shared.copiedChange = UIPasteboard.general.changeCount
         return true

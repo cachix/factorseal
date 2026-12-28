@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 // Swift owns the UIKit callbacks in iosApp/GPUI/Bridge.h for the entire process.
 #[repr(C)]
 pub struct Host {
-    copy: extern "C" fn(*const u8, usize) -> bool,
+    copy: extern "C" fn(*const u8, usize, u64) -> bool,
     clear_clipboard: extern "C" fn(),
     open_website: extern "C" fn(*const u8, usize) -> bool,
     scan: extern "C" fn(),
@@ -62,9 +62,9 @@ pub extern "C" fn factorseal_gpui_locked_frame_ready() -> bool {
     ui::locked_frame_ready()
 }
 
-pub(crate) fn copy(text: &str) -> bool {
+pub(crate) fn copy(text: &str, seconds: u64) -> bool {
     HOST.get()
-        .is_some_and(|host| (host.copy)(text.as_ptr(), text.len()))
+        .is_some_and(|host| (host.copy)(text.as_ptr(), text.len(), seconds))
 }
 
 pub(crate) fn clear_clipboard() {

@@ -1659,11 +1659,6 @@ impl Mobile {
     }
 
     fn field_label(&self, field: &Field, label: &str) -> Div {
-        let icon = match field.id.as_str() {
-            "username" => controls::USER,
-            "password" => controls::KEY,
-            _ => picker::icon(&field.kind),
-        };
         div()
             .flex()
             .items_center()
@@ -1672,7 +1667,7 @@ impl Mobile {
             .text_color(self.colors.muted)
             .child(
                 svg()
-                    .data(icon)
+                    .data(field_icon(field))
                     .size(px(16.))
                     .flex_none()
                     .text_color(self.colors.muted),
@@ -1917,7 +1912,7 @@ impl Mobile {
                 .items_center()
                 .child(
                     svg()
-                        .data(picker::icon(&field.kind))
+                        .data(field_icon(field))
                         .flex_none()
                         .size(px(16.))
                         .text_color(self.colors.muted),
@@ -2435,6 +2430,14 @@ impl Mobile {
                 );
         }
         self.sheet(sheet, cx)
+    }
+}
+
+fn field_icon(field: &Field) -> &'static [u8] {
+    match field.id.as_str() {
+        "username" => controls::USER,
+        "password" => controls::KEY,
+        _ => picker::icon(&field.kind),
     }
 }
 

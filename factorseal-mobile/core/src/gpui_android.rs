@@ -375,14 +375,15 @@ fn with_activity<T: Default>(f: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> Resul
     .unwrap_or_default()
 }
 
-pub(crate) fn copy(text: &str) -> bool {
+pub(crate) fn copy(text: &str, seconds: u64) -> bool {
     with_activity(|env, activity| {
+        let seconds = i64::try_from(seconds).unwrap_or(i64::MAX);
         let text = env.new_string(text)?;
         env.call_method(
             activity,
             jni_str!(jni = jni22, "copySecret"),
-            jni_sig!(jni = jni22, "(Ljava/lang/String;)Z"),
-            &[JValue::Object(&text)],
+            jni_sig!(jni = jni22, "(Ljava/lang/String;J)Z"),
+            &[JValue::Object(&text), JValue::Long(seconds)],
         )?
         .z()
     })

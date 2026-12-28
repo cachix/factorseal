@@ -59,7 +59,7 @@ mod native {
         None
     }
     pub fn clear_clipboard() {}
-    pub fn copy(_: &str) -> bool {
+    pub fn copy(_: &str, _: u64) -> bool {
         false
     }
     pub fn open_website(_: &str) -> bool {
@@ -293,9 +293,18 @@ struct Rating {
     _job: Option<gpui::Task<()>>,
 }
 
-const DEFAULT_LEASE: Lease = Lease {
-    idle_seconds: 300,
-    maximum_seconds: 28_800,
+#[derive(Clone, Copy)]
+struct Timers {
+    lease: Lease,
+    clipboard_seconds: u64,
+}
+
+const DEFAULT_TIMERS: Timers = Timers {
+    lease: Lease {
+        idle_seconds: 300,
+        maximum_seconds: 28_800,
+    },
+    clipboard_seconds: 30,
 };
 
 struct Mobile {
@@ -325,7 +334,7 @@ struct Mobile {
     // The item last written here and when, in seconds since 1970.
     written: Option<(String, u64)>,
     status: Option<Status>,
-    lease: Lease,
+    timers: Timers,
     busy: bool,
     saving: bool,
     // A foreground action can take this handle and supersede a passive read.
@@ -413,7 +422,7 @@ pub(crate) fn launch(
                 undo: None,
                 written: None,
                 status: None,
-                lease: DEFAULT_LEASE,
+                timers: DEFAULT_TIMERS,
                 busy: false,
                 saving: false,
                 poll: None,
@@ -428,7 +437,7 @@ pub(crate) fn launch(
                 edited: HashSet::new(),
                 last_exchange: None,
                 sync_poll: now,
-                active_lease: DEFAULT_LEASE,
+                active_lease: DEFAULT_TIMERS.lease,
                 scroll: ScrollHandle::new(),
                 page_id: std::mem::discriminant(&Page::Starting),
                 tab_scroll: Default::default(),
@@ -441,7 +450,7 @@ pub(crate) fn launch(
             };
             app.load_settings();
             if app.autofill.is_some() {
-                app.lease = Lease {
+                app.timers.lease = Lease {
                     idle_seconds: 60,
                     maximum_seconds: 60,
                 };
@@ -910,7 +919,7 @@ impl Mobile {
         self.notice = Some((text.into(), Instant::now()));
     }
     fn copy(&mut self, value: &str, feedback: Option<&'static str>) -> bool {
-        if native::copy(value) {
+        if native::copy(value, self.timers.clipboard_seconds) {
             self.notice = feedback.map(|message| (message.to_owned(), Instant::now()));
             true
         } else {
