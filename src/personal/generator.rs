@@ -52,7 +52,13 @@ impl Options {
 
     #[must_use]
     pub fn strength(self) -> Strength {
-        let bits = match self.style {
+        Strength::from_bits(self.estimated_bits())
+    }
+
+    /// Same estimate used for the strength band in all clients.
+    #[must_use]
+    pub fn estimated_bits(self) -> f64 {
+        match self.style {
             Style::Words => f64::from(self.words) * 11. * 32. / 33.,
             Style::Random => {
                 let alphabet = self
@@ -62,8 +68,7 @@ impl Options {
                     .sum::<usize>();
                 f64::from(self.length) * f64::from(u32::try_from(alphabet).unwrap_or(1)).log2()
             }
-        };
-        Strength::from_bits(bits)
+        }
     }
 
     fn classes(self) -> Vec<&'static [u8]> {

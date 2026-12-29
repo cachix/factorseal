@@ -105,7 +105,9 @@ impl PreparedImport {
         archive.validate()?;
         #[cfg(not(feature = "browser"))]
         if archive.passkeys.is_some() {
-            bail!("restoring this archive requires a FactorSeal build with passkey support");
+            bail!(
+                "this backup contains passkeys, which this app cannot restore yet; restore it with FactorSeal Desktop instead"
+            );
         }
         if archive
             .entries

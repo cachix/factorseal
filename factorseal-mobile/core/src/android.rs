@@ -2,10 +2,8 @@
 
 use hardwareseal::{AuthorizationError, Error};
 use jni::JNIEnv;
-use jni::objects::{GlobalRef, JByteArray, JByteBuffer, JClass, JObject, JValue};
-use jni::sys::jint;
+use jni::objects::{GlobalRef, JClass, JObject, JValue};
 use std::sync::OnceLock;
-use zeroize::Zeroizing;
 
 static CONTEXT: OnceLock<GlobalRef> = OnceLock::new();
 static BIOMETRICS: OnceLock<GlobalRef> = OnceLock::new();
@@ -71,54 +69,4 @@ fn authorize(env: &mut JNIEnv<'_>, cipher: &JObject<'_>) -> Result<(), Error> {
             Err(Error::Hardware(error.to_string()))
         }
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_cachix_factorseal_core_NativeCore_call<'local>(
-    env: JNIEnv<'local>,
-    _class: JClass<'local>,
-    request: JByteArray<'local>,
-) -> JByteArray<'local> {
-    let Ok(request) = env.convert_byte_array(&request).map(Zeroizing::new) else {
-        return JByteArray::default();
-    };
-    let response = crate::call(&request);
-    env.byte_array_from_slice(&response).unwrap_or_default()
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_cachix_factorseal_core_NativeCore_scan<'local>(
-    env: JNIEnv<'local>,
-    _class: JClass<'local>,
-    pixels: JByteBuffer<'local>,
-    width: jint,
-    height: jint,
-    stride: jint,
-) -> JByteArray<'local> {
-    let response = match (
-        env.get_direct_buffer_address(&pixels),
-        env.get_direct_buffer_capacity(&pixels),
-        usize::try_from(width),
-        usize::try_from(height),
-        usize::try_from(stride),
-    ) {
-        (Ok(address), Ok(capacity), Ok(width), Ok(height), Ok(stride)) if !address.is_null() => {
-            crate::scan(
-                unsafe { std::slice::from_raw_parts(address, capacity) },
-                width,
-                height,
-                stride,
-            )
-        }
-        _ => crate::scan(&[], 0, 0, 0),
-    };
-    env.byte_array_from_slice(&response).unwrap_or_default()
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_cachix_factorseal_core_NativeCore_seal(
-    _env: JNIEnv<'_>,
-    _class: JClass<'_>,
-) {
-    crate::seal();
 }

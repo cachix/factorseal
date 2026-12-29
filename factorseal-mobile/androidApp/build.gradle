@@ -1,0 +1,124 @@
+import javax.inject.Inject
+
+plugins {
+    id 'com.android.application'
+}
+
+def preview = providers.gradleProperty('factorseal.preview').map { it.toBoolean() }.getOrElse(false)
+def rustAbis = providers.gradleProperty('factorseal.abis').getOrElse('arm64-v8a,armeabi-v7a,x86_64')
+    .split(',').collect { it.trim() }.findAll { it }
+def manifestText = providers.fileContents(rootProject.layout.projectDirectory.file('../Cargo.toml')).asText.get()
+def versionParts = (manifestText =~ /(?m)^version = "(\d+)\.(\d+)\.(\d+)"$/)[0].drop(1).collect { it.toInteger() }
+def upload = ['KEYSTORE', 'KEYSTORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD'].collect {
+    providers.environmentVariable("FACTORSEAL_UPLOAD_$it").orNull
+}
+
+android {
+    namespace = 'com.cachix.factorseal'
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
+    ndkVersion = '28.2.13676358'
+    defaultConfig {
+        applicationId = 'com.cachix.factorseal'
+        minSdk = 29
+        targetSdk = 36
+        versionName = versionParts.join('.')
+        versionCode = versionParts[0] * 1000000 + versionParts[1] * 1000 + versionParts[2]
+        manifestPlaceholders = [appLabel: '@string/app_name']
+        ndk { abiFilters.addAll(rustAbis) }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        if (upload.every { it != null }) {
+            create('upload') {
+                storeFile = file(upload[0])
+                storePassword = upload[1]
+                keyAlias = upload[2]
+                keyPassword = upload[3]
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            if (preview) {
+                applicationIdSuffix = '.preview'
+                manifestPlaceholders = [appLabel: 'FactorSeal Preview']
+            }
+        }
+        release {
+            signingConfig = signingConfigs.findByName('upload')
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    packaging { jniLibs.useLegacyPackaging = false }
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+    lint {
+        abortOnError = true
+        warningsAsErrors = true
+        checkDependencies = true
+        disable += ['NewerVersionAvailable', 'GradleDependency', 'AndroidGradlePluginVersion']
+    }
+}
+
+abstract class CargoNdk extends DefaultTask {
+    @Inject abstract ExecOperations getExecOperations()
+    @Inject abstract FileSystemOperations getFiles()
+    @Input abstract ListProperty<String> getAbis()
+    @Input abstract Property<String> getProfile()
+    @Input abstract Property<Integer> getPlatform()
+    @Internal abstract DirectoryProperty getCrate()
+    @Internal abstract DirectoryProperty getStaging()
+    @OutputDirectory abstract DirectoryProperty getOutputDirectory()
+
+    @TaskAction
+    void build() {
+        def targets = abis.get().collectMany { ['--target', it] }
+        def args = ['cargo', 'ndk'] + targets + ['--platform', platform.get().toString(),
+            '--output-dir', staging.get().asFile.absolutePath, 'build', '--profile', profile.get(),
+            '--locked', '--package', 'factorseal-mobile', '--features', 'gpui']
+        def root = crate.get().asFile
+        execOperations.exec {
+            workingDir root
+            commandLine args
+        }
+        def includes = abis.get().collect { "$it/libfactorseal_mobile.so".toString() }
+        def source = staging.get()
+        def destination = outputDirectory.get()
+        files.sync {
+            from source
+            include includes
+            into destination
+        }
+    }
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def mode = variant.buildType == 'release' ? 'mobile' : 'release'
+        def name = variant.name
+        def sdk = variant.minSdk.apiLevel
+        def rust = tasks.register("buildRust${name.capitalize()}", CargoNdk) {
+            abis.set(rustAbis)
+            platform.set(sdk)
+            profile.set(mode)
+            crate.set(rootProject.layout.projectDirectory.dir('core'))
+            staging.set(layout.buildDirectory.dir("rust/staging/$name"))
+            outputDirectory.set(layout.buildDirectory.dir("rust/$name"))
+            outputs.upToDateWhen { false }
+        }
+        variant.sources.jniLibs.addGeneratedSourceDirectory(rust, { it.outputDirectory })
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}

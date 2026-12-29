@@ -1,4 +1,4 @@
-use crate::api::{Access, ErrorCode, Login, Requester, Site};
+use crate::api::{Access, ErrorCode, Login, Requester, SaveTarget, Site};
 use crate::core::{Failure, Outcome};
 use factorseal::DocumentKind;
 use factorseal::personal::{
@@ -42,8 +42,22 @@ impl Target {
         }
     }
 
-    pub(crate) const fn learns(&self) -> bool {
-        matches!(self, Self::App(_))
+    // A parent or child hostname is a hint for the picker, never a grant.
+    // Only expose unconcealed, canonical HTTPS origins on the same port.
+    pub(crate) fn related_origin(&self, item: &PersonalSecret) -> Option<String> {
+        let Self::Origin(requested) = self else {
+            return None;
+        };
+        let requested = requested.strip_prefix("https://")?;
+        fields(item)
+            .filter(|field| field.field_type == PersonalFieldType::Url && !field.concealed)
+            .filter_map(PersonalField::text)
+            .filter_map(website::origin)
+            .find(|origin| {
+                origin.strip_prefix("https://").is_some_and(|saved| {
+                    is_subdomain(requested, saved) || is_subdomain(saved, requested)
+                })
+            })
     }
 
     pub(crate) fn requester(&self) -> AccessRequester {
@@ -62,6 +76,14 @@ impl Target {
             Self::Origin(address) | Self::App(address) => address,
         }
     }
+}
+
+fn is_subdomain(child: &str, parent: &str) -> bool {
+    child.strip_suffix(parent).is_some_and(|prefix| {
+        prefix.ends_with('.')
+            && website::is_public_host(parent.split(':').next().unwrap_or_default())
+            && website::is_public_host(child.split(':').next().unwrap_or_default())
+    })
 }
 
 pub(crate) fn access(record: AccessRecord) -> Access {
@@ -91,11 +113,53 @@ pub(crate) fn access(record: AccessRecord) -> Access {
     }
 }
 
-pub(crate) fn login(item: &PersonalSecret) -> Login {
+/// A login that holds only passkeys has no password to fill.
+pub(crate) fn fillable(item: &PersonalSecret) -> bool {
+    item.is_fillable_login()
+        && (item.passkey_sites().next().is_none()
+            || item
+                .login_credentials()
+                .is_some_and(|(_, password)| !password.is_empty()))
+}
+
+/// Whether a submitted password belongs to this login. A form that only changes
+/// a password names no account, so there the user reviews one exact login.
+pub(crate) fn receives(
+    item: &PersonalSecret,
+    version: [u8; 32],
+    username: &str,
+    expected: Option<SaveTarget>,
+) -> bool {
+    item.login_credentials().is_some_and(|(name, _)| {
+        name == username || (username.is_empty() && expected == Some(SaveTarget::Update(version)))
+    })
+}
+
+/// Whether the logins a password would go to are still the ones reviewed.
+pub(crate) fn as_reviewed(
+    saved: &[(PersonalSecret, [u8; 32])],
+    expected: Option<SaveTarget>,
+) -> bool {
+    match (saved, expected) {
+        (_, None) | ([], Some(SaveTarget::New)) => true,
+        // A login with only a passkey is not listed, and has no password to lose.
+        ([(item, _)], Some(SaveTarget::New)) => !fillable(item),
+        ([(_, version)], Some(SaveTarget::Update(reviewed))) => *version == reviewed,
+        _ => false,
+    }
+}
+
+pub(crate) fn login(
+    item: &PersonalSecret,
+    version: [u8; 32],
+    related_origin: Option<String>,
+) -> Login {
     Login {
+        version,
         id: item.id.clone(),
         title: item.title.clone(),
         username: item.username().unwrap_or_default().to_owned(),
+        related_origin,
     }
 }
 
@@ -159,6 +223,18 @@ fn websites(item: &PersonalSecret) -> impl Iterator<Item = &str> {
     fields(item)
         .filter(|field| field.field_type == PersonalFieldType::Url)
         .filter_map(PersonalField::text)
+}
+
+// This is the address an edited Website would grant to Autofill, not a
+// display URL. Never put the path, query or fragment in a link decision.
+#[cfg(feature = "gpui")]
+pub(crate) fn linked_destination(address: &str) -> Option<String> {
+    let trimmed = address.trim();
+    if let Some(package) = trimmed.strip_prefix(APP_SCHEME) {
+        is_package(package).then(|| trimmed.to_owned())
+    } else {
+        website::origin(address)
+    }
 }
 
 fn is_package(name: &str) -> bool {

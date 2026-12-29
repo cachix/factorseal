@@ -1,7 +1,7 @@
 use crate::api::{
-    Code, Draft, ErrorCode, Factor, Format, GeneratorOptions, GeneratorStyle, Kind, Lease,
-    LoginChange, Platform, Request, Response, Revealed, Secret, Site, Status, Strength, Summary,
-    TransferKey, VaultState,
+    Code, CodeAction, Draft, ErrorCode, Factor, FillConsent, Format, GeneratorOptions,
+    GeneratorStyle, Kind, Lease, LoginChange, Platform, Request, Response, Revealed, SaveTarget,
+    Secret, Site, Status, Strength, Summary, TransferKey, VaultState,
 };
 use crate::autofill::{self, Target};
 use crate::items;
@@ -74,10 +74,31 @@ pub(crate) struct Core {
     caller: CallerIdentity,
     session: Arc<RwLock<Option<Arc<VaultService>>>>,
     sync: Devices,
-    restore: Mutex<Option<PersonalSecret>>,
+    restore: Mutex<Option<Previous>>,
     import: Mutex<Option<(u64, ReviewedImport)>>,
     import_generation: AtomicU64,
-    codes: Mutex<Option<(String, Vec<Generator>)>>,
+    codes: Mutex<Option<CodeCache>>,
+}
+
+struct CodeCache {
+    id: String,
+    version: [u8; 32],
+    generators: Vec<Generator>,
+}
+
+impl CodeCache {
+    fn new(item: &PersonalSecret, version: [u8; 32]) -> Self {
+        Self {
+            id: item.id.clone(),
+            version,
+            generators: generators(item),
+        }
+    }
+    fn current(&self) -> Response {
+        Response::Codes {
+            codes: codes(&self.generators, totp::unix_now()),
+        }
+    }
 }
 
 struct Generator {
@@ -146,24 +167,19 @@ impl Core {
             Request::RatePassword { password } => Ok(rate(&password.0)),
             Request::Items => self.items().map(|items| Response::Items { items }),
             Request::Item { id } => self.item(&id),
-            Request::Reveal { id, section, field } => self.reveal(&id, &section, &field),
-            Request::Codes { id } => self.codes(&id),
+            Request::Reveal {
+                id,
+                section,
+                field,
+                version,
+            } => self.reveal(&id, &section, &field, version.as_deref()),
+            Request::Codes { id, action } => self.codes(&id, &action),
             Request::Template { kind } => Ok(Response::Draft {
                 item: items::draft(&templates::new_item(items::kind_to_core(kind)), None),
             }),
-            Request::Edit { id } => {
-                let (item, version) = self.read(&id)?;
-                Ok(Response::Draft {
-                    item: items::draft(&item, Some(&version)),
-                })
-            }
+            Request::Edit { id } => self.edit(&id),
             Request::Save { item, version } => self.save(&item, version.as_deref()),
-            Request::Favorite { id, favorite } => {
-                let (mut item, version) = self.read(&id)?;
-                item.favorite = favorite;
-                let version = self.write(&item, Some(&version))?;
-                Ok(Response::Saved { id, version })
-            }
+            Request::Favorite { id, favorite } => self.favorite(id, favorite),
             Request::Delete { id, version } => self.delete(&id, &version),
             Request::Restore => self.restore(),
             Request::Generate { options } => generate(options),
@@ -201,54 +217,105 @@ impl Core {
                 revealed,
             } => self.import_details(review, item, &revealed),
             Request::ImportCommit { review, choices } => self.commit_import(review, &choices),
-            Request::ImportCancel { review } => {
-                let mut pending = self.import.lock().unwrap_or_else(PoisonError::into_inner);
-                if pending.as_ref().is_some_and(|(id, _)| *id == review) {
-                    pending.take();
-                }
-                drop(pending);
-                self.status().map(Response::Status)
-            }
+            Request::ImportCancel { review } => self.cancel_import(review),
             Request::Logins { site } => self.logins(&site),
-            Request::Fill { id, site } => self.fill(&id, &site),
+            Request::Fill {
+                id,
+                site,
+                consent,
+                version,
+            } => self.fill(&id, &site, consent, version),
             Request::Activity => self.activity(),
             Request::SaveLogin {
+                expected,
                 site,
                 title,
                 username,
                 password,
-            } => self.save_login(&site, &title, &username.0, &password.0),
+            } => self.save_login(&site, &title, &username.0, &password.0, expected),
         }
+    }
+
+    fn edit(&self, id: &str) -> Outcome<Response> {
+        let (item, version) = self.read(id)?;
+        Ok(Response::Draft {
+            item: items::draft(&item, Some(&version)),
+        })
+    }
+
+    fn favorite(&self, id: String, favorite: bool) -> Outcome<Response> {
+        let (mut item, version) = self.read(&id)?;
+        item.favorite = favorite;
+        let version = self.write(&item, Some(&version))?;
+        Ok(Response::Saved { id, version })
     }
 
     fn item(&self, id: &str) -> Outcome<Response> {
         let (item, version) = self.read(id)?;
         *self.codes.lock().unwrap_or_else(PoisonError::into_inner) =
-            Some((item.id.clone(), generators(&item)));
+            Some(CodeCache::new(&item, version));
         Ok(Response::Item {
             item: items::view(&item, Some(&version), false),
         })
     }
 
-    fn codes(&self, id: &str) -> Outcome<Response> {
+    fn codes(&self, id: &str, action: &CodeAction) -> Outcome<Response> {
+        // A copy is user input. Re-read the login so a peer cannot silently
+        // replace a setup key between the displayed page and the tap.
+        if let CodeAction::Copy(version) = action {
+            let item = self.displayed_item(id, Some(version))?;
+            return Ok(Response::Codes {
+                codes: codes(&generators(&item), totp::unix_now()),
+            });
+        }
+        // Reading the vault would renew its lease. A timer may only use the
+        // exact cache populated when this version of the item was opened.
         self.require_live()?;
-        let cached = self
-            .codes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take_if(|(cached, _)| cached == id);
-        let generators = match cached {
-            Some((_, generators)) => generators,
-            None => generators(&self.read(id)?.0),
-        };
-        let codes = codes(&generators, totp::unix_now());
-        *self.codes.lock().unwrap_or_else(PoisonError::into_inner) =
-            Some((id.to_owned(), generators));
-        Ok(Response::Codes { codes })
+        {
+            let cache = self.codes.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(entry) = cache.as_ref().filter(|entry| entry.id == id)
+                && match action {
+                    CodeAction::Refresh(version) => entry.version == parse_version(version)?,
+                    _ => true,
+                }
+            {
+                return Ok(entry.current());
+            }
+        }
+        if !matches!(action, CodeAction::Read) {
+            return Err(Failure::new(
+                ErrorCode::Changed,
+                "Open the item again to refresh codes.",
+            ));
+        }
+        let (item, version) = self.read(id)?;
+        let entry = CodeCache::new(&item, version);
+        let response = entry.current();
+        *self.codes.lock().unwrap_or_else(PoisonError::into_inner) = Some(entry);
+        Ok(response)
     }
 
-    fn reveal(&self, id: &str, section: &str, field: &str) -> Outcome<Response> {
-        let (item, _) = self.read(id)?;
+    fn displayed_item(&self, id: &str, expected: Option<&str>) -> Outcome<PersonalSecret> {
+        let (item, version) = self.read(id)?;
+        if let Some(expected) = expected
+            && parse_version(expected)? != version
+        {
+            return Err(Failure::new(
+                ErrorCode::Changed,
+                "Item changed. Review it again.",
+            ));
+        }
+        Ok(item)
+    }
+
+    fn reveal(
+        &self,
+        id: &str,
+        section: &str,
+        field: &str,
+        expected: Option<&str>,
+    ) -> Outcome<Response> {
+        let item = self.displayed_item(id, expected)?;
         items::reveal(&item, section, field)
             .map(|value| Response::Value {
                 value: Revealed(value),
@@ -258,25 +325,35 @@ impl Core {
 
     fn logins(&self, site: &Site) -> Outcome<Response> {
         let target = Target::of(site)?;
-        let (linked, others): (Vec<_>, Vec<_>) = self
-            .login_items()?
-            .into_iter()
-            .map(|(item, _)| item)
-            .filter(PersonalSecret::is_fillable_login)
-            .partition(|item| target.links(item));
-        Ok(Response::Logins {
-            linked: linked.iter().map(autofill::login).collect(),
-            others: if target.learns() {
-                others.iter().map(autofill::login).collect()
+        let mut linked = Vec::new();
+        let mut others = Vec::new();
+        for (item, version) in self.login_items()? {
+            if !autofill::fillable(&item) {
+                continue;
+            }
+            if target.links(&item) {
+                linked.push(autofill::login(&item, version, None));
             } else {
-                Vec::new()
-            },
-        })
+                others.push(autofill::login(
+                    &item,
+                    version,
+                    target.related_origin(&item),
+                ));
+            }
+        }
+        others.sort_by_key(|login| login.related_origin.is_none());
+        Ok(Response::Logins { linked, others })
     }
 
-    fn fill(&self, id: &str, site: &Site) -> Outcome<Response> {
+    fn fill(
+        &self,
+        id: &str,
+        site: &Site,
+        consent: FillConsent,
+        version: Option<[u8; 32]>,
+    ) -> Outcome<Response> {
         let target = Target::of(site)?;
-        let filled = self.fill_target(id, &target);
+        let filled = self.fill_target(id, &target, consent, version);
         let outcome = match &filled {
             Ok(_) => Some(AccessOutcome::Allowed),
             Err(failure) if failure.code == ErrorCode::Denied => Some(AccessOutcome::Denied),
@@ -294,23 +371,40 @@ impl Core {
         filled
     }
 
-    fn fill_target(&self, id: &str, target: &Target) -> Outcome<Response> {
+    fn fill_target(
+        &self,
+        id: &str,
+        target: &Target,
+        consent: FillConsent,
+        expected: Option<[u8; 32]>,
+    ) -> Outcome<Response> {
         let (mut item, version) = self.read(id)?;
-        if !item.is_fillable_login() {
+        if expected.is_some_and(|v| v != version) {
+            return Err(Failure::new(
+                ErrorCode::Changed,
+                "Login changed. Review it again.",
+            ));
+        }
+        if !autofill::fillable(&item) {
             return Err(Failure::new(
                 ErrorCode::Invalid,
                 "this item is not a login with one username and one password",
             ));
         }
         if !target.links(&item) {
-            if !target.learns() {
-                return Err(Failure::new(
-                    ErrorCode::Denied,
-                    "this login is not saved for this website",
-                ));
+            match consent {
+                FillConsent::Linked => {
+                    return Err(Failure::new(
+                        ErrorCode::Denied,
+                        "this login is not linked to that website or app",
+                    ));
+                }
+                FillConsent::Once => {}
+                FillConsent::Remember => {
+                    autofill::link(&mut item, target);
+                    self.write(&item, Some(&version))?;
+                }
             }
-            autofill::link(&mut item, target);
-            self.write(&item, Some(&version))?;
         }
         let (username, password) = item.login_credentials().ok_or_else(unexpected)?;
         Ok(Response::Credentials {
@@ -345,6 +439,7 @@ impl Core {
         title: &str,
         username: &str,
         password: &str,
+        expected: Option<SaveTarget>,
     ) -> Outcome<Response> {
         let target = Target::of(site)?;
         if password.is_empty() {
@@ -353,13 +448,16 @@ impl Core {
         let mut saved: Vec<_> = self
             .login_items()?
             .into_iter()
-            .filter(|(item, _)| {
-                target.links(item)
-                    && item
-                        .login_credentials()
-                        .is_some_and(|(name, _)| name == username)
+            .filter(|(item, version)| {
+                target.links(item) && autofill::receives(item, *version, username, expected)
             })
             .collect();
+        if !autofill::as_reviewed(&saved, expected) {
+            return Err(Failure::new(
+                ErrorCode::Changed,
+                "Login changed. Review it again.",
+            ));
+        }
         let (item, change) = match saved.pop() {
             None => {
                 let item = autofill::new_login(&target, title, username, password);
@@ -697,6 +795,7 @@ impl Core {
         self.clear_restore();
         self.clear_import();
         self.clear_codes();
+        self.sync.stop();
     }
 
     fn clear_restore(&self) {
@@ -704,6 +803,14 @@ impl Core {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
+    }
+
+    fn cancel_import(&self, review: u64) -> Outcome<Response> {
+        self.import
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take_if(|(id, _)| *id == review);
+        self.status().map(Response::Status)
     }
 
     fn clear_import(&self) -> u64 {
@@ -806,7 +913,7 @@ impl Core {
         self.codes
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take_if(|(cached, _)| cached == id);
+            .take_if(|entry| entry.id == id);
         match self.request(VaultAction::Mutate {
             namespace: PERSONAL_SECRET_NAMESPACE.to_vec(),
             mutations: vec![
@@ -842,12 +949,25 @@ impl Core {
             }
             None => None,
         };
+        let previous = current.as_ref().map(PersonalSecret::encode).transpose();
         let item = items::apply(draft, current)?;
         let version = self.write(&item, expected.as_ref())?;
+        // An edit that is already saved must not fail because it has no undo.
+        let previous = previous.ok().flatten().and_then(|encoded| {
+            Some(Previous {
+                item: PersonalSecret::decode_current(&encoded).ok()?,
+                replaced_by: Some(parse_version(&version).ok()?),
+            })
+        });
+        self.keep_previous(previous);
         Ok(Response::Saved {
             id: item.id.clone(),
             version,
         })
+    }
+
+    fn keep_previous(&self, previous: Option<Previous>) {
+        *self.restore.lock().unwrap_or_else(PoisonError::into_inner) = previous;
     }
 
     fn delete(&self, id: &str, version: &str) -> Outcome<Response> {
@@ -866,18 +986,21 @@ impl Core {
                 address: WireSecretAddress::new(id, None),
             },
         )?;
-        *self.restore.lock().unwrap_or_else(PoisonError::into_inner) = Some(item);
+        self.keep_previous(restorable(item).map(|item| Previous {
+            item,
+            replaced_by: None,
+        }));
         Ok(Response::Deleted)
     }
 
     fn restore(&self) -> Outcome<Response> {
-        let item = self
+        let Previous { item, replaced_by } = self
             .restore
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()
             .ok_or_else(|| Failure::new(ErrorCode::NothingToRestore, "nothing to restore"))?;
-        let version = self.write(&item, None)?;
+        let version = self.write(&item, replaced_by.as_ref())?;
         Ok(Response::Saved {
             id: item.id.clone(),
             version,
@@ -897,6 +1020,19 @@ fn parse_version(version: &str) -> Outcome<[u8; 32]> {
     hex::decode_to_slice(version, &mut bytes)
         .map_err(|_| Failure::new(ErrorCode::Invalid, "the item version is malformed"))?;
     Ok(bytes)
+}
+
+// What the last edit or deletion replaced. It goes back only while the vault
+// still holds that edit, so an undo never overwrites a newer change.
+struct Previous {
+    item: PersonalSecret,
+    replaced_by: Option<[u8; 32]>,
+}
+
+// A deleted login cannot get its passkeys back, so it is not offered again.
+fn restorable(item: PersonalSecret) -> Option<PersonalSecret> {
+    let has_passkey = item.passkey_sites().next().is_some();
+    (!has_passkey).then_some(item)
 }
 
 fn password_for(required: bool, password: Option<Secret>) -> Outcome<Option<Zeroizing<String>>> {
@@ -1025,4 +1161,86 @@ fn codes(generators: &[Generator], now: u64) -> Vec<Code> {
             account: generator.origin.account.clone(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{autofill, items, restorable};
+    use crate::api::{Draft, SaveTarget};
+    use factorseal::personal::PersonalSecret;
+
+    fn login(password: &str, account: Option<&str>) -> PersonalSecret {
+        let mut login = PersonalSecret::login("Mail".into(), "https://example.com", "ada");
+        login.set_password(password);
+        let mut item = serde_json::to_value(&login).unwrap();
+        item["passkeys"] = serde_json::json!([{
+            "rp_id": "example.com",
+            "credential_id": vec![7; 32],
+            "account": account,
+            "commitment": vec![9; 32],
+        }]);
+        PersonalSecret::decode_current(&serde_json::to_vec(&item).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_login_with_only_a_passkey_is_not_offered_for_autofill() {
+        assert!(!autofill::fillable(&login("", None)));
+        assert!(autofill::fillable(&login("secret", None)));
+    }
+
+    #[test]
+    fn a_password_can_join_a_login_that_only_had_a_passkey() {
+        let new = Some(SaveTarget::New);
+        let passkey = login("", None);
+        assert!(autofill::receives(&passkey, [1; 32], "ada", new));
+        assert!(autofill::as_reviewed(&[(passkey, [1; 32])], new));
+        // One that has a password must be reviewed as an update.
+        assert!(!autofill::as_reviewed(
+            &[(login("secret", None), [1; 32])],
+            new
+        ));
+    }
+
+    #[test]
+    fn a_password_change_without_a_username_reaches_only_the_reviewed_login() {
+        let saved = login("secret", None);
+        let update = Some(SaveTarget::Update([1; 32]));
+        assert!(autofill::receives(&saved, [1; 32], "", update));
+        assert!(!autofill::receives(&saved, [2; 32], "", update));
+        assert!(!autofill::receives(
+            &saved,
+            [1; 32],
+            "",
+            Some(SaveTarget::New)
+        ));
+        assert!(!autofill::receives(&saved, [1; 32], "grace", update));
+    }
+
+    #[test]
+    fn deleting_a_login_with_a_passkey_offers_no_restore() {
+        assert!(restorable(login("secret", None)).is_none());
+        let plain = PersonalSecret::login("Mail".into(), "https://example.com", "ada");
+        assert!(restorable(plain).is_some());
+    }
+
+    #[test]
+    fn an_edit_keeps_the_passkey_and_the_item_shows_its_site_and_account() {
+        let current = login("secret", Some("ada"));
+        let mut item = items::draft(&current, None);
+        assert_eq!(item.passkeys.len(), 1);
+        assert_eq!(item.passkeys[0].site, "example.com");
+        assert_eq!(item.passkeys[0].account.as_deref(), Some("ada"));
+
+        let draft = Draft {
+            id: item.id.clone(),
+            kind: item.kind,
+            title: "Renamed".into(),
+            favorite: item.favorite,
+            notes: None,
+            sections: std::mem::take(&mut item.sections),
+        };
+        let edited = items::apply(&draft, Some(current)).ok().unwrap();
+        assert_eq!(edited.title, "Renamed");
+        assert_eq!(edited.passkey_sites().collect::<Vec<_>>(), ["example.com"]);
+    }
 }

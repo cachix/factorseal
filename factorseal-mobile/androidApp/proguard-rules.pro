@@ -1,2 +1,7 @@
 -keep class com.cachix.factorseal.core.NativeCore { native <methods>; }
 -keep class com.cachix.factorseal.android.Biometrics { public static int authorize(javax.crypto.Cipher); }
+-keep class com.cachix.factorseal.android.GpuiActivity { public <methods>; native <methods>; }
+-keep class com.cachix.factorseal.android.GpuiSurface { native <methods>; }
+-keep class com.cachix.factorseal.android.CodeScanner { native <methods>; }
+-keep class com.cachix.factorseal.android.DocumentPicker { native <methods>; }
+-keep class com.cachix.factorseal.android.FactorSealAutofill { native <methods>; }

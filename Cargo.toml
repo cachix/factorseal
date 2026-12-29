@@ -9,17 +9,19 @@ repository = "https://github.com/cachix/factorseal"
 
 [workspace]
 members = [
+    "crates/chrono-compat",
     "crates/hardwareseal",
     "crates/factorseal-sudo",
     "crates/network-manager-protocol",
     "crates/paste-compat",
     "crates/serde-with-compat",
     "crates/secret-service-protocol",
+    "crates/ttf-parser-compat",
     "factorseal-desktop",
     "factorseal-mobile/core",
 ]
 resolver = "2"
-exclude = ["fuzz"]
+exclude = ["crates/gpui_ce_wgpu", "fuzz"]
 
 [features]
 fuzzing = ["vault-store", "key-protection", "vault-client", "transfer", "personal-sync", "dep:secret-service-protocol", "hardwareseal/fuzzing"]
@@ -333,6 +335,12 @@ gpui_renderer_wgpu = { git = "https://github.com/domenkozar/gpui", rev = "71a552
 gpui_platform_linux = { git = "https://github.com/domenkozar/gpui", rev = "71a5523d817aca080ea2c05d11146d1c4f62e8c3" }
 # The published Unix adapter still needs zbus 5 via AT-SPI.
 accesskit_unix = { git = "https://github.com/domenkozar/accesskit", rev = "65c40700ac3de96a5e1964689ea94445fa43d7d9" }
+# The mobile app still uses GPUI CE, which names two unmaintained crates. It
+# takes a clock from one and nothing from the other. Remove both with GPUI CE.
+chrono = { path = "crates/chrono-compat" }
+ttf-parser = { path = "crates/ttf-parser-compat" }
+# The renderer of GPUI CE, carried to keep compiled pipelines between starts.
+gpui_ce_wgpu = { path = "crates/gpui_ce_wgpu" }
 # Windows route discovery without WMI: https://github.com/n0-computer/net-tools/pull/226
 netwatch = { git = "https://github.com/domenkozar/net-tools.git", rev = "199444a9709347156d1f6e7168bdfcc0259fb1d8" }
 # Use pastey through the macro names transitive dependencies still expect.

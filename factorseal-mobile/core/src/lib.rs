@@ -4,13 +4,21 @@ mod api;
 mod autofill;
 mod core;
 mod ffi;
+#[cfg(all(feature = "gpui", target_os = "android"))]
+mod gpui_android;
+#[cfg(all(feature = "gpui", target_os = "ios"))]
+mod gpui_ios;
 mod items;
+#[cfg(any(test, all(feature = "gpui", target_os = "android")))]
+mod pipelines;
 mod protection;
 mod qr;
 mod sync;
 #[cfg(test)]
 mod tests;
 mod transfer;
+#[cfg(feature = "gpui")]
+mod ui;
 
 use crate::api::{ErrorCode, Request, Response};
 use crate::core::{Core, Failure, Outcome};

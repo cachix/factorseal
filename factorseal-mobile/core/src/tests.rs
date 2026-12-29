@@ -1,4 +1,4 @@
-use crate::api::{Platform, Request};
+use crate::api::{CodeAction, Platform, Request};
 use crate::core::Core;
 use factorseal::{HardwareBackend, KeyProtector, KeyProtectorFactory, VaultResult};
 use serde_json::{Value, json};
@@ -298,6 +298,41 @@ fn invalid_setup_keys_are_refused_when_saving() {
 }
 
 #[test]
+fn an_edit_can_be_undone_until_the_item_changes_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let core = core(directory.path());
+    create(&core);
+    let mut item = send(&core, &json!({"type": "template", "kind": "secure-note"}))["item"].clone();
+    item["title"] = json!("Door code");
+    let save = |item: &Value, version: &Value| {
+        send(
+            &core,
+            &json!({"type": "save", "item": draft(item), "version": version}),
+        )
+    };
+    let title = || send(&core, &json!({"type": "items"}))["items"][0]["title"].clone();
+    let restore = || send(&core, &json!({"type": "restore"}));
+
+    let saved = save(&item, &Value::Null);
+    assert_eq!(restore()["code"], "nothing-to-restore");
+    item["title"] = json!("Garage code");
+    let edited = save(&item, &saved["version"]);
+    assert_eq!(title(), "Garage code");
+    let undone = restore();
+    assert_eq!(undone["version"], saved["version"]);
+    assert_eq!(title(), "Door code");
+    assert_ne!(edited["version"], undone["version"]);
+
+    save(&item, &undone["version"]);
+    send(
+        &core,
+        &json!({"type": "favorite", "id": saved["id"], "favorite": true}),
+    );
+    assert_eq!(restore()["code"], "changed");
+    assert_eq!(title(), "Garage code");
+}
+
+#[test]
 fn deleted_items_can_be_restored_until_the_vault_seals() {
     let directory = tempfile::tempdir().unwrap();
     let core = core(directory.path());
@@ -398,6 +433,74 @@ fn hidden_card_numbers_still_show_their_ending() {
 }
 
 #[test]
+fn legacy_credentials_and_secure_notes_are_not_plaintext_on_open() {
+    use factorseal::personal::{PersonalFieldType, PersonalSecret, PersonalSecretKind as K};
+    for (kind, id) in [
+        (K::Card, "code"),
+        (K::SecureNote, "note"),
+        (K::Login, "password"),
+    ] {
+        let mut item = PersonalSecret::template(kind, "Imported".into());
+        let field = item.sections[0]
+            .fields
+            .iter_mut()
+            .find(|f| f.id == id)
+            .unwrap();
+        field.concealed = false;
+        field.field_type = PersonalFieldType::Text;
+        field.value = json!("sample");
+        let view = crate::items::view(&item, None, false);
+        let field = view.sections[0].fields.iter().find(|f| f.id == id).unwrap();
+        assert!(field.filled && field.concealed);
+        assert!(field.value.is_none());
+        assert_eq!(
+            &**crate::items::reveal(&item, &item.sections[0].id, id).unwrap(),
+            "sample"
+        );
+    }
+    let mut card = PersonalSecret::template(K::Card, "Incomplete".into());
+    card.sections[0].fields[1].value = json!("12345");
+    let shown = crate::items::view(&card, None, false);
+    assert!(shown.sections[0].fields[1].ending.is_none());
+}
+
+#[test]
+fn plain_text_card_numbers_are_hidden_until_edit_or_reveal() {
+    use factorseal::personal::{PersonalFieldType, PersonalSecret, PersonalSecretKind};
+
+    let mut card = PersonalSecret::template(PersonalSecretKind::Card, "Imported".into());
+    let number = card.sections[0]
+        .fields
+        .iter_mut()
+        .find(|f| f.id == "number")
+        .unwrap();
+    number.field_type = PersonalFieldType::Text;
+    number.concealed = false;
+    number.value = json!("4111111111114242");
+
+    let shown = crate::items::view(&card, None, false);
+    let number = shown.sections[0]
+        .fields
+        .iter()
+        .find(|f| f.id == "number")
+        .unwrap();
+    assert!(number.concealed && number.filled);
+    assert!(number.value.is_none());
+    let draft = crate::items::draft(&card, None);
+    let number = draft.sections[0]
+        .fields
+        .iter()
+        .find(|f| f.id == "number")
+        .unwrap();
+    assert!(number.concealed);
+    assert_eq!(number.value.as_ref().unwrap(), "4111111111114242");
+    assert_eq!(
+        &**crate::items::reveal(&card, &card.sections[0].id, "number").unwrap(),
+        "4111111111114242"
+    );
+}
+
+#[test]
 fn tools_generate_rate_and_normalize_without_a_vault() {
     let directory = tempfile::tempdir().unwrap();
     let core = core(directory.path());
@@ -483,6 +586,19 @@ fn sync_needs_a_vault_and_stays_stopped_until_asked() {
 }
 
 #[test]
+fn sealing_stops_the_mobile_sync_session() {
+    let directory = tempfile::tempdir().unwrap();
+    let core = core(directory.path());
+    create(&core);
+    let start = send(&core, &json!({"type":"sync-start", "name":"Phone"}));
+    assert_eq!(start["devices"][0]["name"], "Phone");
+    core.seal();
+    let stopped = send(&core, &json!({"type":"sync-view"}));
+    assert_eq!(stopped["devices"], json!([]));
+    assert_eq!(stopped["running"], false);
+}
+
+#[test]
 fn sync_stays_off_the_network_until_pairing_begins() {
     let directory = tempfile::tempdir().unwrap();
     let core = core(directory.path());
@@ -561,15 +677,37 @@ fn one_time_passwords_follow_saves_without_keeping_the_vault_open() {
         &json!({"type": "save", "item": draft(&item), "version": null}),
     );
     let id = saved["id"].clone();
+    let displayed = || {
+        core.handle(Request::Codes {
+            id: id.as_str().unwrap().to_owned(),
+            action: CodeAction::Refresh(saved["version"].as_str().unwrap().to_owned()),
+        })
+    };
     let issuer = || send(&core, &json!({"type": "codes", "id": id}))["codes"][0]["issuer"].clone();
+    // A passive tick cannot load an item, even when the cache is cold.
+    assert!(matches!(displayed(), Err(e) if e.code == crate::api::ErrorCode::Changed));
+    let _ = send(&core, &json!({"type":"item", "id":id}));
     assert_eq!(issuer(), "Example");
 
     let idle = send(&core, &json!({"type": "status"}))["idle-deadline"].clone();
     std::thread::sleep(std::time::Duration::from_millis(1_100));
     assert_eq!(issuer(), "Example");
+    assert!(
+        matches!(displayed(), Ok(crate::api::Response::Codes { codes }) if codes.len()==1 && codes[0].remaining > 0)
+    );
     assert_eq!(
         send(&core, &json!({"type": "status"}))["idle-deadline"],
         idle
+    );
+
+    let copy = || {
+        core.handle(Request::Codes {
+            id: id.as_str().unwrap().to_owned(),
+            action: CodeAction::Copy(saved["version"].as_str().unwrap().to_owned()),
+        })
+    };
+    assert!(
+        matches!(copy(), Ok(crate::api::Response::Codes { codes }) if codes.len() == 1 && codes[0].remaining > 0)
     );
 
     let mut edited = send(&core, &json!({"type": "edit", "id": id}))["item"].clone();
@@ -585,6 +723,8 @@ fn one_time_passwords_follow_saves_without_keeping_the_vault_open() {
     );
     assert_eq!(saved["type"], "saved", "{saved}");
     assert_eq!(issuer(), "Other");
+    assert!(matches!(displayed(), Err(e) if e.code == crate::api::ErrorCode::Changed));
+    assert!(matches!(copy(), Err(e) if e.code == crate::api::ErrorCode::Changed));
 }
 
 #[test]
@@ -696,7 +836,7 @@ fn websites(core: &Core, id: &Value) -> Vec<String> {
 }
 
 #[test]
-fn autofill_offers_and_fills_only_logins_saved_for_the_exact_website() {
+fn autofill_requires_an_exact_website_unless_the_user_confirms() {
     let directory = tempfile::tempdir().unwrap();
     let core = core(directory.path());
     create(&core);
@@ -715,13 +855,15 @@ fn autofill_offers_and_fills_only_logins_saved_for_the_exact_website() {
     );
     assert_eq!(login_titles(&logins, "linked"), ["GitHub"]);
     assert_eq!(logins["linked"][0]["username"], "octocat");
-    assert_eq!(login_titles(&logins, "others"), Vec::<String>::new());
+    assert_eq!(login_titles(&logins, "others"), ["Example"]);
     let logins = send(
         &core,
         &json!({"type": "logins", "site": web("https://gist.github.com")}),
     );
     assert_eq!(login_titles(&logins, "linked"), Vec::<String>::new());
-    assert_eq!(login_titles(&logins, "others"), Vec::<String>::new());
+    assert_eq!(login_titles(&logins, "others"), ["GitHub", "Example"]);
+    assert_eq!(logins["others"][0]["related-origin"], "https://github.com");
+    assert!(logins["others"][1]["related-origin"].is_null());
     let refused = send(
         &core,
         &json!({"type": "logins", "site": web("http://github.com")}),
@@ -787,6 +929,78 @@ fn autofill_offers_and_fills_only_logins_saved_for_the_exact_website() {
 }
 
 #[test]
+fn autofill_keeps_one_time_fills_private_and_remembers_only_the_selected_origin() {
+    let directory = tempfile::tempdir().unwrap();
+    let core = core(directory.path());
+    create(&core);
+    let id = add_login(&core, "Mail", "alice", "https://example.org/login");
+    let site = web("https://accounts.example.org/sign-in");
+    let fill = json!({"type": "fill", "id": id, "site": site});
+    assert_eq!(send(&core, &fill)["code"], "denied");
+    let mut confirmed = fill.clone();
+    confirmed["consent"] = json!("once");
+    assert_eq!(send(&core, &confirmed)["password"], "alice password");
+    assert_eq!(send(&core, &fill)["code"], "denied");
+    assert_eq!(websites(&core, &id), ["https://example.org/login"]);
+    confirmed["consent"] = json!("remember");
+    for _ in 0..2 {
+        assert_eq!(send(&core, &confirmed)["password"], "alice password");
+    }
+    assert_eq!(
+        websites(&core, &id),
+        ["https://example.org/login", "https://accounts.example.org"]
+    );
+    assert_eq!(send(&core, &fill)["username"], "alice");
+    let matches = send(&core, &json!({"type":"logins", "site": site}));
+    assert_eq!(login_titles(&matches, "linked"), ["Mail"]);
+    assert_eq!(login_titles(&matches, "others"), Vec::<String>::new());
+    for origin in [
+        "https://other.example.org",
+        "https://accounts.example.org:9443",
+    ] {
+        let refused = send(&core, &json!({"type":"fill", "id":id, "site":web(origin)}));
+        assert_eq!(refused["code"], "denied");
+    }
+    let refused = send(
+        &core,
+        &json!({"type":"fill", "id":id, "site":web("http://example.org"), "consent":"remember"}),
+    );
+    assert_eq!(refused["code"], "invalid");
+    let unrelated = web("https://unrelated.org");
+    let explicit = send(
+        &core,
+        &json!({"type":"fill", "id":id, "site":unrelated, "consent":"remember"}),
+    );
+    assert_eq!(explicit["username"], "alice");
+    let matches = send(&core, &json!({"type":"logins", "site":unrelated}));
+    assert_eq!(login_titles(&matches, "linked"), ["Mail"]);
+}
+
+#[test]
+fn autofill_related_hosts_are_hints_only_with_a_dns_boundary_and_the_same_port() {
+    let directory = tempfile::tempdir().unwrap();
+    let core = core(directory.path());
+    create(&core);
+    add_login(&core, "Mail", "alice", "https://example.org:9443/sign-in");
+    let hint = |request: &str| {
+        send(&core, &json!({"type": "logins", "site": web(request)}))["others"][0]["related-origin"]
+            .clone()
+    };
+    assert_eq!(
+        hint("https://MAIL.Login.example.org:9443"),
+        "https://example.org:9443"
+    );
+    for unrelated in [
+        "https://mail.example.org",
+        "https://notexample.org:9443",
+        "https://example.org.evil.com:9443",
+        "https://mail.example.org:8443",
+    ] {
+        assert_eq!(hint(unrelated), Value::Null, "{unrelated}");
+    }
+}
+
+#[test]
 fn autofill_hides_a_concealed_username_but_still_fills_it() {
     let directory = tempfile::tempdir().unwrap();
     let core = core(directory.path());
@@ -836,14 +1050,19 @@ fn an_app_learns_the_login_picked_for_it() {
     assert_eq!(login_titles(&logins, "linked"), Vec::<String>::new());
     assert_eq!(login_titles(&logins, "others"), ["Example", "GitHub"]);
 
-    for _ in 0..2 {
+    let fill = json!({"type": "fill", "id": github, "site": app("com.github.android")});
+    assert_eq!(send(&core, &fill)["code"], "denied");
+    for consent in ["once", "remember", "linked"] {
         assert_eq!(
             send(
                 &core,
-                &json!({"type": "fill", "id": github, "site": app("com.github.android")})
+                &json!({"type": "fill", "id": github, "site": app("com.github.android"), "consent":consent})
             ),
             json!({"type": "credentials", "username": "octocat", "password": "octocat password"})
         );
+        if consent == "once" {
+            assert_eq!(send(&core, &fill)["code"], "denied");
+        }
     }
     assert_eq!(
         websites(&core, &github),
@@ -875,6 +1094,73 @@ fn an_app_learns_the_login_picked_for_it() {
         let refused = send(&core, &json!({"type": "logins", "site": app(package)}));
         assert_eq!(refused["code"], "invalid", "{package}");
     }
+}
+
+#[test]
+fn a_changed_login_requires_a_new_choice_before_reveal_fill_or_replace() {
+    use crate::api::{ErrorCode, FillConsent, Response, SaveTarget, Secret, Site};
+    let directory = tempfile::tempdir().unwrap();
+    let core = core(directory.path());
+    create(&core);
+    let site = Site::Web("https://example.com".to_owned());
+    let save = |target, value: &str| {
+        core.handle(Request::SaveLogin {
+            expected: Some(target),
+            site: site.clone(),
+            title: "Example".into(),
+            username: Secret(Zeroizing::new("example".into())),
+            password: Secret(Zeroizing::new(value.into())),
+        })
+    };
+    let Response::LoginSaved { id, .. } = save(SaveTarget::New, "first").unwrap() else {
+        panic!("missing saved item")
+    };
+    let snapshot = || {
+        let Response::Logins { linked, .. } =
+            core.handle(Request::Logins { site: site.clone() }).unwrap()
+        else {
+            panic!("missing logins")
+        };
+        assert_eq!(linked.len(), 1);
+        assert!(
+            serde_json::to_value(&linked[0])
+                .unwrap()
+                .get("version")
+                .is_none()
+        );
+        linked[0].version
+    };
+    let old = snapshot();
+    save(SaveTarget::Update(old), "current").unwrap();
+    let fill = |version| {
+        core.handle(Request::Fill {
+            id: id.clone(),
+            site: site.clone(),
+            consent: FillConsent::Linked,
+            version: Some(version),
+        })
+    };
+    let reveal = core.handle(Request::Reveal {
+        id: id.clone(),
+        section: "account".into(),
+        field: "password".into(),
+        version: Some(hex::encode(old)),
+    });
+    for stale in [
+        save(SaveTarget::New, "wrong"),
+        save(SaveTarget::Update(old), "wrong"),
+        fill(old),
+        core.handle(Request::Codes {
+            id: id.clone(),
+            action: CodeAction::Copy(hex::encode(old)),
+        }),
+        reveal,
+    ] {
+        assert!(matches!(stale, Err(e) if e.code == ErrorCode::Changed));
+    }
+    assert!(
+        matches!(fill(snapshot()), Ok(Response::Credentials { password, .. }) if *password.0 == "current")
+    );
 }
 
 #[test]
