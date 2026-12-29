@@ -255,7 +255,7 @@ pub(super) fn fact_rows(facts: &[Fact], cx: &App) -> Div {
         let value = match &fact.value {
             FactValue::Text(text) => div().child(visible_text(text)),
             FactValue::Path(path) => div()
-                .font_family(crate::theming::MONO_FONT_FAMILY)
+                .font_family(theme.mono_font_family.clone())
                 .text_caption()
                 .children(path.lines().map(|line| div().child(path_breaks(line)))),
             FactValue::Chips(values) => {
@@ -274,7 +274,7 @@ pub(super) fn fact_rows(facts: &[Fact], cx: &App) -> Div {
                             .bg(theme.group_box)
                             .border_1()
                             .border_color(theme.border)
-                            .font_family(crate::theming::MONO_FONT_FAMILY)
+                            .font_family(theme.mono_font_family.clone())
                             .text_caption()
                             .child(visible_text(value))
                     }))
