@@ -51,7 +51,12 @@ function page({hidden=false,crossOrigin=false,newPassword=false,confirmation=fal
     contains(e){return e===this;}
     getClientRects(){return this.hidden?[]:[{}];}
     getBoundingClientRect(){const top=this.top??(this.type==='password'?50:10);return {left:10,top,right:210,bottom:top+30,width:200,height:30};}
-    dispatchEvent(){this.onInput?.();}
+    dispatchEvent(event){
+      if(event.type==='input'){
+        events.input({target:this,isTrusted:event.isTrusted});
+        this.onInput?.();
+      }
+    }
   }
   const username=new Input('text'),password=new Input('password');
   const confirm=confirmation?new Input('password'):null;
@@ -188,6 +193,30 @@ test('a login FactorSeal just filled is not offered for saving again',async()=>{
   assert.equal(p.messages.filter(m=>m.type==='save').length,0);
   assert.equal(p.message({type:'save-current',origin:'https://example.com'}).password,'secret');
 });
+for(const method of ['typed','filled'])test('a '+method+' verification code keeps the login reviewed',async()=>{
+  const p=page({confirmation:true});
+  p.username.autocomplete='username';
+  p.password.autocomplete='current-password';
+  p.confirm.type=method==='typed'?'text':'password';
+  p.confirm.autocomplete='one-time-code';
+  await settle();
+  const login=p.message({type:'find',kind:'login'});
+  assert.ok(p.message({type:'fill',...login,username:'alice',password:'example'}).filled);
+  if(method==='typed'){
+    p.confirm.value='123456';
+    p.events.input({target:p.confirm,isTrusted:true});
+  }else{
+    const code=p.message({type:'find',kind:'code'});
+    assert.ok(p.message({type:'fields',...code,values:[['one-time-code','123456']]}).filled);
+  }
+  assert.equal(p.message({type:'inspect',origin:'https://example.com'}).canSave,false);
+  p.submit();
+  assert.equal(p.messages.some(m=>m.type==='save'),false);
+  p.password.value='changed';
+  p.events.input({target:p.password,isTrusted:true});
+  p.submit();
+  assert.equal(p.messages.find(m=>m.type==='save')?.password,'changed');
+});
 test('its own frames neither hide the login fields nor count as page changes',async()=>{
   const p=page();await settle();
   p.message({type:'notice'});
@@ -298,6 +327,43 @@ test('split sign-in sends just one field, with no carry across pages',()=>{
   assert.equal(second.p.password.value,'demo');
   assert.equal(second.p.username.value,'');
   assert.equal(second.apply([['current-password','replay']]),false);
+});
+test('a trailing webauthn hint preserves the login roles for filling and saving',()=>{
+  const p=page();
+  p.username.autocomplete='section-login username webauthn';
+  p.password.autocomplete='current-password WebAuthn';
+  const login=p.message({type:'find',kind:'login'});
+  assert.ok(p.message({type:'fill',...login,username:'alice',password:'example'}).filled);
+  const saved=p.message({type:'save-current',origin:'https://example.com'});
+  assert.equal(saved.username,'alice');
+  assert.equal(saved.password,'example');
+  const first=scoped('username',p=>{
+    p.username.autocomplete='username webauthn';
+    p.password.hidden=true;
+  });
+  assert.deepEqual([...first.match.fields],['username']);
+  first.p.username.autocomplete='username';
+  assert.ok(!first.apply([['username','alice']]));
+});
+for(const kind of ['login','card'])test('scrolling cannot split a '+kind+' into a new fill',async()=>{
+  const p=page();
+  p.username.autocomplete=kind==='login'?'username':'cc-number';
+  p.password.autocomplete=kind==='login'?'current-password':'cc-csc';
+  await settle();
+  const find=()=>p.message({type:'find',kind:'auto'});
+  const initial=find();
+  assert.ok(initial.target);
+  p.username.top=-35;
+  assert.equal(p.message({type:'check',...initial}).valid,false);
+  p.username.value=kind==='login'?'alice':'4111111111111111';
+  assert.equal(find().document,null);
+  assert.deepEqual([...p.message({type:'inspect',origin:'https://example.com'}).kinds],[]);
+  p.username.top=10;
+  assert.equal(find().document,p.token());
+  p.password.top=810;
+  p.username.value='';
+  p.password.value='123';
+  assert.equal(find().document,null);
 });
 test('a code target cannot turn into a username during approval',()=>{
   const {p,apply}=scoped('code',p=>{p.username.autocomplete='one-time-code';p.password.hidden=true;});
@@ -439,6 +505,15 @@ test('a partially completed contact form requests only blank fields',()=>{
   assert.deepEqual([...match.fields],['name']);
   assert.equal(apply([['name','Alex Silva']]),true);
   assert.equal(p.password.value,'typed@example.com');
+});
+test('a contact field outside the viewport stays out of the request',()=>{
+  const {p,match,apply}=scoped('identity',p=>{
+    p.username.autocomplete='name';
+    p.password.type='email';p.password.top=810;p.password.autocomplete='email';
+  });
+  assert.deepEqual([...match.fields],['name']);
+  assert.ok(apply([['name','Alex Silva']]));
+  assert.equal(p.password.value,'');
 });
 test('a username typed before approval must match the chosen account',async()=>{
   const p=page();await settle();

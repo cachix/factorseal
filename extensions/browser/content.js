@@ -14,18 +14,23 @@
     place();
     return false;
   };
-  const visible=input=>{
-    if(!(input instanceof HTMLInputElement) || input.disabled || input.readOnly || !input.getClientRects().length)return false;
+  const rendered=input=>{
+    if(!(input instanceof HTMLInputElement) || !input.getClientRects().length)return false;
     for(let parent=input;parent;parent=parent.parentElement){
       const style=getComputedStyle(parent);
       if(style.visibility!=='visible' || style.display==='none' || style.opacity==='0')return false;
     }
+    return true;
+  };
+  const inView=input=>{
+    if(input.disabled || input.readOnly)return false;
     const r=input.getBoundingClientRect();
     if(r.width<8 || r.height<8 || r.right<=0 || r.bottom<=0 || r.left>=innerWidth || r.top>=innerHeight)return false;
     const x=(Math.max(0,r.left)+Math.min(innerWidth,r.right))/2;
     const y=(Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2;
     return document.elementsFromPoint(x,y).find(element=>!hosts.has(element))===input;
   };
+  const visible=input=>rendered(input) && inView(input);
   function sameOriginAction(value) {
     try {return new URL(value||location.href,document.baseURI).origin===location.origin;}
     catch {return false;}
@@ -39,7 +44,7 @@
         control.form===owner && ['submit','image'].includes(control.type) &&
         !sameOriginAction(attribute(control,'formaction')));
   }
-  const inputs=owner=>[...Element.prototype.querySelectorAll.call(owner,'input')].filter(visible);
+  const inputs=owner=>[...Element.prototype.querySelectorAll.call(owner,'input')].filter(i=>i.form===owner);
   // One plan maps exactly one reviewed field group to one live form. Keep
   // element references in this isolated world, never selectors from the page.
   const cardFields = new Set(['cc-name','cc-number','cc-exp','cc-exp-month','cc-exp-year','cc-csc']);
@@ -47,9 +52,19 @@
   // Firefox can return "" for one-time-code and cc-csc on the DOM
   // property. Use the declared role for both discovery and revalidation.
   const autocomplete=input=>attribute(input,'autocomplete')??'';
-  const token = input => autocomplete(input).trim().toLowerCase().split(/\s+/).at(-1);
+  const token = input => {
+    const tokens=autocomplete(input).trim().toLowerCase().split(/\s+/);
+    // A trailing webauthn hint supplements the preceding autofill role.
+    return tokens.length>1 && tokens.at(-1)==='webauthn'?tokens.at(-2):tokens.at(-1);
+  };
   const textInput = input => ['text','email'].includes(input.type);
   const supported = input => textInput(input) || input.type==='tel' || input.type==='number';
+  // Editing or filling a separate code must not invalidate a reviewed login.
+  const credentialInput = input => {
+    if(!textInput(input) && input.type!=='password')return false;
+    const role=token(input);
+    return role!=='one-time-code' && !cardFields.has(role);
+  };
 
   function plans() {
     if(location.protocol!=='https:' || window.top!==window || document.visibilityState==='hidden')return [];
@@ -58,16 +73,20 @@
       .map(input=>input.form).filter(Boolean));
     for(const owner of forms){
       if(!safeAction(owner))continue;
-      const fields=inputs(owner).filter(i=>i.form===owner);
+      // Group the whole rendered form before checking the viewport. Scrolling
+      // past a username or card number must not turn the rest into a new step.
+      const fields=inputs(owner).filter(rendered);
+      const available=fields.filter(inView);
       const add=(kind,targets,names=targets.map(token),limits)=>{
         if(names.includes('cc-exp') && (names.includes('cc-exp-month') || names.includes('cc-exp-year')))return;
-        if(!targets.length || new Set(names).size!==names.length)return;
+        if(!targets.length || new Set(names).size!==names.length || !targets.every(i=>available.includes(i)))return;
         result.push({kind,owner,targets,names,limits,origin:location.origin,action:attribute(owner,'action'),
           roles:targets.map(input=>[input.type, autocomplete(input)])});
       };
-      const passwords=fields.filter(i=>i.type==='password' && token(i)!=='one-time-code' && !cardFields.has(token(i)));
+      const credentials=fields.filter(credentialInput);
+      const passwords=credentials.filter(i=>i.type==='password');
       const fresh=passwords.filter(i=>token(i)==='new-password');
-      const codes=fields.filter(i=>token(i)==='one-time-code'&&(supported(i)||i.type==='password'));
+      const codes=available.filter(i=>token(i)==='one-time-code'&&(supported(i)||i.type==='password'));
       if(codes.length===1)add('code',codes);
       if(fresh.length){
         // Never generate into a current-password field or an unlabelled confirmation.
@@ -79,11 +98,11 @@
         continue;
       }
       const cards=fields.filter(i=>cardFields.has(token(i)) && (supported(i)||(i.type==='password'&&token(i)==='cc-csc')));
-      const identity=fields.filter(i=>identityFields.has(token(i)) && supported(i));
+      const identity=available.filter(i=>identityFields.has(token(i)) && supported(i));
       if(cards.length)add('card',cards);
       if(identity.some(i=>token(i)!=='email') && !passwords.length)add('identity',identity);
       if(cards.length)continue;
-      const names=fields.filter(i=>textInput(i) && token(i)!=='one-time-code');
+      const names=credentials.filter(textInput);
       const preferred=names.filter(i=>token(i)==='username');
       const username=preferred.length===1?preferred[0]:names.length===1?names[0]:null;
       if(passwords.length===1 && ['', 'on','off','current-password'].includes(token(passwords[0]))){
@@ -104,7 +123,7 @@
   // A generator click can propose creating a login, never updating one.
   // Do not collect an account while placing buttons or inspecting the page.
   function registrationField(plan) {
-    const all=[...Element.prototype.querySelectorAll.call(plan.owner,'input')].filter(i=>i.form===plan.owner);
+    const all=inputs(plan.owner);
     if(all.some(i=>token(i)==='current-password' || token(i)==='one-time-code' || cardFields.has(token(i)) ||
         (i.type==='password' && !plan.targets.includes(i))))return null;
     const fields=all.filter(visible);
@@ -339,14 +358,14 @@
   },true);
   function captureSave(owner,submitter){
     if(location.protocol!=='https:' || window.top!==window || !(owner instanceof HTMLFormElement) || !safeAction(owner,submitter))return null;
-    const fields=inputs(owner);
+    const fields=inputs(owner).filter(visible).filter(credentialInput);
     // A masked payment or verification field is not a login password.
-    const passwords=fields.filter(i=>i.form===owner && i.type==='password' &&
+    const passwords=fields.filter(i=>i.type==='password' &&
       ['', 'on','off','current-password','new-password'].includes(token(i)));
     const fresh=passwords.filter(i=>token(i)==='new-password');
     const chosen=fresh.length?fresh:passwords;
     if(chosen.length<1 || chosen.length>2 || chosen.some(i=>!i.value || i.value!==chosen[0].value))return null;
-    const names=fields.filter(i=>i.form===owner && textInput(i) && !cardFields.has(token(i)) && token(i)!=='one-time-code');
+    const names=fields.filter(textInput);
     const preferred=names.filter(i=>token(i)==='username');
     const username=preferred.length===1?preferred[0]:names.length===1?names[0]:null;
     if(!username?.value || new TextEncoder().encode(username.value).length>512 || new TextEncoder().encode(chosen[0].value).length>4096)return null;
@@ -363,7 +382,7 @@
   },true);
   document.addEventListener('input',event=>{
     const input=event.target;
-    if(review && input?.form===review.owner && (textInput(input) || input.type==='password'))review=null;
+    if(review && input?.form===review.owner && credentialInput(input))review=null;
     if(completed.delete(event.target))reposition();
     if(!event.isTrusted || !alive())return;
     submitted=false;

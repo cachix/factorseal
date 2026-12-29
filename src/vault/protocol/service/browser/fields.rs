@@ -86,6 +86,16 @@ fn value(item: &PersonalSecret, field: Field, now: Option<u64>) -> Option<Zeroiz
         .then(|| field.text())?
         .filter(|s| !s.trim().is_empty())
     };
+    // Bitwarden imports store these contacts as plain text in the identity
+    // section, with the original field name as both the ID and label.
+    let imported_contact = |id: &str| {
+        let section = item.sections.iter().find(|s| s.id == "identity")?;
+        section
+            .fields
+            .iter()
+            .find(|f| f.id == id && f.label == id)?;
+        text(id, Type::Text)
+    };
     let bounded = |s: Zeroizing<String>| (s.len() <= 4096).then_some(s);
     let raw = match field {
         Field::Username => item.login_credentials()?.0,
@@ -125,8 +135,10 @@ fn value(item: &PersonalSecret, field: Field, now: Option<u64>) -> Option<Zeroiz
         Field::GivenName => text("firstName", Type::Text)?,
         Field::FamilyName => text("lastName", Type::Text)?,
         Field::Organization => text("company", Type::Text)?,
-        Field::Email => text("email", Type::Email)?,
-        Field::Tel => text("defphone", Type::Phone).or_else(|| text("phone", Type::Phone))?,
+        Field::Email => text("email", Type::Email).or_else(|| imported_contact("email"))?,
+        Field::Tel => text("defphone", Type::Phone)
+            .or_else(|| text("phone", Type::Phone))
+            .or_else(|| imported_contact("phone"))?,
         Field::StreetAddress => text("address", Type::Address)?,
     };
     (!raw.is_empty() && raw.len() <= 4096).then(|| Zeroizing::new(raw.to_owned()))
@@ -146,7 +158,11 @@ pub(super) fn matches(item: &PersonalSecret, site: &str, fields: &[Field]) -> bo
     let eligible = match Task::for_fields(fields) {
         None => return fields.is_empty() && login(),
         Some(Task::Username | Task::Password) => login(),
-        Some(Task::Code) => return login() && code(item).is_some(),
+        Some(Task::Code) => {
+            return item.kind == Kind::Login
+                && item.has_website_origin(site)
+                && code(item).is_some();
+        }
         Some(Task::Card) => item.kind == Kind::Card,
         Some(Task::Identity) => item.kind == Kind::Identity,
         Some(Task::Login | Task::Generate) => false,
@@ -265,6 +281,48 @@ mod tests {
         assert_eq!(values[0].1.expose(), b"Alex Silva");
     }
 
+    #[cfg(feature = "transfer")]
+    #[test]
+    fn bitwarden_identity_fills_its_stored_contact_fields() {
+        use crate::transfer::{TransferFormat, import_manager};
+
+        let items = import_manager(
+            TransferFormat::BitwardenJson,
+            include_bytes!(
+                "../../../../../tests/fixtures/transfer/keepassxc/bitwarden_export.json"
+            ),
+        )
+        .unwrap();
+        let imported = items
+            .iter()
+            .find(|item| item.kind == Kind::Identity)
+            .unwrap();
+        let mut item = PersonalSecret::decode_current(&imported.encode().unwrap()).unwrap();
+        let fields = [Field::Name, Field::Email, Field::Tel];
+        let site = "https://example.com";
+        assert!(matches(&item, site, &fields));
+        let values = release(&item, &fields, 100).unwrap();
+        assert_eq!(values.len(), 3);
+        assert_eq!(values[0].1.expose(), b"Jane Doe");
+        assert_eq!(values[1].1.expose(), b"myemail@gmail.com");
+        assert_eq!(values[2].1.expose(), b"123-123-1234");
+
+        let index = item
+            .sections
+            .iter()
+            .position(|s| s.id == "identity")
+            .unwrap();
+        item.sections[index]
+            .fields
+            .iter_mut()
+            .find(|f| f.id == "email")
+            .unwrap()
+            .concealed = true;
+        assert!(!matches(&item, site, &[Field::Email]));
+        item.sections[index].id = "other".into();
+        assert!(!matches(&item, site, &[Field::Tel]));
+    }
+
     #[test]
     fn retyped_login_fields_are_not_credentials() {
         let site = "https://example.com";
@@ -304,5 +362,37 @@ mod tests {
         let values = release(&login, &fields, 59).unwrap();
         assert_eq!(values.len(), 1);
         assert_eq!(values[0].1.expose(), b"94287082");
+    }
+
+    #[test]
+    fn a_code_only_login_needs_a_matching_website_and_a_single_code() {
+        let site = "https://example.com";
+        let mut item = PersonalSecret::login("Account".into(), site, "alex");
+        item.set_one_time_password("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+        item.sections[0].fields.retain(|f| f.id != "password");
+        let fields = [Field::OneTimeCode];
+        assert!(matches(&item, site, &fields));
+        assert!(!matches(&item, site, &[]));
+        assert!(!matches(&item, site, &[Field::CurrentPassword]));
+        item.sections[0].fields.retain(|f| f.id != "username");
+        assert!(matches(&item, site, &fields));
+        assert_eq!(
+            release(&item, &fields, 59).unwrap()[0].1.expose(),
+            b"287082"
+        );
+        assert!(!matches(&item, "https://example.com:8443", &fields));
+        item.archived = true;
+        assert!(!matches(&item, site, &fields));
+        item.archived = false;
+        item.kind = Kind::Identity;
+        assert!(!matches(&item, site, &fields));
+        item.kind = Kind::Login;
+        item.sections[0].fields.push(PersonalField::new(
+            "other",
+            "Other",
+            Type::Totp,
+            "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+        ));
+        assert!(!matches(&item, site, &fields));
     }
 }
