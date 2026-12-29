@@ -46,7 +46,7 @@ targets:
       base:
         SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/GPUI/Bridge.h
         LIBRARY_SEARCH_PATHS: $(inherited) "$(TARGET_TEMP_DIR)"
-        OTHER_LDFLAGS: $(inherited) -lfactorseal_mobile -lc++
+        OTHER_LDFLAGS: $(inherited) -lfactorseal_mobile -lc++ -lresolv
     preBuildScripts:
       - name: Build the Rust app
         basedOnDependencyAnalysis: false
