@@ -5,8 +5,10 @@ use super::*;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Word {
     Text(String),
+    #[cfg(any(target_os = "linux", target_family = "wasm"))]
     Program(String),
     Site(String),
+    #[cfg(any(target_os = "linux", target_family = "wasm"))]
     Secret(String),
 }
 
@@ -14,9 +16,9 @@ pub(super) fn question_text(words: &[Word]) -> String {
     words
         .iter()
         .map(|word| match word {
-            Word::Text(text) | Word::Site(text) | Word::Program(text) | Word::Secret(text) => {
-                text.as_str()
-            }
+            Word::Text(text) | Word::Site(text) => text.as_str(),
+            #[cfg(any(target_os = "linux", target_family = "wasm"))]
+            Word::Program(text) | Word::Secret(text) => text.as_str(),
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -44,6 +46,7 @@ fn breaks_after(text: &str, separator: char) -> String {
 enum FactValue {
     Text(String),
     Path(String),
+    #[cfg(any(target_os = "linux", target_family = "wasm"))]
     Chips(Vec<String>),
 }
 
@@ -81,6 +84,7 @@ impl Fact {
         }
     }
 
+    #[cfg(any(target_os = "linux", target_family = "wasm"))]
     pub(super) fn chips(
         icon: impl Into<gpui_component::Icon>,
         label: &'static str,
@@ -94,6 +98,7 @@ impl Fact {
         }
     }
 
+    #[cfg(any(target_os = "linux", target_family = "wasm"))]
     pub(super) fn note(mut self, note: Option<String>) -> Self {
         self.note = note;
         self
@@ -109,8 +114,11 @@ fn chip(word: &Word, cx: &App) -> Div {
     let theme = cx.theme();
     let (icon, text) = match word {
         Word::Site(text) => (gpui_component::Icon::from(IconName::Globe), text),
+        Word::Text(text) => (gpui_component::Icon::from(Glyph::Key), text),
+        #[cfg(any(target_os = "linux", target_family = "wasm"))]
         Word::Program(text) => (gpui_component::Icon::from(IconName::SquareTerminal), text),
-        Word::Secret(text) | Word::Text(text) => (gpui_component::Icon::from(Glyph::Key), text),
+        #[cfg(any(target_os = "linux", target_family = "wasm"))]
+        Word::Secret(text) => (gpui_component::Icon::from(Glyph::Key), text),
     };
     h_flex()
         .max_w_full()
@@ -198,7 +206,9 @@ fn question_line(words: &[Word], cx: &App) -> Div {
         .iter()
         .flat_map(|word| match word {
             Word::Text(text) => text.split_whitespace().map(Piece::Text).collect(),
-            Word::Site(_) | Word::Program(_) | Word::Secret(_) => vec![Piece::Chip(word)],
+            Word::Site(_) => vec![Piece::Chip(word)],
+            #[cfg(any(target_os = "linux", target_family = "wasm"))]
+            Word::Program(_) | Word::Secret(_) => vec![Piece::Chip(word)],
         })
         .collect();
     let chip_at = |index: Option<usize>| {
@@ -258,6 +268,7 @@ pub(super) fn fact_rows(facts: &[Fact], cx: &App) -> Div {
                 .font_family(theme.mono_font_family.clone())
                 .text_caption()
                 .children(path.lines().map(|line| div().child(path_breaks(line)))),
+            #[cfg(any(target_os = "linux", target_family = "wasm"))]
             FactValue::Chips(values) => {
                 h_flex()
                     .flex_wrap()
